@@ -150,7 +150,27 @@ endforeach()
 # Reihenfolge entspricht den sechs Ambient-Out-Presets 190 bis 195.
 juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData.h SOURCES
     Assets/Ambient/polarnacht.png Assets/Ambient/kueste.png Assets/Ambient/licht.png
-    Assets/Ambient/funkstille.png Assets/Ambient/tiefe.png Assets/Ambient/eisstation.png)
+    Assets/Ambient/funkstille.png Assets/Ambient/tiefe.png Assets/Ambient/eisstation.png
+    Assets/Ambient/regenposten.png
+    Assets/Ambient/salzmeer.png
+    Assets/Ambient/nachtzug.png
+    Assets/Ambient/basalt.png
+    Assets/Ambient/algenlabor.png
+    Assets/Ambient/sternwarte.png
+    Assets/Ambient/moorlicht.png
+    Assets/Ambient/staubarchiv.png
+    Assets/Ambient/schmelzwasser.png
+    Assets/Ambient/signalraum.png
+    Assets/Ambient/wolkenhafen.png
+    Assets/Ambient/tropenstation.png
+    Assets/Ambient/blauestunde.png
+    Assets/Ambient/unterstrom.png
+    Assets/Ambient/antennenfeld.png
+    Assets/Ambient/wintergarten.png
+    Assets/Ambient/betonkanal.png
+    Assets/Ambient/ascheregen.png
+    Assets/Ambient/nachtschicht.png
+    Assets/Ambient/morgennebel.png)
 foreach(target Filterlabor FilterlaborFX processor_test ui_preview)
     target_sources(${target} PRIVATE Source/AmbientView.cpp)
     target_link_libraries(${target} PRIVATE AmbientImages)

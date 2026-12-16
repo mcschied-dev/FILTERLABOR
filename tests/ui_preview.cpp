@@ -707,6 +707,17 @@ int main (int argc, char** argv)
         }
         if (mode == "test")
         {
+            expect (ambient.scenes.size() == 26, "26 eingebaute Szenen");
+            for (int page = 1; page < 5; ++page)
+            {
+                ambient.pageTo (page);
+                expect (wait ([&] {
+                    for (int i = page * 6; i < std::min (26, (int) ambient.scenes.size()) && i < page * 6 + 6; ++i)
+                        if (! ambient.scenes[i].thumb.isValid()) return false;
+                    return true;
+                }), "Weitere Galerieseite geladen");
+            }
+            expect (! ambient.next.isVisible() && ambient.prev.isVisible(), "Letzte Galerieseite");
             ambient.select (2, true);
             expect (wait ([&] { return ambient.shown == 2; }) && ! ambient.grid, "Galerie wechselt zur Szene");
             ambient.fadeStart -= 4000;
@@ -724,14 +735,40 @@ int main (int argc, char** argv)
             ambient.slideshow.onClick();
             ambient.selectedAt -= 61000;
             ambient.timerCallback();
+            expect (wait ([&] { return ambient.shown == 6; }), "Diashow zeigt weitere Motive");
+            ambient.select (25, false);
+            expect (wait ([&] { return ambient.shown == 25; }), "Letztes Bild");
+            ambient.selectedAt -= 61000;
+            ambient.timerCallback();
             expect (wait ([&] { return ambient.shown == 0; }), "Diashow beginnt nach dem letzten Bild wieder vorn");
             ambient.slideshow.onClick();
+            ambient.fadeStart -= 9000;
+            ambient.timerCallback();
+            auto frame = [&] {
+                juce::Image image (juce::Image::RGB, 640, 360, true);
+                juce::Graphics g (image);
+                ambient.drawScene (g, image.getBounds());
+                return image;
+            };
+            auto changed = [&] {
+                auto a = frame();
+                juce::Thread::sleep (350);
+                auto b = frame();
+                for (int y = 0; y < 360; ++y)
+                    for (int x = 0; x < 640; ++x)
+                        if (a.getPixelAt (x,y) != b.getPixelAt (x,y)) return true;
+                return false;
+            };
+            expect (changed(), "Licht bewegt sich");
+            ambient.motion.onClick();
+            expect (! changed() && ! (bool) proc.apvts.state.getProperty ("ambientMotion"), "Bewegung aus");
+            ambient.motion.onClick();
             if (const auto* path = std::getenv ("FL_AMBIENT_TEST"))
             {
                 e->setAmbient (false);
                 e->filesDropped ({ path }, 4, 4);
-                expect (e->ambientActive && wait ([&] { return ambient.shown == 6; })
-                        && ambient.folder().getChildFile (juce::File (path).getFileName()).existsAsFile(), "Eigenes Bild in isolierte Galerie kopiert");
+                expect (e->ambientActive && wait ([&] { return ambient.shown == 26; })
+                        && ! ambient.motion.isVisible() && ambient.folder().getChildFile (juce::File (path).getFileName()).existsAsFile(), "Eigenes Bild in isolierte Galerie kopiert");
             }
             ambient.setFull (true);
             ambient.lastMove -= 4000;
@@ -740,6 +777,23 @@ int main (int argc, char** argv)
             ambient.setFull (false);
             ambient.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
             expect (! e->ambientActive && e->canvas.isVisible(), "Escape zurueck ins Studio");
+        }
+        if (const auto* index = std::getenv ("FL_SCENE"))
+        {
+            const int i = atoi (index);
+            ambient.select (i, true);
+            expect (wait ([&] { return ambient.shown == i; }), "Motiv laden");
+            ambient.fadeStart -= 9000;
+            ambient.timerCallback();
+            if (mode == "gallery")
+            {
+                ambient.gallery.onClick();
+                expect (wait ([&] {
+                    for (int j = i / 6 * 6; j < std::min ((int) ambient.scenes.size(), i / 6 * 6 + 6); ++j)
+                        if (! ambient.scenes[j].thumb.isValid()) return false;
+                    return true;
+                }), "Vorschaubilder");
+            }
         }
         if (mode == "screen")
         {

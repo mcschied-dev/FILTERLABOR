@@ -45,7 +45,7 @@ private:
     struct Result { int index; bool small; juce::Image image; juce::File imported; };
     FilterlaborProcessor& proc;
     Key studio { ui::U ("‹  Studio") }, screen { "Vollbild" }, gallery { "Galerie" },
-        lock { "Bild halten" }, slideshow { "Diashow" }, play { "Start" }, sound { "Preset" },
+        motion { "Bewegung" }, lock { "Bild halten" }, slideshow { "Diashow" }, play { "Start" }, sound { "Preset" },
         add { "Importieren" }, prev { ui::U ("‹") }, next { ui::U ("›") };
     juce::Slider volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
@@ -55,7 +55,7 @@ private:
     juce::String message, lastPreset;
     double fadeStart = 0, lastMove = 0, selectedAt = 0, messageUntil = 0;
     float blend = 1;
-    int selected = -1, shown = -1, page = 0;
+    int selected = -1, shown = -1, page = 0, outgoing = -1;
     bool full = false, visibleControls = true, grid = false, drag = false, loaded = false;
     juce::CriticalSection resultLock;
     std::vector<Result> results;

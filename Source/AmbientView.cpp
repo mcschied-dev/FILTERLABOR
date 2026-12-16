@@ -1,10 +1,35 @@
 #include "PluginEditor.h"
 #include "AmbientData.h"
+#include "AmbientMotion.h"
 
 using namespace juce;
 namespace
 {
 constexpr int count = 6, firstPreset = 190;
+constexpr const char* extraScenes[] {
+    "Regenposten",
+    "Salzmeer",
+    "Nachtzug",
+    "Basalt",
+    "Algenlabor",
+    "Sternwarte",
+    "Moorlicht",
+    "Staubarchiv",
+    "Schmelzwasser",
+    "Signalraum",
+    "Wolkenhafen",
+    "Tropenstation",
+    "Blaue Stunde",
+    "Unterstrom",
+    "Antennenfeld",
+    "Wintergarten",
+    "Betonkanal",
+    "Ascheregen",
+    "Nachtschicht",
+    "Morgennebel"
+};
+constexpr int builtIn = count + (int) std::size (extraScenes);
+static_assert (builtIn == AmbientData::namedResourceListSize);
 constexpr double fadeMs = 8000, slideMs = 60000;
 double nowMs() { return Time::getMillisecondCounterHiRes(); }
 bool picture (const File& f) { return f.hasFileExtension ("jpg;jpeg;png"); }
@@ -37,7 +62,7 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
-    for (auto* b : { &studio, &screen, &gallery, &lock, &slideshow, &play, &sound, &add, &prev, &next })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &add, &prev, &next })
     {
         addAndMakeVisible (b);
         b->setWantsKeyboardFocus (false);
@@ -62,6 +87,13 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
             [safe = Component::SafePointer<AmbientView> (this)] (int id) {
                 if (safe && id > 0) { safe->choosePreset (id); safe->follow(); }
             });
+    };
+    motion.onClick = [this] {
+        const bool enabled = ! motion.getToggleState();
+        motion.setToggleState (enabled, dontSendNotification);
+        proc.apvts.state.setProperty ("ambientMotion", enabled, nullptr);
+        proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+        repaint();
     };
     lock.onClick = [this] {
         const bool pin = ! lock.getToggleState();
@@ -108,11 +140,14 @@ void AmbientView::enter()
         const auto names = proc.dronePresetNames();
         for (int i = 0; i < count; ++i)
             scenes.push_back ({ names[firstPreset + i], String (firstPreset + i), {} });
+        for (int i = count; i < builtIn; ++i)
+            scenes.push_back ({ ui::U (extraScenes[i - count]), "gallery/" + String (AmbientData::originalFilenames[i]), {} });
         auto files = folder().findChildFiles (File::findFiles, false);
         files.sort();
         for (auto f : files)
             if (picture (f) && ! f.isHidden()) scenes.push_back ({ f.getFileNameWithoutExtension(), f.getFileName(), {} });
     }
+    motion.setToggleState ((bool) proc.apvts.state.getProperty ("ambientMotion", true), dontSendNotification);
     lock.setToggleState ((bool) proc.apvts.state.getProperty ("ambientLock", false), dontSendNotification);
     const auto id = proc.apvts.state.getProperty ("ambientImage").toString();
     if (selected < 0 && id.isNotEmpty())
@@ -167,6 +202,7 @@ void AmbientView::select (int index, bool manual)
     selectedAt = nowMs();
     if (selected == index && shown == index) return;
     selected = index;
+    motion.setVisible (visibleControls && ! grid && selected < builtIn);
     if (shown != selected) request (index, false);
     else proc.apvts.state.setProperty ("ambientImage", scenes[index].id, nullptr);
     repaint();
@@ -177,7 +213,7 @@ void AmbientView::request (int i, bool small)
     const auto id = scenes[i].id;
     loader.addJob ([this, i, small, id] {
         Image im;
-        if (i < count)
+        if (i < builtIn)
         {
             int bytes = 0;
             const auto* data = AmbientData::getNamedResource (AmbientData::namedResourceList[i], bytes);
@@ -226,8 +262,9 @@ void AmbientView::readResults()
             Graphics g (mix);
             drawScene (g, getLocalBounds());
             previous = mix;
+            outgoing = -1;
         }
-        else previous = current;
+        else { previous = current; outgoing = shown; }
         current = r.image;
         shown = selected;
         blend = previous.isValid() ? 0.0f : 1.0f;
@@ -250,6 +287,7 @@ void AmbientView::timerCallback()
         if (blend >= 1) previous = {};
         if (! grid) repaint();
     }
+    else if (! grid && motion.getToggleState() && isShowing() && isPositiveAndBelow (shown, builtIn)) repaint();
     if (message.isNotEmpty() && t >= messageUntil) { message.clear(); repaint(); }
     follow();
     if (! grid && slideshow.getToggleState() && t - selectedAt >= slideMs)
@@ -268,9 +306,10 @@ void AmbientView::controls (bool visible)
 {
     visibleControls = visible;
     lastMove = nowMs();
-    for (auto* b : { &studio, &screen, &gallery, &lock, &slideshow, &play, &sound })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound })
         b->setVisible (visible);
     volume.setVisible (visible);
+    motion.setVisible (visible && ! grid && isPositiveAndBelow (selected, builtIn));
     add.setVisible (grid);
     prev.setVisible (grid && page > 0);
     next.setVisible (grid && (page + 1) * count < (int) scenes.size());
@@ -302,6 +341,7 @@ void AmbientView::resized()
     gallery.setBounds (screen.getX() - 112, pad, 104, 38);
     slideshow.setBounds (gallery.getX() - 112, pad, 104, 38);
     lock.setBounds (slideshow.getX() - 120, pad, 112, 38);
+    motion.setBounds (lock.getX() - 112, pad, 104, 38);
     auto bottom = getLocalBounds().reduced (pad, pad).removeFromBottom (44);
     play.setBounds (bottom.removeFromLeft (96));
     bottom.removeFromLeft (12);
@@ -327,9 +367,17 @@ void AmbientView::drawScene (Graphics& g, Rectangle<int> area)
     Graphics::ScopedSaveState save (g);
     g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
     g.fillAll (Colour (0xff0a1315));
-    if (previous.isValid()) drawCover (g, previous, area);
+    const double seconds = nowMs() * 0.001;
+    if (previous.isValid())
+    {
+        drawCover (g, previous, area);
+        if (motion.getToggleState() && isPositiveAndBelow (outgoing, builtIn))
+            ambientMotion::draw (g, previous, area, outgoing, seconds, 1.0f);
+    }
     g.setOpacity (blend);
     drawCover (g, current, area);
+    if (motion.getToggleState() && isPositiveAndBelow (shown, builtIn))
+        ambientMotion::draw (g, current, area, shown, seconds, blend);
 }
 
 void AmbientView::paint (Graphics& g)

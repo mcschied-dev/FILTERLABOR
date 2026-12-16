@@ -2,7 +2,7 @@
 
 Filterlabor is a synthesizer, a stereo effect and a playground for slowly changing ambient music. Play a note and listen to a nonlinear ladder filter, or let five voices drift around a shared harmony for an hour. Three tracks of field recordings can bring in rain, radio static or the sound of a room.
 
-**[Download the macOS Apple Silicon alpha](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.1)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+**[Download Alpha 2 for macOS Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble.png)
 
@@ -15,7 +15,18 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 ![Treibende Küste in Ambient mode](docs/bilder/ambient.png)
 
-The six Ambient Out presets pair music with original AI-generated scenes. **Galerie** changes the picture independently of the music. **Bild halten** pins a scene across preset changes. **Diashow** changes scenes every minute with eight-second crossfades. Drop a JPEG or PNG onto the view to add your own. The images are embedded and work offline.
+## Ambient gallery
+
+Alpha 2 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Galerie** and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
+
+![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie.png)
+
+- **Bewegung** toggles motion in the single-image view. Look for rain on the windows in *Regenposten*, flickering monitors in *Signalraum* and slowly pulsing beacons in *Antennenfeld*. The camera stays still and the project remembers the switch.
+- **Bild halten** keeps the same scene when changing presets.
+- **Diashow** changes scenes every minute with eight-second crossfades.
+- Drop a JPEG or PNG onto the view to add a personal image. Imported pictures stay still.
+
+The built-in scenes use original AI-generated stills. Filterlabor draws lighting and weather effects locally while you listen. No image service or account is required.
 
 ## Install on macOS
 
@@ -55,7 +66,7 @@ The download contains no field recordings. To use the optional online browser, p
 
 In **Klänge → Browser**, choose a category, search with **Suchen**, preview with **Vorhören** and save with **Laden**. The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
 
-Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. The following library controls are available on the main branch after Alpha 1.
+Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. Alpha 2 adds the following library controls.
 
 - **Manual downloads and imports** have no file-count limit. A Freesound search returns up to 40 matches at a time. Filterlabor recognizes saved Freesound IDs across folders and reuses the existing recording.
 - **Quellen → Zufallsauswahl laden** adds up to three new recordings per selected folder per click. The menu next to it sets a per-project target of 50, 100 (default), 250, 500 or **Ohne Limit**. The target counts all audio files in each folder. Lowering it leaves existing recordings intact.
