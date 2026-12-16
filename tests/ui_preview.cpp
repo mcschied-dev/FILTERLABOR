@@ -1,0 +1,755 @@
+// Rendert die Oberflaeche ohne Bildschirm in ein PNG (drittes Argument: Drone-Tab, viertes: Nummer der Bach-Fuge, fuenftes: Nummer des Drone-Presets, Umgebungsvariable FL_HALL: Nummer des Hall-Presets, zeigt den Hall-Tab, FL_FOUND: Ordner fuer Fundklaenge, zeigt den Tab Klaenge und laedt wirklich von freesound.org, FL_SIZE: Breite des Fensters in Pixeln, FL_TAB: Nummer des Tabs, der nur gezeigt wird (0 bis 4), FL_EQ: zeigt den EQ-Tab mit vier gestellten Baendern, FL_MIDI: Pfad einer MIDI-Datei, die im Drone-Tab als eigene Fuge geladen wird, fehlt sie, entsteht dort eine kleine Probe). CMake-Ziel ui_preview, am einfachsten ueber tools/preview.sh.
+#include "PluginProcessor.h"
+#include <complex>
+#define private public
+#include "PluginEditor.h"
+#undef private
+// Kleine Probe-Datei: C-Dur, Melodie in Vierteln ueber drei Akkorden
+static void writeDemoMidi (const juce::File& file)
+{
+    juce::MidiMessageSequence track;
+    track.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);
+    const int melody[] = { 72, 76, 79, 76, 77, 81, 84, 81, 79, 77, 74, 71, 72, 72, 72, 72 };
+    const int chords[4][3] = { { 48, 52, 55 }, { 53, 57, 60 }, { 55, 59, 62 }, { 48, 52, 55 } };
+    for (int i = 0; i < 16; ++i)
+    {
+        track.addEvent (juce::MidiMessage::noteOn (1, melody[i], 0.8f), 480.0 * i);
+        track.addEvent (juce::MidiMessage::noteOff (1, melody[i]), 480.0 * (i + 1) - 10.0);
+    }
+    for (int i = 0; i < 4; ++i)
+        for (int n : chords[i])
+        {
+            track.addEvent (juce::MidiMessage::noteOn (2, n, 0.7f), 1920.0 * i);
+            track.addEvent (juce::MidiMessage::noteOff (2, n), 1920.0 * (i + 1) - 10.0);
+        }
+    track.updateMatchedPairs();
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (480);
+    midi.addTrack (track);
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    juce::FileOutputStream out (file);
+    midi.writeTo (out);
+}
+
+int main (int argc, char** argv)
+{
+    // Optionaler Online-Test benutzt ein eigenes Ziel, nie den Sample-Ordner des Anwenders.
+    const auto* browserTest = std::getenv ("FL_BROWSER_TEST");
+    const auto* dropTest = std::getenv ("FL_DROP_TEST");
+    if (dropTest) FoundLibrary::setFolder (juce::File (dropTest).getChildFile ("Library"));
+    if (browserTest) FoundLibrary::setFolder (juce::File (browserTest));
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::TemporaryFile ambientTmp;
+    if (std::getenv ("FL_AMBIENT_TEST"))
+        FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
+    const bool fx = std::getenv ("FL_FX") != nullptr;       // Effekt-Fassung: ein Saegezahn laeuft als fremdes Audio hinein
+    FilterlaborProcessor proc (fx);
+    proc.setRateAndBufferSizeDetails (48000.0, 512);
+    proc.prepareToPlay (48000.0, 512);
+    auto set = [&] (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+    set ("cutoff", argc > 2 ? (float) atof (argv[2]) : 1240.0f); set ("resonance", 0.72f); set ("drive", 14.0f); set ("envAmount", 1.5f); set ("fSustain", 0.6f); set ("fat", 0.55f);
+    const bool droneTab = argc > 3;
+    if (droneTab) { set ("droneOn", 1.0f); set ("droneMove", 0.9f); if (argc > 4) { set ("droneFugue", (float) atoi (argv[4])); set ("droneFugueCycle", 20.0f); }
+    if (argc > 5)
+    {
+        // Preset laden, einen Regler verstellen, zuruecksetzen: die Erkennung "geaendert" muss jeweils stimmen
+        const int choice = atoi (argv[5]);
+        auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        proc.applyDronePreset (choice, true);
+        const float cutoffLoaded = raw ("cutoff");
+        std::printf ("Preset %d geladen: Auswahl %d, geaendert %d, Drone an %d, Cutoff %.0f Hz\n", choice, proc.dronePresetChoice(), (int) proc.dronePresetChanged(), (int) raw ("droneOn"), cutoffLoaded);
+        set ("cutoff", 5000.0f); set ("droneBeat", 3.0f); set ("droneOn", 0.0f);
+        std::printf ("nach dem Verstellen: geaendert %d, Cutoff %.0f Hz\n", (int) proc.dronePresetChanged(), raw ("cutoff"));
+        proc.reapplyDronePreset();
+        std::printf ("nach Reset: geaendert %d, Cutoff %.0f Hz (%s), Drone an %d (bleibt, wie er war)\n", (int) proc.dronePresetChanged(), raw ("cutoff"), raw ("cutoff") == cutoffLoaded ? "wie geladen" : "FALSCH", (int) raw ("droneOn"));
+        set ("droneOn", 1.0f);
+        if (argc > 6)
+        {
+            // eigenes Preset in einem Wegwerf-Ordner (sechstes Argument): sichern, verstellen, Reset, in zweiter Instanz laden
+            const juce::File folder (argv[6]);
+            FilterlaborProcessor::setUserDronePresetFolder (folder);
+            set ("cutoff", 3333.0f); set ("droneBinaural", 7.0f); set ("droneMood", 4.0f);
+            const bool saved = proc.saveUserDronePreset ("  Mein Test: Drone/1  ");
+            const auto names = FilterlaborProcessor::userDronePresetNames();
+            std::printf ("eigenes Preset gesichert %d, Name \"%s\", Liste: %s, geaendert %d\n", (int) saved, proc.userDronePreset().toRawUTF8(), names.joinIntoString (", ").toRawUTF8(), (int) proc.dronePresetChanged());
+            set ("cutoff", 500.0f);
+            std::printf ("verstellt: geaendert %d\n", (int) proc.dronePresetChanged());
+            proc.reapplyDronePreset();
+            std::printf ("Reset: geaendert %d, Cutoff %.0f Hz\n", (int) proc.dronePresetChanged(), raw ("cutoff"));
+
+            juce::MemoryBlock state; proc.getStateInformation (state);
+            FilterlaborProcessor other; other.setStateInformation (state.getData(), (int) state.getSize());
+            std::printf ("zweite Instanz aus dem Zustand: Auswahl \"%s\", geaendert %d\n", other.dronePresetName().toRawUTF8(), (int) other.dronePresetChanged());
+            FilterlaborProcessor fresh;
+            const bool loaded = fresh.applyUserDronePreset (names[0], true);
+            std::printf ("dritte Instanz laedt die Datei: %d, Cutoff %.0f Hz, Binaural %.1f Hz, Stimmung %d\n", (int) loaded,
+                         fresh.apvts.getRawParameterValue ("cutoff")->load(), fresh.apvts.getRawParameterValue ("droneBinaural")->load(), (int) fresh.apvts.getRawParameterValue ("droneMood")->load());
+        }
+    }
+    if (std::getenv ("FL_UNCHANGED") == nullptr)
+    {
+        set ("cutoff", 700.0f); set ("resonance", 0.55f); set ("fat", 0.3f);
+    }
+    proc.apvts.state.setProperty ("uiTab", 1, nullptr); }
+    if (const char* hall = std::getenv ("FL_HALL"))
+    {
+        proc.applyReverbPreset (atoi (hall));
+        set ("revMix", 0.35f);
+        std::printf ("Hall-Preset %d: erkannt als %d\n", atoi (hall), proc.matchingReverbPreset());
+        set ("revDecay", 9.5f);
+        std::printf ("nach dem Verstellen der Nachhallzeit: erkannt als %d (erwartet -1)\n", proc.matchingReverbPreset());
+        proc.applyReverbPreset (atoi (hall));
+        proc.apvts.state.setProperty ("uiTab", 2, nullptr);
+    }
+    const char* foundFolder = std::getenv ("FL_FOUND");
+    if (foundFolder != nullptr)
+    {
+        FoundLibrary::setFolder (juce::File (foundFolder));
+        proc.apvts.state.setProperty ("uiTab", 3, nullptr);
+    }
+    if (std::getenv ("FL_EQ") != nullptr)
+    {
+        set ("eqOn", 1.0f);
+        set ("eq1Type", 1.0f); set ("eq1Freq", 60.0f);                            // Low Cut
+        set ("eq2Type", 3.0f); set ("eq2Freq", 320.0f); set ("eq2Gain", -7.0f); set ("eq2Q", 2.5f);
+        set ("eq3Type", 3.0f); set ("eq3Freq", 2400.0f); set ("eq3Gain", 5.0f);
+        set ("eq4Type", 6.0f); set ("eq4Freq", 7000.0f); set ("eq4Gain", 4.0f);  // High Shelf
+        proc.apvts.state.setProperty ("uiTab", 4, nullptr);
+    }
+    if (const char* shownTab = std::getenv ("FL_TAB"))
+        proc.apvts.state.setProperty ("uiTab", atoi (shownTab), nullptr);      // nur den Tab zeigen, nichts bedienen
+    juce::AudioBuffer<float> buf (2, 512);
+    double fxPhase = 0.0;
+    auto render = [&] (int blocks, bool notes) {
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (notes && ! fx && b == 0) { midi.addEvent (juce::MidiMessage::noteOn (1, 45, 0.9f), 0); midi.addEvent (juce::MidiMessage::noteOn (1, 52, 0.9f), 0); }
+            if (fx)
+                for (int i = 0; i < buf.getNumSamples(); ++i)
+                {
+                    fxPhase += 110.0 / 48000.0; if (fxPhase >= 1.0) fxPhase -= 1.0;
+                    buf.setSample (0, i, (float) (0.5 * (2.0 * fxPhase - 1.0))); buf.setSample (1, i, (float) (0.5 * (2.0 * fxPhase - 1.0)));
+                }
+            proc.processBlock (buf, midi);
+        }
+    };
+    render (80, ! droneTab);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
+    auto* e = dynamic_cast<FilterlaborEditor*> (ed.get());
+    if (const char* midiPath = std::getenv ("FL_MIDI"))
+    {
+        // eigene Fuge wie ueber den Knopf "MIDI ...": derselbe Weg, den die Dateiauswahl am Ende nimmt
+        const juce::File file (midiPath);
+        if (! file.existsAsFile())
+            writeDemoMidi (file);
+        e->loadMidi (file);
+        const auto info = proc.midiFugueInfo();
+        std::printf ("MIDI geladen: \"%s\", Meldung \"%s\" (%s), Auswahl %d, Durchlauf %.2f s, %d Toene aus %d Noten\n", info.name.toRawUTF8(), e->midiMessage.toRawUTF8(),
+                     e->midiMessageBad ? "Fehler" : "gut", (int) proc.apvts.getRawParameterValue ("droneFugue")->load(), proc.apvts.getRawParameterValue ("droneFugueCycle")->load(), info.notes, info.sourceNotes);
+        if (std::getenv ("FL_MIDI_MESSAGE") == nullptr)
+            e->midiMessageTicks = 1;            // sonst steht im Bild die Meldung statt des laufenden Tons
+    }
+    int bad = 0;
+    if (const auto* page = std::getenv ("FL_DRONE_PAGE"))
+    {
+        e->dronePages.select (atoi (page));
+        e->dronePages.onChange (atoi (page));
+    }
+    if (const auto* page = std::getenv ("FL_SOUNDS"))
+    {
+        e->tabs.select (3); e->showTab (3);
+        e->soundPages.select (atoi (page));
+        e->soundPages.onChange (atoi (page));
+    }
+    if (dropTest)
+    {
+        auto& lib = proc.foundLibrary;
+        const auto root = juce::File (dropTest);
+        auto drop = [&] (int slot, juce::StringArray paths) {
+            const auto pt = e->getLocalPoint (&e->foundNow, juce::Point<int> (80, 20 + slot * 43));
+            e->fileDragMove (paths, pt.x, pt.y);
+            if (e->foundNow.hover != slot || ! e->isInterestedInFileDrag (paths)) ++bad;
+            e->filesDropped (paths, pt.x, pt.y);
+        };
+        auto wait = [&] (int slot, const char* name) {
+            for (int i = 0; i < 250; ++i)
+            {
+                render (10, false);
+                e->timerCallback();
+                const auto token = proc.foundMixer.tokenNow[slot].load();
+                if (lib.info (token).name == name) return true;
+                juce::Thread::sleep (15);
+            }
+            return false;
+        };
+        e->tabs.select (3); e->showTab (3);
+        auto file = [&] (const char* n) { return root.getChildFile (n).getFullPathName(); };
+        drop (0, { file ("Wasser.wav"), file ("Eis.wav"), file ("Wind.wav") });
+        if (! wait (0, "Wasser") || ! wait (1, "Eis") || ! wait (2, "Wind")) ++bad;
+        auto token = proc.foundMixer.tokenNow[0].load();
+        render (450, false);
+        if (! token || token != proc.foundMixer.tokenNow[0].load()) ++bad;
+        auto old = lib.selection (1).fixed.file;
+        drop (1, { file ("Regen.wav") });
+        if (! wait (1, "Regen") || ! old.existsAsFile()) ++bad;
+        e->foundNow.actions[2].onChoose (5);
+        render (30, false);
+        if (proc.foundMixer.tokenNow[2].load() != 0 || ! lib.selection (2).empty) ++bad;
+        juce::MemoryBlock state;
+        proc.getStateInformation (state);
+        FilterlaborProcessor copy;
+        copy.setStateInformation (state.getData(), (int) state.getSize());
+        if (! copy.foundLibrary.selection (2).empty || copy.foundLibrary.selection (1).fixed.file != lib.selection (1).fixed.file) ++bad;
+        e->foundNow.actions[2].onChoose (4);
+        if (lib.selection (2).empty) ++bad;
+        std::printf ("Drop, Schleife, Austausch, Entfernen, Projekt, Zufall: %d Fehler, %s\n", bad, lib.status().toRawUTF8());
+    }
+    if (browserTest)
+    {
+        auto& lib = proc.foundLibrary;
+        auto wait = [&] {
+            for (int i = 0; i < 1500 && lib.busy(); ++i) juce::Thread::sleep (20);
+            std::printf ("Freesound: %s\n", lib.status().toRawUTF8());
+            return ! lib.busy();
+        };
+        const auto count = lib.totalCount();
+        bool ok = lib.browse (found::ice, "frozen lake ice", 0, true) && wait() && ! lib.results().empty();
+        if (ok) ok = lib.results()[0].info.license == "CC0" && lib.selectHit (0, false, 0) && wait();
+        render (50, false);
+        if (ok) ok = lib.preview.playing() && buf.getMagnitude (0, 512) > 0 && lib.totalCount() == count;
+        lib.preview.stop();
+        render (10, false);
+        if (ok) ok = ! lib.preview.playing() && lib.selectHit (0, true, 0) && wait() && lib.results()[0].file.existsAsFile()
+                     && FoundLibrary::creditsFile().existsAsFile();
+        if (! ok) ++bad;
+        std::printf ("Suche, Vorschau, Stopp, Download und Quellen: %s\n", ok ? "OK" : "FEHLER");
+    }
+    const bool ensemble = proc.apvts.getRawParameterValue ("droneEnsemble")->load() > 0.5f;
+    for (int i = 0; i < (droneTab ? (e->tab == 3 ? 100 : ensemble ? 450 : 180) : 3); ++i)
+    {
+        if (droneTab) render (ensemble ? (12 + i % 2) : 40, false);
+        for (int t = 0; t < 4; ++t) e->timerCallback();
+    }
+    if (foundFolder != nullptr)
+    {
+        // Tab Klaenge wie von Hand: neun Toepfe abwaehlen, "Laden" druecken, warten, zuhoeren
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        for (int c : { 1, 2, 3, 4, 5, 6, 8, 10, 11 })
+        {
+            auto* row = e->foundRows[c];
+            row->mouseDown (juce::MouseEvent (source, { 10.0f, 10.0f }, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                               row, row, juce::Time::getCurrentTime(), { 10.0f, 10.0f }, juce::Time::getCurrentTime(), 1, false));
+        }
+        std::printf ("Haken per Klick entfernt: Maske jetzt %03x, Fundklaenge an: %d\n", proc.foundCategoryMask(), (int) raw ("foundOn"));
+        e->timerCallback();
+        e->updateFoundState();
+        std::printf ("vor dem Laden: %s\n", e->foundHint.toRawUTF8());
+        e->foundLoad.onClick();
+        juce::String last;
+        for (int i = 0; i < 3000 && proc.foundLibrary.busy(); ++i)
+        {
+            juce::Thread::sleep (100);
+            e->updateFoundState();
+            if (e->foundStatus != last)
+                std::printf ("  %s\n", (last = e->foundStatus).toRawUTF8());
+        }
+        std::printf ("nach dem Laden: Fundklaenge an: %d\n", (int) raw ("foundOn"));
+        for (int i = 0; i < 110; ++i)
+        {
+            render (20, false);
+            juce::Thread::sleep (40);
+            for (int t = 0; t < 2; ++t) e->timerCallback();
+        }
+        e->updateFoundState();
+        std::printf ("Hinweis: %s\nStatus: %s\n", e->foundHint.toRawUTF8(), e->foundStatus.toRawUTF8());
+    }
+    if (std::getenv ("FL_MOUSE") != nullptr)
+    {
+        // Maus nachgestellt: Ereignisse direkt an die Bauteile geben und die Parameter danach lesen
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        auto event = [&] (juce::Component* c, juce::Point<float> at, juce::Point<float> downAt, bool dragged, bool shift = false)
+        {
+            const int flags = juce::ModifierKeys::leftButtonModifier | (shift ? juce::ModifierKeys::shiftModifier : 0);
+            return juce::MouseEvent (source, at, juce::ModifierKeys (flags), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                     c, c, juce::Time::getCurrentTime(), downAt, juce::Time::getCurrentTime(), 1, dragged);
+        };
+        auto click = [&] (juce::Component* c, juce::Point<float> at) { c->mouseDown (event (c, at, at, false)); c->mouseUp (event (c, at, at, false)); };
+        auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        auto check = [&] (bool ok, const juce::String& text) { std::printf ("%s  %s\n", ok ? "OK   " : "FEHLER", text.toRawUTF8()); if (! ok) ++bad; };
+
+        for (auto* dial : { e->cutoffDial, e->resDial, e->fA, e->fD, e->fS, e->fR, e->aA, e->aD, e->aS, e->aR, e->fat, e->fatColor, e->revMix })
+        {
+            const auto start = dial->getLocalBounds().toFloat().getCentre();
+            const auto stop = start.translated (0, -16);
+            const float before = dial->param.getValue();
+            click (dial, start);
+            const bool stayed = dial->param.getValue() == before;
+            dial->mouseDown (event (dial, start, start, false));
+            dial->mouseDrag (event (dial, stop, start, true));
+            dial->mouseUp (event (dial, stop, start, true));
+            const bool moved = std::abs (dial->param.getValue() - juce::jmin (1.0f, before + 0.1f)) < 0.0001f;
+            dial->mouseDoubleClick (event (dial, start, start, false));
+            const bool reset = std::abs (dial->param.getValue() - dial->param.getDefaultValue()) < 0.0001f;
+            check (stayed && moved && reset, "Drehregler: Klick, Ziehen, Reset " + dial->param.getName (48));
+            dial->param.setValueNotifyingHost (before);
+        }
+
+        // Shift auch mitten in einer Geste umschalten. Der vorherige Weg zaehlt dabei nicht erneut.
+        {
+            auto* dial = e->resDial;
+            const auto start = dial->getLocalBounds().toFloat().getCentre();
+            const auto first = start.translated (0, -16), second = start.translated (0, -32);
+            const float before = raw ("resonance");
+            dial->mouseDown (event (dial, start, start, false));
+            dial->mouseDrag (event (dial, first, start, true));
+            dial->mouseDrag (event (dial, second, start, true, true));
+            dial->mouseUp (event (dial, second, start, true, true));
+            check (std::abs (raw ("resonance") - before - 0.11f) < 0.0001f, "Shift wechselt ohne Sprung auf ein Zehntel");
+            check (std::abs (e->response.resonance - raw ("resonance")) < 0.0001f, "Kurve folgt dem Drehregler");
+            juce::MouseWheelDetails wheel {};
+            wheel.deltaY = -0.5f;
+            dial->mouseWheelMove (event (dial, start, start, false, true), wheel);
+            check (std::abs (raw ("resonance") - before - 0.1025f) < 0.0001f, "Shift verfeinert auch das Mausrad");
+            set ("resonance", before);
+        }
+        const float gainBefore = raw ("gain");
+        const float h = 0.5f * (float) e->gain->getHeight();
+        click (e->gain, { 12.0f, h });
+        check (raw ("gain") == gainBefore, "Klick auf den Namen eines Reglers aendert nichts");
+        click (e->gain, { (float) e->gain->getWidth() - 6.0f, h });
+        check (raw ("gain") == gainBefore, "Klick auf die Zahl eines Reglers aendert nichts");
+        const auto track = e->gain->track();
+        click (e->gain, { track.getX() + 0.25f * track.getWidth(), h });
+        check (raw ("gain") != gainBefore, "Klick auf die Bahn stellt den Regler (Gain jetzt " + juce::String (raw ("gain"), 2) + " dB)");
+        e->gain->mouseDoubleClick (event (e->gain, { track.getCentreX(), h }, { track.getCentreX(), h }, false));
+        check (raw ("gain") == proc.apvts.getParameter ("gain")->convertFrom0to1 (proc.apvts.getParameter ("gain")->getDefaultValue()), "Doppelklick setzt den Regler zurueck");
+
+        const float cutoffBefore = raw ("cutoff"), resBefore = raw ("resonance");
+        const auto plot = e->response.plot();
+        const juce::Point<float> far (plot.getX() + 0.15f * plot.getWidth(), plot.getY() + 0.8f * plot.getHeight());
+        click (&e->response, far);
+        check (raw ("cutoff") == cutoffBefore && raw ("resonance") == resBefore, "Klick in den Frequenzgang ohne Ziehen laesst Cutoff und Resonanz stehen");
+        e->response.mouseDown (event (&e->response, far, far, false));
+        const juce::Point<float> moved (far.x + plot.getWidth() / 3.0f, far.y - 0.06f * plot.getHeight());
+        e->response.mouseDrag (event (&e->response, moved, far, true));
+        e->response.mouseUp (event (&e->response, moved, far, true));
+        check (std::abs (raw ("cutoff") / cutoffBefore - 10.0f) < 0.05f, "ein Drittel der Breite nach rechts ziehen: Cutoff mal 10 (" + juce::String (cutoffBefore, 0) + " auf " + juce::String (raw ("cutoff"), 0) + " Hz)");
+        check (std::abs (raw ("resonance") - (resBefore + 0.1f)) < 0.005f, "6 % der Hoehe nach oben ziehen: Resonanz plus 10 Punkte (" + juce::String (raw ("resonance"), 3) + ")");
+        check (std::abs (e->cutoffDial->currentValue() - raw ("cutoff")) < 0.01f
+               && std::abs (e->resDial->currentValue() - raw ("resonance")) < 0.0001f, "Drehregler folgen der Filterkurve");
+        set ("cutoff", cutoffBefore); set ("resonance", resBefore);
+
+        // Der Hall muss sichtbar und angeordnet sein, bevor seine Zellen getroffen werden.
+        click (&e->tabs, e->tabs.getLocalBounds().toFloat().getCentre());
+        check (e->tab == 2 && e->revMode->isVisible() && e->revMode->getWidth() > 0, "Hall-Tab per Maus geoeffnet");
+        click (e->revMode, e->revMode->cell (3).getCentre());
+        check ((int) raw ("revMode") == 3, "Klick auf \"Weite\" stellt die Art des Halls");
+        click (e->revFreeze, e->revFreeze->cell (1).getCentre());
+        check (raw ("revFreeze") > 0.5f, "Klick auf \"Halten\" haelt den Hall");
+        click (e->revFreeze, e->revFreeze->cell (0).getCentre());
+        click (e->revMode, e->revMode->cell (1).getCentre());
+        set ("revMix", 0.0f);
+        e->hallPresets.onChoose (8);
+        check (std::abs (raw ("revMix") - 0.4f) < 1.0e-4f && proc.matchingReverbPreset() == 7, "Hall-Preset waehlen bei Mix Aus: Preset geladen, Mix geht auf 40 %");
+        set ("revMix", 0.15f);
+        e->hallPresets.onChoose (3);
+        check (std::abs (raw ("revMix") - 0.15f) < 1.0e-4f, "Hall-Preset waehlen bei Mix 15 %: der Mix bleibt, wie er war");
+
+        // Fenstergroesse: Seitenverhaeltnis und Grenzen, Treffer bei skalierter Flaeche, Breite im Zustand
+        check (e->getWidth() == 1100 && e->getHeight() == 828, "Fenster oeffnet in der Entwurfsgroesse (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
+        e->setBoundsConstrained ({ 0, 0, 1650, 700 });
+        const double ratio = (double) e->getWidth() / (double) e->getHeight();
+        check (std::abs (ratio - 1100.0 / 828.0) < 0.003 && e->getWidth() > 1100, "aufziehen auf 1650 mal 700: das Seitenverhaeltnis bleibt (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
+        e->setBoundsConstrained ({ 0, 0, 300, 200 });
+        check (e->getWidth() == 825 && e->getHeight() == 621, "kleiner als 75 % geht nicht (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
+        e->setBoundsConstrained ({ 0, 0, 5000, 4000 });
+        check (e->getWidth() == 2200 && e->getHeight() == 1656, "groesser als 200 % geht nicht (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
+        e->setBoundsConstrained ({ 0, 0, 1650, 1242 });
+        e->setVisible (true);       // ohne das findet getComponentAt nichts (ein Fenster gibt es hier nicht)
+        const auto inGain = e->gain->getLocalBounds().toFloat().getCentre();
+        const auto inWindow = e->getLocalPoint (e->gain, inGain);
+        const auto inCanvas = e->gain->getBounds().toFloat().getCentre();
+        check (e->getComponentAt (inWindow.roundToInt()) == e->gain && std::abs (inWindow.x - 1.5f * inCanvas.x) < 1.0f && std::abs (inWindow.y - 1.5f * inCanvas.y) < 1.0f,
+               "bei 150 % liegt der Gain-Regler an der skalierten Stelle und wird dort getroffen (" + juce::String (inWindow.x, 0) + ", " + juce::String (inWindow.y, 0) + ")");
+        const float gainNow = raw ("gain");
+        click (e->gain, { (float) e->gain->getWidth() - 6.0f, h });
+        check (raw ("gain") == gainNow, "bei 150 % aendert ein Klick auf die Zahl weiterhin nichts");
+        {
+            juce::MemoryBlock state; proc.getStateInformation (state);
+            FilterlaborProcessor other; other.setStateInformation (state.getData(), (int) state.getSize());
+            std::unique_ptr<juce::AudioProcessorEditor> second (other.createEditorAndMakeActive());
+            check (second->getWidth() == 1650 && second->getHeight() == 1242, "eine zweite Instanz aus dem Zustand oeffnet in derselben Groesse (" + juce::String (second->getWidth()) + " mal " + juce::String (second->getHeight()) + ")");
+            other.editorBeingDeleted (second.get());
+        }
+        // Equalizer: Punkte greifen, ziehen, Mausrad, Doppelklick
+        {
+            e->tabs.mouseDown (event (&e->tabs, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, false));
+            check (e->tab == 4 && e->eqView.isVisible() && ! e->lanes.isVisible() && e->eqView.getWidth() > 600, "Klick auf den fuenften Tab zeigt den EQ");
+            check (! e->response.showSpectrum && e->eqView.getHeight() > e->response.getHeight(), "EQ hat die grosse Anzeige, Spektrum nur einmal");
+            click (e->eqOn, e->eqOn->cell (1).getCentre());
+            check (raw ("eqOn") > 0.5f, "Klick auf \"An\" schaltet den EQ ein");
+            auto& view = e->eqView;
+            view.tick();
+            const auto plotArea = view.plot();
+            const auto start = view.node (1);                   // Band 2: Bell bei 500 Hz, 0 dB
+            const float freqBefore = raw ("eq2Freq");
+            click (&view, start);
+            check (raw ("eq2Freq") == freqBefore && std::abs (freqBefore - 500.0f) < 0.01f && raw ("eq2Gain") == 0.0f, "Klick auf einen Punkt ohne Ziehen aendert nichts (" + juce::String (freqBefore, 3) + " Hz)");
+            view.mouseDown (event (&view, start, start, false));
+            const juce::Point<float> to (start.x + plotArea.getWidth() / 6.0f, start.y - 0.125f * plotArea.getHeight());
+            view.mouseDrag (event (&view, to, start, true));
+            view.mouseUp (event (&view, to, start, true));
+            check (std::abs (raw ("eq2Freq") / 500.0f - std::sqrt (10.0f)) < 0.02f && std::abs (raw ("eq2Gain") - 6.0f) < 0.05f,
+                   "Punkt ein Sechstel nach rechts und ein Achtel nach oben: Frequenz mal 3,16 (" + juce::String (raw ("eq2Freq"), 0) + " Hz), Gain +6 dB (" + juce::String (raw ("eq2Gain"), 2) + ")");
+            check (view.node (1).getDistanceFrom (to) < 1.5f, "der Punkt sitzt danach unter der Maus");
+            juce::MouseWheelDetails wheel;
+            wheel.deltaX = 0.0f; wheel.deltaY = 1.0f; wheel.isReversed = false; wheel.isSmooth = false; wheel.isInertial = false;
+            const float qBefore = raw ("eq2Q");
+            view.mouseWheelMove (event (&view, to, to, false), wheel);
+            check (raw ("eq2Q") > qBefore, "Mausrad ueber dem Punkt stellt den Q (" + juce::String (qBefore, 2) + " auf " + juce::String (raw ("eq2Q"), 2) + ")");
+            view.mouseDoubleClick (event (&view, to, to, false));
+            check (raw ("eq2Gain") == 0.0f && std::abs (raw ("eq2Freq") / 500.0f - std::sqrt (10.0f)) < 0.02f, "Doppelklick setzt den Gain auf 0, die Frequenz bleibt");
+
+            set ("eq1Type", 1.0f);                              // Low Cut hat keinen Gain
+            e->timerCallback();
+            const auto cutNode = view.node (0);
+            view.mouseDown (event (&view, cutNode, cutNode, false));
+            const juce::Point<float> cutTo (cutNode.x + 30.0f, cutNode.y - 60.0f);
+            view.mouseDrag (event (&view, cutTo, cutNode, true));
+            view.mouseUp (event (&view, cutTo, cutNode, true));
+            check (raw ("eq1Gain") == 0.0f && raw ("eq1Freq") > 120.0f && std::abs (view.node (0).y - cutNode.y) < 0.5f && e->eqGain[0]->getAlpha() < 0.5f && e->eqFreq[0]->getAlpha() == 1.0f,
+                   "Low Cut: senkrechtes Ziehen tut nichts, der Gain-Regler tritt zurueck, die Frequenz folgt (" + juce::String (raw ("eq1Freq"), 0) + " Hz)");
+            set ("eq1Gain", 5.0f);
+            view.mouseDoubleClick (event (&view, view.node (0), view.node (0), false));
+            check (! e->eqGain[0]->isVisible() && ! e->eqGain[0]->isEnabled() && raw ("eq1Gain") == 5.0f,
+                   "Low Cut: Doppelklick laesst den gespeicherten Gain unangetastet");
+            set ("eq1Type", 0.0f);
+            e->timerCallback();
+            check (! e->eqFreq[0]->isEnabled() && ! e->eqQ[0]->isEnabled() && view.bandAt (view.node (0), 16) < 0, "Band aus: keine verstellbaren Regler oder Griffe");
+            set ("eq1Type", 3.0f);
+            e->timerCallback();
+            check (e->eqGain[0]->isVisible() && e->eqGain[0]->isEnabled() && raw ("eq1Gain") == 5.0f, "Bell: Gain wieder da");
+
+            // EQ-Presets: waehlen stellt die Baender und schaltet ein, verstellen zeigt "Eigene Einstellung"
+            check (proc.matchingEqPreset() == -1, "verstellte Baender passen zu keinem EQ-Preset");
+            set ("eqOn", 0.0f);
+            e->eqPresets.onChoose (2);
+            check (raw ("eqOn") > 0.5f && proc.matchingEqPreset() == 1, "EQ-Preset waehlen bei EQ aus: Baender gestellt, der EQ geht an");
+            e->eqPresets.onChoose (1);
+            check (proc.matchingEqPreset() == 0 && std::abs (raw ("eq2Freq") - 500.0f) < 0.01f && (int) raw ("eq1Type") == Equalizer::lowShelf,
+                   "EQ-Preset Grundeinstellung stellt die vier Baender zurueck");
+            set ("eqOn", 0.0f);
+            e->eqPresets.onChoose (1);
+            check (raw ("eqOn") < 0.5f, "die Grundeinstellung schaltet den EQ nicht ein");
+        }
+
+        // MIDI-Datei auf das Fenster ziehen
+        {
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("filterlabor_preview_midi", "").getChildFile ("Probe.mid");
+            writeDemoMidi (file);
+            check (e->isInterestedInFileDrag ({ file.getFullPathName() }) && e->isInterestedInFileDrag ({ "/tmp/klang.wav" })
+                   && e->isInterestedInFileDrag ({ "/tmp/bild.png" }) && ! e->isInterestedInFileDrag ({ "/tmp/text.txt" }), "MIDI, Audio und Bilder annehmen");
+            e->filesDropped ({ "/tmp/klang.wav", file.getFullPathName() }, 10, 10);
+            const auto info = proc.midiFugueInfo();
+            check (e->tab == 1 && (int) raw ("droneFugue") == bach::userChoice && info.loaded() && info.key == "C-Dur" && ! e->midiMessageBad && e->lanes.isVisible() && e->midiLoad.isVisible(),
+                   "MIDI-Datei fallen lassen: Drone-Tab, eigene Fuge gewaehlt, Meldung \"" + e->midiMessage + "\"");
+            check (e->droneFugue->items[bach::userChoice] == "MIDI: Probe", "das Dropdown nennt die Datei (\"" + e->droneFugue->items[bach::userChoice] + "\")");
+            file.replaceWithText ("kaputt");
+            e->filesDropped ({ file.getFullPathName() }, 10, 10);
+            check (e->midiMessageBad && e->midiMessage.isNotEmpty() && proc.midiFugueInfo().loaded(), "unlesbare Datei: Meldung \"" + e->midiMessage + "\", die bisherige Fuge bleibt");
+            file.getParentDirectory().deleteRecursively();
+            set ("droneFugue", 0.0f);
+            e->tabs.select (0);
+            e->showTab (0);
+        }
+
+        // Der letzte Block der FX-Vorschau hat einen Pegel von etwa 0,5.
+        // Bei konstanter Spitze darf die Anzeige nicht zwischen -6 und -7 dB pendeln.
+        if (fx)
+        {
+            proc.inPeak.store (0.5f);
+            for (int i = 0; i < 160; ++i) e->circuit.updateMeters();
+            bool steady = true;
+            for (int i = 0; i < 10; ++i)
+            {
+                const bool changed = e->circuit.updateMeters();
+                steady = steady && ! changed && e->circuit.inShownDb == -6;
+            }
+            check (steady, "Konstanter FX-Eingang bleibt bei -6 dB ohne Neuzeichnen");
+        }
+
+        // Schaltung: die Zahlen bei Drive und Rueckkopplung folgen dem Regler auch ohne Klang (ohne Saettigung leuchtet nichts)
+        {
+            proc.inPeak.store (0.0f);
+            for (auto& level : proc.stageSat) level.store (0.0f);
+            for (int i = 0; i < 160; ++i) e->circuit.updateMeters();
+            const bool calm = ! e->circuit.updateMeters();
+            set ("drive", raw ("drive") < 12.0f ? 18.0f : 3.0f);
+            const bool driveSeen = e->circuit.updateMeters();
+            set ("resonance", raw ("resonance") < 0.5f ? 0.8f : 0.2f);
+            const bool resSeen = e->circuit.updateMeters();
+            check (calm && driveSeen && resSeen, juce::String ("Schaltung zeichnet neu, wenn Drive oder Resonance verstellt werden, auch in der Stille (Ruhe ")
+                                                    + (calm ? "ja" : "nein") + ", Drive " + (driveSeen ? "ja" : "nein") + ", Resonance " + (resSeen ? "ja" : "nein") + ")");
+        }
+
+        auto drag = [&] (ParamBar* b, float fraction) {
+            const auto t = b->track(); const float y = 0.5f * (float) b->getHeight();
+            const juce::Point<float> at { t.getX() + fraction * t.getWidth(), y };
+            b->mouseDown (event (b, at, at, false)); b->mouseDrag (event (b, at, at, true)); b->mouseUp (event (b, at, at, false));
+        };
+
+        // Saturation im Lab und die Detailseiten im Drone-Tab
+        {
+            auto reset = [&] (ParamBar* b) { const auto t = b->track(); const juce::Point<float> at { t.getCentreX(), 0.5f * (float) b->getHeight() }; b->mouseDoubleClick (event (b, at, at, false)); };
+
+            e->tabs.select (0);
+            e->showTab (0);
+            const double peakBefore = e->response.responseDb ((double) raw ("cutoff"));
+            set ("resonance", 0.8f);
+            const double peakFull = e->response.responseDb ((double) raw ("cutoff"));
+            check (e->saturation->isVisible() && raw ("saturation") == 1.0f, "Lab-Tab: Regler Saturation steht auf 100 %");
+            drag (e->saturation, 0.0f);
+            e->timerCallback();
+            check (! e->solver->isVisible(), "Linearer Betrieb: keine wirkungslose Solver-Auswahl");
+            const double peakLinear = e->response.responseDb ((double) raw ("cutoff"));
+            check (raw ("saturation") == 0.0f && peakLinear < peakFull - 3.0,
+                   "Saturation ganz nach links: linear, der Gipfel im Frequenzgang wird flacher (" + juce::String (peakFull, 1) + " auf " + juce::String (peakLinear, 1) + " dB)");
+            reset (e->saturation);
+            e->timerCallback();
+            check (e->solver->isVisible(), "Solver wieder bedienbar, sobald das Filter saettigt");
+            check (raw ("saturation") == 1.0f, "Doppelklick stellt Saturation zurueck auf 100 %");
+            juce::ignoreUnused (peakBefore);
+
+            e->tabs.select (1);
+            e->showTab (1);
+            auto page = [&] (int i) { e->dronePages.select (i); e->dronePages.onChange (i); };
+            page (0);
+            check (e->droneMove->isVisible() && ! e->droneLift->isVisible() && ! e->droneFade->isVisible()
+                   && ! e->midiLoad.isVisible() && ! e->solver->isVisible(), "Drone startet mit Bewegungsreglern ohne Klangdetails");
+            page (1);
+            int last = e->droneLift->getBottom();
+            bool placed = e->droneLift->isVisible() && ! e->droneMove->isVisible() && ! e->midiLoad.isVisible();
+            for (auto* b : { e->droneSmooth, e->droneAir, e->droneAirLines, e->droneThin, e->droneDetune, e->droneFade })
+            {
+                placed = placed && b->isVisible() && b->track().getWidth() >= 90.0f && last <= b->getY();
+                last = b->getBottom();
+            }
+            check (placed && last <= e->droneLevel->getY(), "Klang: alle sechs Regler untereinander ohne Ueberlappung");
+            check (raw ("droneFade") == drone::follows && raw ("droneAirLines") == drone::follows && raw ("droneThin") == 0.0f && raw ("droneDetune") == 1.0f,
+                   "Grundstellung: Schwinden und Glanz folgen, Entflechten aus, Verstimmung 100 %");
+            drag (e->droneFade, 0.5f);
+            drag (e->droneAirLines, 1.0f);
+            drag (e->droneThin, 1.0f);
+            drag (e->droneDetune, 0.0f);
+            check (std::abs (raw ("droneFade") - 1.45f) < 0.05f && raw ("droneAirLines") == 1.0f && raw ("droneThin") == 1.0f && raw ("droneDetune") == 0.0f,
+                   "Ziehen stellt Schwinden (" + juce::String (raw ("droneFade"), 2) + "), Glanz, Entflechten und Verstimmung");
+            check (proc.dronePresetChanged() || proc.dronePresetChoice() == 0, "die neuen Regler zaehlen zum Preset (Stern hinter dem Namen)");
+            drag (e->droneFade, 0.0f);
+            drag (e->droneAirLines, 0.0f);
+            check (raw ("droneFade") == drone::follows && raw ("droneAirLines") == drone::follows, "ganz nach links: Schwinden und Glanz folgen wieder");
+            drag (e->droneFade, 0.5f);
+            reset (e->droneFade); reset (e->droneThin); reset (e->droneDetune);
+            check (raw ("droneFade") == drone::follows && raw ("droneThin") == 0.0f && raw ("droneDetune") == 1.0f, "Doppelklick stellt die Regler zurueck");
+            e->tabs.select (0);
+            e->showTab (0);
+        }
+
+        {
+            const float savedGain = raw ("gain");
+            auto& env = e->filterEnvelope;
+            const auto peak = env.node (0), movedPeak = peak.translated (15, 0);
+            const float attack = raw ("fAttack");
+            env.mouseDown (event (&env, peak, peak, false));
+            env.mouseDrag (event (&env, movedPeak, peak, true));
+            env.mouseUp (event (&env, movedPeak, peak, true));
+            check (raw ("fAttack") > attack && env.node (0).getDistanceFrom (movedPeak) < 1.0f && raw ("fAttack") == e->fA->currentValue(),
+                   "Attack in der Kurve ziehen bewegt den Drehregler");
+            const auto hold = env.node (2), lowered = hold.translated (0, 7);
+            const float sustain = raw ("fSustain");
+            env.mouseDown (event (&env, hold, hold, false));
+            env.mouseDrag (event (&env, lowered, hold, true));
+            env.mouseUp (event (&env, lowered, hold, true));
+            check (raw ("fSustain") < sustain && env.node (2).getDistanceFrom (lowered) < 1.0f, "Sustain am Punkt nach unten ziehen");
+            const auto middle = e->gain->track().getCentre();
+            const auto right = middle.translated (0.25f * e->gain->track().getWidth(), 0);
+            e->gain->mouseDown (event (e->gain, middle, middle, false, true));
+            e->gain->mouseDrag (event (e->gain, right, middle, true, true));
+            e->gain->mouseUp (event (e->gain, right, middle, true));
+            check (std::abs (raw ("gain") - savedGain - 1.2f) < 0.01f, "Shift am Schieber bleibt relativ und zehnmal feiner");
+            set ("gain", savedGain);
+            e->labPresets.onChoose (2);
+            check (std::abs (raw ("cutoff") - 330) < 0.01f && raw ("gain") == savedGain, "Warmer Bass laesst den Ausgangspegel stehen");
+            e->labPresets.onChoose (3);
+            check (raw ("osc1Wave") == 2 && raw ("osc2Wave") == 3 && raw ("revMix") == 0.55f, "Glaeserne Welle mit Dreieck, Sinus und Hall");
+            e->labPresets.onChoose (4);
+            check (raw ("osc2Semi") == 7 && raw ("lfoDepth") == 1.55f, "Puls mit Quinte und LFO");
+            e->labReset.onClick();
+            check (raw ("lfoDepth") == 0 && raw ("revMix") == 0 && raw ("gain") == savedGain, "Lab zurueckgesetzt");
+            e->playDrone.onClick();
+            check (raw ("droneOn") == 1.0f && e->tab == 0, "Drone starten ohne Tabwechsel");
+            e->playDrone.onClick();
+            check (raw ("droneOn") == 0.0f, "Drone stoppen");
+
+            proc.reset();
+            set ("inputOn", 0);
+            set ("osc1Wave", 3); set ("osc2Wave", 3); set ("osc2Detune", 0);
+            set ("cutoff", 18000); set ("resonance", 0);
+            e->showTab (4);
+            auto advance = [&] (int ticks) {
+                for (int i = 0; i < ticks; ++i) { render (3, false); e->timerCallback(); }
+            };
+            advance (60);
+            const auto peakBin = [&] {
+                const auto& db = e->spectrum.spectrumDb;
+                return (int) (std::max_element (db.begin(), db.end()) - db.begin());
+            };
+            auto& view = e->eqView;
+            const auto before = view.createComponentSnapshot (view.getLocalBounds());
+            click (&e->playNote, e->playNote.getLocalBounds().toFloat().getCentre());
+            advance (8);
+            const auto after = view.createComponentSnapshot (view.getLocalBounds());
+            int changed = 0;
+            for (int y = 0; y < after.getHeight(); y += 3)
+                for (int x = 0; x < after.getWidth(); x += 3)
+                    if (before.getPixelAt (x, y) != after.getPixelAt (x, y)) ++changed;
+            check (changed > 100 && std::abs (peakBin() - 9) <= 1 && e->playNote.lit,
+                   "Live-Spektrum im EQ reagiert ohne Reglerbewegung auf 110 Hz (" + juce::String (changed) + " veraenderte Bildpunkte)");
+            advance (80);
+            check (! e->playNote.lit && e->spectrum.spectrumDb[(size_t) peakBin()] < -90.0f, "Probe-Note endet und das Spektrum klingt aus");
+            e->showTab (0);
+            check (e->keyPressed (juce::KeyPress ('A')) && e->noteKey == 'A', "Tastatur spielt im Lab");
+            e->focusLost (juce::Component::focusChangedDirectly);
+            check (! e->noteKey && ! e->playNote.lit, "Fokuswechsel beendet die Note");
+        }
+
+        {
+            const int lastTab = e->tab;
+            e->showTab (1);
+            auto choose = [&] (ChoicePills* c, bool right) {
+                click (c, { c->getWidth() * (right ? 0.75f : 0.25f), 12.0f });
+                e->timerCallback();
+            };
+            const float wasHeld = raw ("droneHold");
+            choose (e->droneEnsemble, true);
+            check (e->droneDensity->isVisible() && e->droneChange->isVisible() && e->droneHold->isVisible()
+                   && ! e->droneChange->getBounds().intersects (e->droneHold->getBounds()) && raw ("droneEnsemble") == 1,
+                   "Ensemble zeigt Dichte, Wechsel und Halten");
+            choose (e->droneHold, true);
+            check (! e->droneChange->isEnabled() && raw ("droneHold") == 1, "Halten pausiert Wechsel");
+            choose (e->droneHold, false);
+            check (e->droneChange->isEnabled() && raw ("droneHold") == 0, "Wandel gibt die Dauer wieder frei");
+            choose (e->droneEnsemble, false);
+            check (! e->droneDensity->isVisible() && ! e->droneChange->isVisible() && ! e->droneHold->isVisible()
+                   && raw ("droneEnsemble") == 0, "Basis blendet Ensemble-Regler aus");
+            set ("droneEnsemble", ensemble ? 1.0f : 0.0f);
+            set ("droneHold", wasHeld);
+            e->sampleLink.onClick();
+            check (e->tab == 3 && ! e->response.isVisible() && e->foundNow.isVisible() && e->sampleBars[2][4]->isVisible()
+                   && ! e->foundRows[0]->isVisible() && ! e->browser.isVisible(), "Samples führt direkt in den Mixer");
+            auto sounds = [&] (int i) {
+                click (&e->soundPages, { (i + 0.5f) * e->soundPages.getWidth() / 3.0f, 16.0f });
+            };
+            sounds (0);
+            check (e->foundRows[0]->isVisible() && ! e->sampleBars[0][0]->isVisible() && ! e->browser.isVisible(),
+                   "Quellen zeigt nur die Kategorien");
+            sounds (1);
+            check (e->browser.isVisible() && ! e->foundRows[0]->isVisible() && ! e->sampleBars[0][0]->isVisible(),
+                   "Browser ersetzt die Quellenliste, drei laufende Aufnahmen bleiben sichtbar");
+            sounds (2);
+            drag (e->sampleBars[1][3], 0.3f);
+            check (std::abs (raw ("sample2Send") - 0.3f) < 0.01f, "Hall der zweiten Spur per Maus einstellen");
+            e->tabs.select (lastTab);
+            e->showTab (lastTab);
+        }
+        if (const char* size = std::getenv ("FL_SIZE"))
+            e->setBoundsConstrained ({ 0, 0, atoi (size), FilterlaborEditor::heightFor (atoi (size)) });
+        std::printf ("Maus nachgestellt: %d Fehler\n", bad);
+    }
+    if (const char* size = std::getenv ("FL_SIZE"); size != nullptr && std::getenv ("FL_MOUSE") == nullptr)
+        ed->setBoundsConstrained ({ 0, 0, atoi (size), FilterlaborEditor::heightFor (atoi (size)) });
+    if (const char* view = std::getenv ("FL_AMBIENT"))
+    {
+        const juce::String mode (view);
+        auto expect = [&] (bool ok, const char* text) {
+            if (! ok) ++bad;
+            std::printf ("%s  %s\n", ok ? "OK" : "FEHLER", text);
+        };
+        e->ambientButton.onClick();
+        auto& ambient = *e->ambient;
+        auto wait = [&] (auto ready) {
+            for (int i = 0; i < 500 && ! ready(); ++i)
+            {
+                juce::Thread::sleep (10);
+                ambient.timerCallback();
+            }
+            return ready();
+        };
+        expect (wait ([&] { return ambient.shown == proc.dronePresetChoice() - 190; }), "Presetbild");
+        if (mode == "gallery" || mode == "test")
+        {
+            ambient.gallery.onClick();
+            expect (wait ([&] {
+                for (int i = 0; i < 6; ++i) if (! ambient.scenes[i].thumb.isValid()) return false;
+                return true;
+            }), "Alle sechs Offline-Motive geladen");
+        }
+        if (mode == "test")
+        {
+            ambient.select (2, true);
+            expect (wait ([&] { return ambient.shown == 2; }) && ! ambient.grid, "Galerie wechselt zur Szene");
+            ambient.fadeStart -= 4000;
+            ambient.timerCallback();
+            expect (ambient.previous.isValid() && ambient.blend > 0.45f && ambient.blend < 0.56f, "Halbe Ueberblendung bei vier Sekunden");
+            ambient.fadeStart -= 4500;
+            ambient.timerCallback();
+            expect (ambient.previous.isNull() && ambient.blend == 1, "Nach acht Sekunden altes Bild freigegeben");
+            ambient.lock.onClick();
+            proc.applyDronePreset (195, false);
+            ambient.timerCallback();
+            expect (ambient.selected == 2, "Fixierung bei Presetwechsel");
+            ambient.lock.onClick();
+            expect (wait ([&] { return ambient.shown == 5; }), "Bild folgt dem Klang");
+            ambient.slideshow.onClick();
+            ambient.selectedAt -= 61000;
+            ambient.timerCallback();
+            expect (wait ([&] { return ambient.shown == 0; }), "Diashow beginnt nach dem letzten Bild wieder vorn");
+            ambient.slideshow.onClick();
+            if (const auto* path = std::getenv ("FL_AMBIENT_TEST"))
+            {
+                e->setAmbient (false);
+                e->filesDropped ({ path }, 4, 4);
+                expect (e->ambientActive && wait ([&] { return ambient.shown == 6; })
+                        && ambient.folder().getChildFile (juce::File (path).getFileName()).existsAsFile(), "Eigenes Bild in isolierte Galerie kopiert");
+            }
+            ambient.setFull (true);
+            ambient.lastMove -= 4000;
+            ambient.timerCallback();
+            expect (! ambient.visibleControls, "Vollbild blendet Bedienelemente aus");
+            ambient.setFull (false);
+            ambient.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            expect (! e->ambientActive && e->canvas.isVisible(), "Escape zurueck ins Studio");
+        }
+        if (mode == "screen")
+        {
+            e->setAmbientScreen (true);
+            juce::Timer::callAfterDelay (1700, [&] {
+                expect (ambient.isOnDesktop() && ambient.getPeer() && ambient.getPeer()->isFullScreen(), "Natives Vollbild");
+                ambient.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                expect (! ambient.isOnDesktop() && ambient.getParentComponent() == e, "Escape ins Editorfenster");
+                juce::Timer::callAfterDelay (350, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+            });
+            juce::MessageManager::getInstance()->runDispatchLoop();
+        }
+    }
+    double peak = 0; for (int i = 0; i < 512; ++i) peak = std::max (peak, (double) std::abs (buf.getSample (0, i)));
+    std::printf ("letzter Block Spitze %.3f, Spitze am Ausgang %.3f, Pegel des Halls %.4f\n", peak, (double) proc.outPeak.load(), (double) proc.reverbLevel.load());
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
+    juce::File f (argc > 1 ? argv[1] : "/tmp/ui/preview.png"); f.deleteFile();
+    juce::FileOutputStream out (f); juce::PNGImageFormat png; png.writeImageToStream (img, out);
+    std::printf ("ok %dx%d\n", img.getWidth(), img.getHeight());
+    proc.editorBeingDeleted (ed.get());
+    return bad == 0 ? 0 : 1;
+}

@@ -1,0 +1,3479 @@
+#include "PluginEditor.h"
+#include <complex>
+
+using juce::Colour;
+using juce::Graphics;
+using juce::Justification;
+using juce::Rectangle;
+using juce::String;
+
+//==============================================================================
+juce::Font ui::font (float height, bool bold)
+{
+    return juce::Font (juce::FontOptions (height, bold ? juce::Font::bold : juce::Font::plain));
+}
+
+juce::Font ui::mono (float height)
+{
+    return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), height, juce::Font::plain));
+}
+
+String ui::format (float value, const String& unit)
+{
+    if (unit == "%")
+        return String (juce::roundToInt (value * 100.0f)) + " %";
+
+    if (unit == "Hz" && std::abs (value) >= 1000.0f)
+        return String (value / 1000.0f, 2).replaceCharacter ('.', ',') + " kHz";
+
+    const float a = std::abs (value);
+    if (unit == "s" && a < 1.0f)
+        return String (juce::roundToInt (value * 1000.0f)) + " ms";
+
+    const int decimals = unit == "st" ? 0 : (a < 10.0f ? 2 : (a < 100.0f ? 1 : 0));
+    const String number = decimals == 0 ? String (juce::roundToInt (value)) : String (value, decimals).replaceCharacter ('.', ',');
+    return number + (unit.isEmpty() ? String() : " " + unit);
+}
+
+static juce::RangedAudioParameter& parameter (FilterlaborProcessor& p, const char* id)
+{
+    auto* param = p.apvts.getParameter (id);
+    jassert (param != nullptr);
+    return *param;
+}
+
+// Weiches Licht von links oben. Die Konturen skalieren zusammen mit dem Editor.
+namespace
+{
+void roundedClip (Graphics& g, Rectangle<float> r, float radius)
+{
+    juce::Path clip;
+    clip.addRoundedRectangle (r, radius);
+    g.reduceClipRegion (clip);
+}
+
+void raised (Graphics& g, Rectangle<float> r, float radius, float lift)
+{
+    const float offset = lift * 0.40f;
+    if (! r.reduced (radius + lift).contains (g.getClipBounds().toFloat()))
+    {
+        for (int i = 12; i >= 1; --i)
+        {
+            const float d = lift * (float) i / 12;
+            const auto shape = r.expanded (d);
+            g.setColour (juce::Colours::white.withAlpha (0.147f - 0.0115f * i));
+            g.fillRoundedRectangle (shape.translated (-offset, -offset), radius + d);
+            g.setColour (Colour (0xff365041).withAlpha (0.046f - 0.0035f * i));
+            g.fillRoundedRectangle (shape.translated (offset, offset * 1.25f), radius + d);
+        }
+    }
+    g.setGradientFill (juce::ColourGradient (Colour (0xffe6ebe7), r.getTopLeft(),
+                                             Colour (0xffdce3de), r.getBottomRight(), false));
+    g.fillRoundedRectangle (r, radius);
+    g.setGradientFill (juce::ColourGradient (Colour (0x88ffffff), r.getTopLeft(),
+                                             Colour (0x18ffffff), r.getBottomRight(), false));
+    g.drawRoundedRectangle (r.reduced (0.5f), radius - 0.5f, 1.0f);
+}
+
+// Die Schatten sitzen beim eingelassenen Element innen am oberen und linken Rand.
+void inset (Graphics& g, Rectangle<float> r, float radius)
+{
+    g.setColour (Colour (0xffd3dcd6));
+    g.fillRoundedRectangle (r, radius);
+    juce::Graphics::ScopedSaveState save (g);
+    roundedClip (g, r, radius);
+    const float depth = juce::jmin (6.0f, radius * 0.53f);
+    for (int i = 7; i > 0; --i)
+    {
+        const float width = depth * (float) i / 5;
+        g.setColour (Colour (0x2dffffff));
+        g.drawRoundedRectangle (r.translated (-depth * 0.42f, -depth * 0.52f), radius, width);
+        g.setColour (Colour (0x0e304438));
+        g.drawRoundedRectangle (r.translated (depth * 0.4f, depth * 0.56f), radius, width);
+    }
+}
+
+void illuminated (Graphics& g, Rectangle<float> r)
+{
+    const float radius = r.getHeight() * 0.5f;
+    juce::ColourGradient light (Colour (0xffffa16b), r.getCentreX(), r.getY(),
+                                Colour (0xffff9258), r.getCentreX(), r.getBottom(), false);
+    light.addColour (0.28, Colour (0xffff8648));
+    light.addColour (0.78, Colour (0xffff702e));
+    g.setGradientFill (light);
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (Colour (0x35ffffff));
+    g.drawRoundedRectangle (r.reduced (0.6f), radius - 0.6f, 1.2f);
+}
+
+void displayBackground (Graphics& g, Rectangle<float> r, float radius = 16.0f)
+{
+    const auto light = r.getRelativePoint (0.30f, 0.12f);
+    g.setGradientFill (juce::ColourGradient (Colour (0xff3a5148), light, ui::screen,
+                                             light.translated (r.getWidth() * 0.72f, 0), true));
+    g.fillRoundedRectangle (r, radius);
+    g.setGradientFill (juce::ColourGradient (Colour (0x55000000), 0, r.getY(), Colour (0x00000000), 0, r.getY() + 10, false));
+    g.fillRoundedRectangle (r, radius);
+}
+
+void meter (Graphics& g, Rectangle<float> r, float fraction)
+{
+    const float radius = r.getHeight() * 0.5f;
+    g.setGradientFill (juce::ColourGradient (Colour (0xffabb9b0), 0, r.getY(), Colour (0xffdbe3dd), 0, r.getBottom(), false));
+    g.fillRoundedRectangle (r, radius);
+    if (fraction > 0.005f)
+        illuminated (g, r.withWidth (r.getWidth() * juce::jmin (1.0f, fraction)));
+}
+}
+
+//==============================================================================
+ParamBar::ParamBar (juce::RangedAudioParameter& p, String labelText, String unitText, int labelW)
+    : param (p), label (std::move (labelText)), unit (std::move (unitText)), labelWidth (labelW),
+      attach (p, [this] (float v)
+      {
+          value = v;
+          repaint();
+          if (onValueChange) onValueChange();
+      })
+{
+    attach.sendInitialUpdate();
+    setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+}
+
+Rectangle<float> ParamBar::track() const
+{
+    auto r = getLocalBounds().toFloat();
+    r.removeFromLeft ((float) labelWidth);
+    r.removeFromRight ((float) valueWidth);
+    return r.withSizeKeepingCentre (juce::jmax (10.0f, r.getWidth() - 16.0f), 12.0f);
+}
+
+void ParamBar::paintDial (Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    const auto centre = area.getCentre();
+    const bool large = area.getHeight() >= 120.0f;
+    const float r = juce::jmin (area.getWidth() * 0.41f, 0.5f * (area.getHeight() - 42.0f));
+    const auto disc = Rectangle<float> (2 * r, 2 * r).withCentre (centre);
+    raised (g, disc, r, r * (dragging ? 0.1f : 0.225f));
+
+    constexpr float sweep = juce::MathConstants<float>::pi * 0.75f;
+    const float n = param.convertTo0to1 (value);
+    const auto point = [centre] (float angle, float radius)
+    {
+        return centre.translated (std::sin (angle) * radius, -std::cos (angle) * radius);
+    };
+    const float ring = r * 0.78f;
+    const auto arc = [&] (float end, Colour col, float thickness)
+    {
+        if (end <= 0.0f) return;
+        juce::Path path;
+        path.addCentredArc (centre.x, centre.y, ring, ring, 0.0f, -sweep, sweep * (2 * end - 1), true);
+        g.setColour (col);
+        g.strokePath (path, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    const float w = large ? 3.1f : 2.4f;
+    arc (1, Colour (0x52ffffff), w + 1.6f);
+    arc (1, Colour (0xffcad4ce), w);
+    arc (n, ui::amber.withAlpha (0.18f), w + 2.3f);
+    arc (n, ui::amber, w);
+    g.setColour (ui::muted);
+    for (int i = -1; i <= 1; ++i)
+    {
+        const float a = (float) i * juce::MathConstants<float>::halfPi;
+        g.drawLine ({ point (a, r * 0.73f), point (a, r * 0.88f) }, 1.0f);
+    }
+    const float angle = sweep * (2 * n - 1);
+    const float dot = large ? 6.0f : 4.5f;
+    g.setColour (ui::amber);
+    g.fillEllipse (Rectangle<float> (dot, dot).withCentre (point (angle, ring)));
+    g.setColour (ui::text);
+    g.drawLine ({ centre, point (angle, r * 0.65f) }, large ? 1.6f : 1.3f);
+    const float hub = large ? 4.2f : 3.0f;
+    raised (g, Rectangle<float> (2 * hub, 2 * hub).withCentre (centre), hub, hub * 0.81f);
+
+    g.setColour (dragging || isMouseOver() ? ui::orangeText : ui::text);
+    g.setFont (ui::font (large ? 15.5f : 13.0f, true));
+    g.drawText (label, area.withHeight (17), Justification::centred);
+    g.drawText (textFor ? textFor (value) : ui::format (value, unit),
+                area.withTop (area.getBottom() - 17), Justification::centred);
+}
+
+void ParamBar::paint (Graphics& g)
+{
+    if (rotary)
+    {
+        paintDial (g);
+        return;
+    }
+    auto r = getLocalBounds().toFloat();
+    const auto t = track();
+    g.setColour (ui::text);
+    g.setFont (ui::font (13.5f));
+    g.drawText (labelFor ? labelFor (value) : label, r.withWidth ((float) labelWidth), Justification::centredLeft, true);
+
+    const float n = param.convertTo0to1 (value);
+    const float thumbX = t.getX() + n * t.getWidth();
+    inset (g, t.expanded (5.0f, 0.0f), 6.0f);
+    const auto& range = param.getNormalisableRange();
+    if (range.start < 0 && range.end > 0 && ! textFor)
+    {
+        const float zero = t.getX() + t.getWidth() * param.convertTo0to1 (0);
+        if (std::abs (thumbX - zero) > 1)
+            illuminated (g, t.reduced (0, 1).withLeft (std::min (zero, thumbX)).withRight (std::max (zero, thumbX)));
+        g.setColour (ui::muted);
+        g.drawVerticalLine (juce::roundToInt (zero), t.getY() + 2, t.getBottom() - 2);
+    }
+    else if (n > 0.0f)
+        illuminated (g, t.expanded (4.0f, -1.0f).withRight (thumbX + 4.0f));
+    const float d = dragging ? 18.0f : 16.0f;
+    const auto thumb = Rectangle<float> (d, d).withCentre ({ thumbX, t.getCentreY() });
+    raised (g, thumb, d * 0.5f, 3.3f);
+    g.setColour (dragging ? ui::orangeText : ui::text);
+    g.setFont (ui::font (13.0f, true));
+    g.drawText (textFor ? textFor (value) : ui::format (value, unit), r.removeFromRight ((float) valueWidth - 3.0f), Justification::centredRight, false);
+}
+
+void ParamBar::setFromX (float x)
+{
+    const auto t = track();
+    const float n = juce::jlimit (0.0f, 1.0f, (x - t.getX()) / t.getWidth());
+    attach.setValueAsPartOfGesture (param.getNormalisableRange().snapToLegalValue (param.convertFrom0to1 (n)));
+}
+
+void ParamBar::mouseDown (const juce::MouseEvent& e)
+{
+    if (! isEnabled()) return;
+    if (rotary)
+    {
+        if (e.getNumberOfClicks() > 1 || ! e.mods.isLeftButtonDown()) return;
+        lastPosition = e.position.y;
+        dragPosition = param.convertTo0to1 (value);
+        dragging = true;
+        attach.beginGesture();
+        repaint();
+        return;
+    }
+    // nur auf der Bahn greifen: ein Klick auf Namen oder Zahl darf den Wert nicht verstellen
+    const auto t = track();
+    if (e.position.x < t.getX() - 10.0f || e.position.x > t.getRight() + 10.0f)
+        return;
+
+    dragging = true;
+    attach.beginGesture();
+    lastPosition = e.position.x;
+    if (! e.mods.isShiftDown()) setFromX (e.position.x);
+    dragPosition = param.convertTo0to1 (value);
+    repaint();
+}
+
+void ParamBar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging) return;
+    const float here = rotary ? e.position.y : e.position.x;
+    const float delta = rotary ? (lastPosition - here) / 160.0f : (here - lastPosition) / track().getWidth();
+    lastPosition = here;
+    dragPosition = juce::jlimit (0.0f, 1.0f, dragPosition + delta * (e.mods.isShiftDown() ? 0.1f : 1.0f));
+    attach.setValueAsPartOfGesture (param.getNormalisableRange().snapToLegalValue (param.convertFrom0to1 (dragPosition)));
+}
+
+void ParamBar::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging)
+        attach.endGesture();
+    dragging = false;
+    repaint();
+}
+
+void ParamBar::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (! isEnabled()) return;
+    attach.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue()));
+}
+
+void ParamBar::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (! isEnabled() || dragging || wheel.deltaY == 0.0f) return;
+    const float step = e.mods.isShiftDown() ? 0.015f : 0.15f;
+    const float n = juce::jlimit (0.0f, 1.0f, param.convertTo0to1 (value) + wheel.deltaY * step);
+    attach.setValueAsCompleteGesture (param.getNormalisableRange().snapToLegalValue (param.convertFrom0to1 (n)));
+}
+
+//==============================================================================
+ChoicePills::ChoicePills (juce::RangedAudioParameter& p, juce::StringArray names, float textHeight)
+    : items (std::move (names)), fontSize (textHeight),
+      attach (p, [this] (float v) { index = juce::roundToInt (v); repaint(); })
+{
+    attach.sendInitialUpdate();
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+Rectangle<float> ChoicePills::cell (int i) const
+{
+    const float w = (float) getWidth() / (float) items.size();
+    return { (float) i * w, 0, w, (float) getHeight() };
+}
+
+void ChoicePills::paint (Graphics& g)
+{
+    inset (g, getLocalBounds().toFloat(), (float) getHeight() * 0.5f);
+    g.setFont (ui::font (fontSize + 1.0f, true));
+    for (int i = 0; i < items.size(); ++i)
+    {
+        const auto c = cell (i).reduced (2.5f, 3.0f);
+        const bool on = i == index;
+        if (on) illuminated (g, c);
+        g.setColour (on ? ui::ink : ui::text);
+        if (showWaveform && c.getWidth() >= 58.0f)
+        {
+            const float x = c.getX() + 6.0f, y = c.getCentreY();
+            juce::Path symbol;
+            if (i == 0)
+            {
+                symbol.startNewSubPath (x, y + 4);
+                symbol.lineTo (x + 12, y - 4);
+                symbol.lineTo (x + 12, y + 4);
+            }
+            else if (i == 1)
+            {
+                symbol.startNewSubPath (x, y + 4);
+                symbol.lineTo (x, y - 4);
+                symbol.lineTo (x + 6, y - 4);
+                symbol.lineTo (x + 6, y + 4);
+                symbol.lineTo (x + 12, y + 4);
+            }
+            else if (i == 2)
+            {
+                symbol.startNewSubPath (x, y + 4);
+                symbol.lineTo (x + 6, y - 4);
+                symbol.lineTo (x + 12, y + 4);
+            }
+            else
+            {
+                symbol.startNewSubPath (x, y);
+                symbol.cubicTo (x + 4, y - 13, x + 8, y + 13, x + 12, y);
+            }
+            g.strokePath (symbol, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawText (items[i], c.withTrimmedLeft (18), Justification::centred, false);
+        }
+        else
+            g.drawText (items[i], c, Justification::centred, false);
+    }
+}
+
+void ChoicePills::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < items.size(); ++i)
+        if (cell (i).contains (e.position))
+        {
+            attach.setValueAsCompleteGesture ((float) i);
+            return;
+        }
+}
+
+//==============================================================================
+// Gemeinsames Aussehen und Verhalten der Dropdowns
+
+static void styleDropMenu (juce::LookAndFeel_V4& look, Colour accent)
+{
+    look.setColour (juce::PopupMenu::backgroundColourId, ui::panel);
+    look.setColour (juce::PopupMenu::textColourId, ui::text);
+    look.setColour (juce::PopupMenu::highlightedBackgroundColourId, accent);
+    look.setColour (juce::PopupMenu::highlightedTextColourId, ui::ink);
+    look.setColour (juce::PopupMenu::headerTextColourId, ui::muted);
+}
+
+static void paintDropBox (Graphics& g, Rectangle<float> r, const String& text, bool marked, Colour accent)
+{
+    inset (g, r, r.getHeight() * 0.5f);
+
+    // Marke links: farbig, sobald etwas anderes als der erste Eintrag gewaehlt ist
+    g.setColour (marked ? accent : ui::line);
+    g.fillEllipse (r.getX() + 9.0f, r.getCentreY() - 2.5f, 5, 5);
+
+    g.setColour (ui::text);
+    g.setFont (ui::font (12.5f, true));
+    g.drawText (text, r.withTrimmedLeft (18.0f).withTrimmedRight (26.0f), Justification::centredLeft, true);
+
+    juce::Path arrow;
+    const auto a = Rectangle<float> (9.0f, 5.0f).withCentre ({ r.getRight() - 15.0f, r.getCentreY() });
+    arrow.startNewSubPath (a.getTopLeft());
+    arrow.lineTo (a.getCentreX(), a.getBottom());
+    arrow.lineTo (a.getTopRight());
+    g.setColour (ui::muted);
+    g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+/** Klappt das Menue unter dem Dropdown auf. chosen bekommt die ID des gewaehlten Eintrags (ab 1). */
+static void openDropMenu (juce::Component& owner, juce::LookAndFeel_V4& look, juce::PopupMenu menu, std::function<void (int)> chosen)
+{
+    menu.setLookAndFeel (&look);
+    // Das Menue haengt an der skalierten Flaeche des Editors, damit es mit dem Fenster groesser und kleiner wird
+    juce::Component* parent = owner.getTopLevelComponent();
+    for (auto* p = owner.getParentComponent(); p != nullptr; p = p->getParentComponent())
+        if (p->getComponentID() == "canvas")
+        {
+            parent = p;
+            break;
+        }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&owner)
+                                                  .withParentComponent (parent)
+                                                  .withDeletionCheck (owner)
+                                                  .withMinimumWidth (owner.getWidth())
+                                                  .withStandardItemHeight (26),
+                        [safe = juce::Component::SafePointer<juce::Component> (&owner), chosen = std::move (chosen)] (int result)
+                        {
+                            if (safe != nullptr && result > 0)
+                                chosen (result);
+                        });
+}
+
+//==============================================================================
+ChoiceDrop::ChoiceDrop (juce::RangedAudioParameter& p, juce::StringArray names, Colour accentColour)
+    : items (std::move (names)), colour (accentColour),
+      attach (p, [this] (float v) { index = juce::roundToInt (v); repaint(); })
+{
+    styleDropMenu (menuLook, colour);
+    attach.sendInitialUpdate();
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void ChoiceDrop::paint (Graphics& g)
+{
+    paintDropBox (g, getLocalBounds().toFloat(), items[juce::jlimit (0, items.size() - 1, index)], index > 0, colour);
+}
+
+void ChoiceDrop::mouseDown (const juce::MouseEvent&)
+{
+    juce::PopupMenu menu;
+    for (int i = 0; i < items.size(); ++i)
+        menu.addItem (i + 1, items[i], true, i == index);
+    openDropMenu (*this, menuLook, std::move (menu), [this] (int id) { attach.setValueAsCompleteGesture ((float) (id - 1)); });
+}
+
+void ChoiceDrop::setItem (int i, const String& text)
+{
+    if (i >= 0 && i < items.size() && items[i] != text)
+    {
+        items.set (i, text);
+        repaint();
+    }
+}
+
+void ChoiceDrop::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    if (wheel.deltaY == 0.0f)
+        return;
+
+    const int next = juce::jlimit (0, items.size() - 1, index + (wheel.deltaY < 0.0f ? 1 : -1));
+    if (next != index)
+        attach.setValueAsCompleteGesture ((float) next);
+}
+
+//==============================================================================
+ActionDrop::ActionDrop (Colour accentColour) : colour (accentColour)
+{
+    styleDropMenu (menuLook, colour);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void ActionDrop::show (const String& newText, bool isMarked)
+{
+    if (newText != text || isMarked != marked)
+    {
+        text = newText;
+        marked = isMarked;
+        repaint();
+    }
+}
+
+void ActionDrop::paint (Graphics& g)
+{
+    paintDropBox (g, getLocalBounds().toFloat(), text, marked, colour);
+}
+
+void ActionDrop::mouseDown (const juce::MouseEvent&)
+{
+    juce::PopupMenu menu;
+    if (onBuildMenu)
+        onBuildMenu (menu);
+    openDropMenu (*this, menuLook, std::move (menu), [this] (int id) { if (onChoose) onChoose (id); });
+}
+
+//==============================================================================
+TextKnob::TextKnob (String labelText) : label (std::move (labelText))
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void TextKnob::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    const float radius = r.getHeight() * 0.5f - 4.0f;
+    if (lit) illuminated (g, r.reduced (3, 4));
+    else if (down) inset (g, r.reduced (3, 4), radius);
+    else raised (g, r.reduced (3, 4), radius, 2.9f);
+    g.setColour (down ? ui::orangeText : ui::text);
+    g.setFont (ui::font (13.0f, true));
+    g.drawText (label, r, Justification::centred, false);
+}
+
+void TextKnob::mouseDown (const juce::MouseEvent&)
+{
+    down = true;
+    repaint();
+}
+
+void TextKnob::mouseUp (const juce::MouseEvent& e)
+{
+    const bool inside = down && getLocalBounds().contains (e.getPosition());
+    down = false;
+    repaint();
+    if (inside && onClick)
+        onClick();
+}
+
+//==============================================================================
+TabPills::TabPills (juce::StringArray names) : items (std::move (names))
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void TabPills::paint (Graphics& g)
+{
+    inset (g, getLocalBounds().toFloat(), (float) getHeight() * 0.5f);
+    const float w = (float) getWidth() / (float) items.size();
+    g.setFont (ui::font (13.5f, true));
+    for (int i = 0; i < items.size(); ++i)
+    {
+        const auto c = Rectangle<float> ((float) i * w, 0.0f, w, (float) getHeight()).reduced (2.5f, 3);
+        if (i == selected) illuminated (g, c);
+        g.setColour (i == selected ? ui::ink : ui::text);
+        g.drawText (items[i], c, Justification::centred, false);
+    }
+}
+
+void TabPills::mouseDown (const juce::MouseEvent& e)
+{
+    const int i = juce::jlimit (0, items.size() - 1, (int) (e.position.x / (float) getWidth() * (float) items.size()));
+    if (i != selected)
+    {
+        select (i);
+        if (onChange)
+            onChange (i);
+    }
+}
+
+//==============================================================================
+ResponseView::ResponseView (FilterlaborProcessor& p, const OutputSpectrum& fft)
+    : spectrum (fft), proc (p),
+      cutoffParam (parameter (p, "cutoff")), resParam (parameter (p, "resonance")), satParam (parameter (p, "saturation")),
+      cutoffAttach (cutoffParam, [this] (float v) { cutoff = v; repaint(); }),
+      resAttach (resParam, [this] (float v) { resonance = v; repaint(); }),
+      satAttach (satParam, [this] (float v) { saturation = v; repaint(); })
+{
+    cutoffAttach.sendInitialUpdate();
+    resAttach.sendInitialUpdate();
+    satAttach.sendInitialUpdate();
+}
+
+Rectangle<float> ResponseView::plot() const
+{
+    return getLocalBounds().toFloat().withTrimmedTop (34.0f);
+}
+
+float ResponseView::freqToX (double hz) const
+{
+    const auto p = plot();
+    return p.getX() + p.getWidth() * (float) (std::log10 (hz / 20.0) / 3.0);
+}
+
+double ResponseView::xToFreq (float x) const
+{
+    const auto p = plot();
+    return 20.0 * std::pow (1000.0, (double) ((x - p.getX()) / p.getWidth()));
+}
+
+float ResponseView::dbToY (double db) const
+{
+    const auto p = plot();
+    return juce::jlimit (p.getY() + 4.0f, p.getBottom(), p.getY() + p.getHeight() * (float) ((24.0 - db) / 72.0));
+}
+
+// Kleinsignal-Frequenzgang des Ladders am gewaehlten Abgriff, mit Rueckkopplung und Basskompensation
+double ResponseView::responseDb (double hz) const
+{
+    // die groesste Rueckkopplung haengt an der Saettigung: linear bleibt der Gipfel flacher (siehe LadderFilter::maxFeedback)
+    const double k    = juce::jmin (3.9, LadderFilter::maxFeedback ((double) saturation) * (double) resonance);
+    const double comp = (double) proc.apvts.getRawParameterValue ("bassComp")->load();
+    const int    taps = 1 + (int) proc.apvts.getRawParameterValue ("slope")->load();
+
+    const std::complex<double> G = 1.0 / std::complex<double> (1.0, hz / (double) cutoff);
+    const auto G2 = G * G, G4 = G2 * G2;
+    std::complex<double> Gn = G;
+    for (int i = 1; i < taps; ++i)
+        Gn *= G;
+
+    const double mag = std::abs ((1.0 + comp * k) * Gn / (1.0 + k * G4));
+    return 20.0 * std::log10 (juce::jmax (1.0e-6, mag));
+}
+
+OutputSpectrum::OutputSpectrum()
+    : fftData ((size_t) fftSize * 2, 0.0f), fftRight ((size_t) fftSize * 2, 0.0f), spectrumDb ((size_t) fftSize / 2, -120.0f),
+      recentRight ((size_t) fftSize, 0.0f), incomingRight ((size_t) FilterlaborProcessor::scopeSize, 0.0f),
+      recent ((size_t) fftSize, 0.0f), incoming ((size_t) FilterlaborProcessor::scopeSize, 0.0f)
+{
+}
+
+void OutputSpectrum::update (FilterlaborProcessor& proc)
+{
+    // neue Samples abholen und im eigenen Ring ablegen, das Fenster fuer die FFT daraus aufbauen
+    const int fresh = proc.readScope (incoming.data(), incomingRight.data(), (int) incoming.size());
+    if (fresh == 0)
+    {
+        // Kurze Pausen zwischen Host-Bloecken ueberbruecken. Haelt der Host an,
+        // das letzte Bild ausklingen lassen, statt es dauerhaft einzufrieren.
+        if (idleTicks >= 42 || ++idleTicks <= 3) return;
+        std::fill (recent.begin(), recent.end(), 0.0f);
+        std::fill (recentRight.begin(), recentRight.end(), 0.0f);
+    }
+    else
+        idleTicks = 0;
+    for (int i = 0; i < fresh; ++i)
+    {
+        recent[(size_t) recentPos] = incoming[(size_t) i];
+        recentRight[(size_t) recentPos] = incomingRight[(size_t) i];
+        recentPos = (recentPos + 1) & (fftSize - 1);
+    }
+    // beide Kanaele einzeln transformieren und die Leistungen mitteln: ein Signal nur rechts oder gegenphasig
+    // faellt so nicht aus dem Bild (bei gleichen Kanaelen kommt dasselbe heraus wie frueher mit links allein)
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto& data = ch == 0 ? fftData : fftRight;
+        const auto& source = ch == 0 ? recent : recentRight;
+        for (int i = 0; i < fftSize; ++i)
+            data[(size_t) i] = source[(size_t) ((recentPos + i) & (fftSize - 1))];
+        std::fill (data.begin() + fftSize, data.end(), 0.0f);
+        window.multiplyWithWindowingTable (data.data(), (size_t) fftSize);
+        fft.performFrequencyOnlyForwardTransform (data.data());
+    }
+
+    // einseitiges Amplitudenspektrum: das Fenster von JUCE ist schon auf Mittelwert 1 normiert,
+    // ein Sinus mit voller Aussteuerung liegt damit bei 0 dB
+    const float norm = 2.0f / (float) fftSize;
+    for (size_t i = 0; i < spectrumDb.size(); ++i)
+    {
+        const float both = std::sqrt (0.5f * (fftData[i] * fftData[i] + fftRight[i] * fftRight[i]));
+        const float db = juce::Decibels::gainToDecibels (both * norm, -120.0f);
+        spectrumDb[i] = juce::jmax (db, spectrumDb[i] - 2.5f);     // schneller Anstieg, weiches Abfallen
+    }
+
+    // Tiefe FFT-Bins einzeln verbinden, in den Hoehen je Spalte das Maximum
+    // nehmen, damit schmale Spitzen zwischen zwei Pixeln erhalten bleiben.
+    const double binHz = (proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0) / fftSize;
+    trace.clear();
+    float x = 0.0f, peak = -120.0f;
+    bool started = false;
+    for (size_t i = 1; i < spectrumDb.size(); ++i)
+    {
+        const double hz = (double) i * binHz;
+        if (hz + binHz < 20.0) continue;
+        const float next = (float) (std::log10 (hz / 20.0) / 3.0);
+        if (! started)
+        {
+            trace.startNewSubPath (0.0f, yForDb (spectrumDb[i]));
+            x = juce::jmax (0.0f, next);
+            started = true;
+        }
+        else if (next - x >= 1.0f / 680.0f)
+        {
+            trace.lineTo (x, yForDb (peak));
+            x = next;
+            peak = -120.0f;
+        }
+        peak = juce::jmax (peak, spectrumDb[i]);
+        if (hz >= 20000.0) break;
+    }
+    if (started) trace.lineTo (x, yForDb (peak));
+}
+
+void OutputSpectrum::draw (Graphics& g, Rectangle<float> p) const
+{
+    if (trace.isEmpty()) return;
+    const auto scale = juce::AffineTransform::scale (p.getWidth(), p.getHeight()).translated (p.getX(), p.getY());
+    auto fill = trace;
+    fill.lineTo (trace.getCurrentPosition().x, 1.0f);
+    fill.lineTo (0.0f, 1.0f);
+    fill.closeSubPath();
+    g.setGradientFill (juce::ColourGradient (ui::mint.withAlpha (0.49f), 0, p.getY(),
+                                             ui::mint.withAlpha (0.025f), 0, p.getBottom(), false));
+    g.fillPath (fill, scale);
+    g.setColour (ui::mint.withAlpha (0.83f));
+    g.strokePath (trace, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved), scale);
+}
+
+void ResponseView::paint (Graphics& g)
+{
+    const auto p = plot();
+
+    // Kopfzeile
+    auto head = getLocalBounds().toFloat().withHeight (26.0f);
+    g.setColour (ui::text);
+    g.setFont (ui::font (17.0f, true));
+    g.drawText (showSpectrum ? "Frequenzgang" : ui::U ("Filter A · Frequenzgang"), head, Justification::centredLeft, false);
+    g.setColour (ui::muted);
+    g.setFont (ui::font (13.0f));
+    g.drawText (ui::U ("Gipfel ziehen · horizontal Cutoff, vertikal Resonanz"), head, Justification::centredRight, false);
+
+    displayBackground (g, p);
+    g.saveState();
+    roundedClip (g, p, 16);
+    if (showSpectrum) spectrum.draw (g, p);
+    g.setColour (ui::grid);
+    for (int i = 1; i < 10; ++i)
+        g.fillRect (0.0f, p.getY() + p.getHeight() * (float) i * 0.1f, p.getWidth(), 0.7f);
+    for (int base : { 10, 100, 1000, 10000 })
+        for (int k = 2; k < 10 && base * k < 20000; ++k)
+            g.fillRect (freqToX (base * k), p.getY(), 0.7f, p.getHeight());
+    g.setFont (ui::font (12.0f, true));
+    for (const auto& mark : { std::pair<double, const char*> { 100.0, "100 Hz" }, { 1000.0, "1 kHz" }, { 10000.0, "10 kHz" } })
+    {
+        const float x = freqToX (mark.first);
+        g.setColour (ui::grid);
+        g.fillRect (x, p.getY(), 1.0f, p.getHeight());
+        g.setColour (ui::legend);
+        g.drawText (mark.second, Rectangle<float> (x - 30.0f, p.getBottom() - 22.0f, 60.0f, 14.0f), Justification::centred, false);
+    }
+    const float zeroY = dbToY (0.0);
+    g.setColour (Colour (0x60ffffff));
+    for (float x = p.getX(); x < p.getRight(); x += 8.0f)
+        g.fillRect (x, zeroY, 3.0f, 1.0f);
+    g.setColour (ui::legend);
+    g.drawText ("0 dB", Rectangle<float> (p.getX() + 6.0f, zeroY - 16.0f, 40.0f, 14.0f), Justification::centred, false);
+
+    // Filterkurve
+    juce::Path curve;
+    curve.startNewSubPath (p.getX(), dbToY (responseDb (xToFreq (p.getX()))));
+    for (float x = p.getX() + 2.0f; x <= p.getRight() + 0.5f; x += 2.0f)
+        curve.lineTo (x, dbToY (responseDb (xToFreq (x))));
+    g.setColour (ui::orange.withAlpha (0.045f));
+    g.strokePath (curve, juce::PathStrokeType (12.0f));
+    g.setColour (ui::orange.withAlpha (0.08f));
+    g.strokePath (curve, juce::PathStrokeType (8.0f));
+    g.setColour (ui::orange);
+    g.strokePath (curve, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // Drone: der Cutoff wandert um die Reglerstellung, die Marke zeigt, wo er gerade steht.
+    // In der Effekt-Fassung gilt dasselbe fuer den Eingang, auch bei ausgeschaltetem Drone.
+    const bool droneRuns = proc.apvts.getRawParameterValue ("droneOn")->load() > 0.5f;
+    const bool inputRuns = proc.isEffect() && proc.apvts.getRawParameterValue ("inputOn")->load() > 0.5f;
+    if (droneRuns || inputRuns)
+    {
+        const float live = proc.drone.cutoffNow.load (std::memory_order_relaxed);
+        if (live > 20.0f)
+        {
+            const float x = freqToX ((double) juce::jlimit (20.0f, 20000.0f, live));
+            g.setColour (ui::mint.withAlpha (0.8f));
+            for (float y = p.getY() + 6.0f; y < p.getBottom(); y += 7.0f)
+                g.fillRect (x, y, 1.5f, 4.0f);
+            g.setFont (ui::font (12.0f, true));
+            const bool left = x + 116 > p.getRight();
+            g.drawText ((droneRuns ? "Drone " : "Filter ") + ui::format (live, "Hz"),
+                        Rectangle<float> (left ? x - 116 : x + 6, p.getY() + 6, 110, 14),
+                        left ? Justification::centredRight : Justification::centredLeft, false);
+        }
+    }
+
+    // Griff auf dem Gipfel
+    const juce::Point<float> handle (freqToX ((double) cutoff), dbToY (responseDb ((double) cutoff)));
+    g.setColour (ui::orange.withAlpha (0.35f));
+    g.fillRect (handle.x, handle.y, 1.0f, p.getBottom() - handle.y);
+    g.setColour (ui::orange.withAlpha (dragging ? 0.32f : 0.18f));
+    g.fillEllipse (Rectangle<float> (34.0f, 34.0f).withCentre (handle));
+    g.setColour (ui::screen);
+    g.fillEllipse (Rectangle<float> (15.0f, 15.0f).withCentre (handle));
+    g.setColour (ui::orange);
+    g.drawEllipse (Rectangle<float> (15.0f, 15.0f).withCentre (handle), 2.5f);
+
+    g.restoreState();
+}
+
+void ResponseView::setFromMouse (const juce::MouseEvent& e)
+{
+    // relativ zum Punkt des Greifens: ein Klick ohne Bewegung laesst beide Werte, wie sie sind
+    const auto p = plot();
+    const float dx = (e.position.x - grabPoint.x) / p.getWidth();
+    const float dy = (e.position.y - grabPoint.y) / p.getHeight();
+
+    cutoffAttach.setValueAsPartOfGesture (juce::jlimit (20.0f, 20000.0f, grabCutoff * std::pow (1000.0f, dx)));
+    resAttach.setValueAsPartOfGesture (juce::jlimit (0.0f, 1.0f, grabResonance - dy / 0.6f));
+}
+
+void ResponseView::mouseDown (const juce::MouseEvent& e)
+{
+    if (! plot().contains (e.position))
+        return;
+
+    dragging = true;
+    grabPoint = e.position;
+    grabCutoff = cutoff;
+    grabResonance = resonance;
+    cutoffAttach.beginGesture();
+    resAttach.beginGesture();
+    repaint();
+}
+
+void ResponseView::mouseDrag (const juce::MouseEvent& e)    { if (dragging) setFromMouse (e); }
+
+void ResponseView::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging)
+    {
+        cutoffAttach.endGesture();
+        resAttach.endGesture();
+    }
+    dragging = false;
+    repaint();
+}
+
+void ResponseView::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (plot().contains (e.position) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
+//==============================================================================
+EnvelopeView::EnvelopeView (FilterlaborProcessor& p, const char* prefix, Colour c) : colour (c)
+{
+    size_t i = 0;
+    for (auto suffix : { "Attack", "Decay", "Sustain", "Release" })
+        params[i++] = &parameter (p, (String (prefix) + suffix).toRawUTF8());
+}
+
+juce::Point<float> EnvelopeView::node (int stage) const
+{
+    // Zeitachsen wie bei den Drehreglern. Die Dauer der Haltephase bestimmt die Taste.
+    const auto r = getLocalBounds().toFloat().reduced (9, 8);
+    const float sustain = 1.0f - params[2]->getValue();
+    const float v = params[(size_t) stage]->getValue();
+    switch (stage)
+    {
+        case 0: return r.getRelativePoint (0.03f + 0.21f * v, 0.0f);
+        case 1: return r.getRelativePoint (0.29f + 0.21f * v, sustain);
+        case 2: return r.getRelativePoint (0.65f, sustain);
+        default: return r.getRelativePoint (0.79f + 0.21f * v, 1.0f);
+    }
+}
+
+int EnvelopeView::nearest (float x) const
+{
+    for (int i = 0; i < 3; ++i)
+        if (x < (node (i).x + node (i + 1).x) * 0.5f) return i;
+    return 3;
+}
+
+void EnvelopeView::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (nearest (e.position.x) == 2 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::LeftRightResizeCursor);
+}
+
+void EnvelopeView::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isLeftButtonDown() || e.getNumberOfClicks() > 1) return;
+    grabbed = nearest (e.position.x);
+    auto& p = *params[(size_t) grabbed];
+    startValue = p.getValue();
+    p.beginChangeGesture();
+    repaint();
+}
+
+void EnvelopeView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (grabbed < 0) return;
+    const auto r = getLocalBounds().toFloat().reduced (9, 8);
+    const float delta = grabbed == 2 ? -(float) e.getDistanceFromDragStartY() / r.getHeight()
+                                     : (float) e.getDistanceFromDragStartX() / (0.21f * r.getWidth());
+    params[(size_t) grabbed]->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, startValue + delta));
+}
+
+void EnvelopeView::mouseUp (const juce::MouseEvent&)
+{
+    if (grabbed >= 0) params[(size_t) grabbed]->endChangeGesture();
+    grabbed = -1;
+    repaint();
+}
+
+void EnvelopeView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    auto& p = *params[(size_t) nearest (e.position.x)];
+    p.beginChangeGesture();
+    p.setValueNotifyingHost (p.getDefaultValue());
+    p.endChangeGesture();
+}
+
+void EnvelopeView::paint (Graphics& g)
+{
+    displayBackground (g, getLocalBounds().toFloat(), 13);
+    const auto r = getLocalBounds().toFloat().reduced (9, 8);
+    juce::Path line;
+    line.startNewSubPath (r.getBottomLeft());
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto pt = node (i);
+        line.lineTo (pt);
+        g.setColour (colour.withAlpha (0.25f));
+        g.drawVerticalLine (juce::roundToInt (pt.x), r.getY(), r.getBottom());
+        g.setColour (colour);
+        const float d = i == grabbed ? 10.0f : 6.5f;
+        g.fillEllipse (Rectangle<float> (d, d).withCentre (pt));
+    }
+    g.strokePath (line, juce::PathStrokeType (1.7f));
+    line.closeSubPath();
+    g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.34f), 0, r.getY(), colour.withAlpha (0.02f), 0, r.getBottom(), false));
+    g.fillPath (line);
+}
+
+//==============================================================================
+CircuitView::CircuitView (FilterlaborProcessor& p)
+    : proc (p),
+      slopeAttach (parameter (p, "slope"), [this] (float v) { slope = juce::roundToInt (v); repaint(); })
+{
+    slopeAttach.sendInitialUpdate();
+}
+
+CircuitView::Layout CircuitView::layout() const
+{
+    auto r = getLocalBounds().toFloat().reduced (6, 0).withTrimmedTop (34.0f).withHeight (78);
+    const float small = 60.0f, mid = 75.0f, gap = 10.0f;
+    const float big = (r.getWidth() - 2 * small - mid - 6 * gap) * 0.25f;
+
+    Layout l;
+    float x = r.getX();
+    l.in = { x, r.getY(), small, r.getHeight() };       x += small + gap;
+    l.drive = { x, r.getY(), mid, r.getHeight() };      x += mid + gap;
+    for (auto& s : l.stage)
+    {
+        s = { x, r.getY(), big, r.getHeight() };
+        x += big + gap;
+    }
+    l.out = { x, r.getY(), small, r.getHeight() };
+    return l;
+}
+
+bool CircuitView::updateMeters()
+{
+    bool changed = false;
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const float target = proc.stageSat[i].load (std::memory_order_relaxed);
+        const float next = target > glow[i] ? target : glow[i] + 0.25f * (target - glow[i]);
+        changed = changed || std::abs (next - glow[i]) > 0.002f;
+        glow[i] = next;
+    }
+
+    // Drive und Rueckkopplung stehen als Zahl in der Schaltung: auch ohne Klang (keine Saettigung) nachziehen
+    const float res   = proc.apvts.getRawParameterValue ("resonance")->load();
+    const float drive = proc.apvts.getRawParameterValue ("drive")->load();
+    if (res != shownRes || drive != shownDrive)
+    {
+        shownRes = res;
+        shownDrive = drive;
+        changed = true;
+    }
+
+    // Effekt-Fassung: Spitze am Eingang (faellt langsam), in ganzen dB, damit nicht jede Kleinigkeit neu zeichnet
+    if (proc.isEffect())
+    {
+        const float peak = proc.inPeak.load (std::memory_order_relaxed);
+        // Beim Abfallen nie unter den aktuellen Pegel geraten, sonst pendelt die Anzeige.
+        inShown = juce::jmax (peak, inShown * 0.93f);
+        const int dbNow = inShown > 1.0e-4f ? juce::roundToInt (juce::Decibels::gainToDecibels (inShown)) : -100;
+        if (dbNow != inShownDb)
+        {
+            inShownDb = dbNow;
+            changed = true;
+        }
+    }
+
+    if (changed)
+        repaint();
+    return changed;
+}
+
+void CircuitView::paint (Graphics& g)
+{
+    const auto l = layout();
+    const float res   = proc.apvts.getRawParameterValue ("resonance")->load();
+    const float drive = proc.apvts.getRawParameterValue ("drive")->load();
+
+    auto head = getLocalBounds().toFloat().withHeight (26.0f);
+    g.setColour (ui::text);
+    g.setFont (ui::font (17.0f, true));
+    g.drawText ("Schaltung", head, Justification::centredLeft, false);
+    g.setColour (ui::muted);
+    g.setFont (ui::font (13.0f));
+    g.drawText (ui::U ("Stufe anklicken, um den Abgriff zu wählen"),
+                head.withTrimmedLeft (102.0f), Justification::centredLeft, false);
+
+    // Verbindungen
+    const float midY = l.in.getCentreY();
+    g.setColour (ui::line);
+    g.fillRect (l.in.getRight(), midY - 1.0f, l.out.getX() - l.in.getRight(), 2.0f);
+
+    // Rueckkopplung: vom Ausgang der vierten Stufe zurueck vor die erste
+    const float tapX = 0.5f * (l.stage[3].getRight() + l.out.getX());
+    const float retX = 0.5f * (l.drive.getRight() + l.stage[0].getX());
+    const float railY = l.in.getBottom() + 25.0f;
+    juce::Path rail;
+    rail.startNewSubPath (tapX, midY);
+    rail.lineTo (tapX, railY - 10.0f);
+    rail.quadraticTo (tapX, railY, tapX - 10.0f, railY);
+    rail.lineTo (retX + 10.0f, railY);
+    rail.quadraticTo (retX, railY, retX, railY - 10.0f);
+    rail.lineTo (retX, midY);
+    g.setColour (ui::amber);
+    g.strokePath (rail, juce::PathStrokeType (2.0f));
+    g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre ({ tapX, midY }));
+    g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre ({ retX, midY }));
+
+    const auto chipText = ui::U ("Rückkopplung ") + ui::format (res, "%");
+    auto chip = Rectangle<float> (150.0f, 26.0f).withCentre ({ 0.5f * (tapX + retX), railY });
+    g.setColour (Colour (0xffffe0ca));
+    g.fillRoundedRectangle (chip, 13.0f);
+    g.setColour (ui::amber);
+    g.drawRoundedRectangle (chip, 13.0f, 1.0f);
+    g.setColour (ui::ink);
+    g.setFont (ui::font (13.0f, true));
+    g.drawText (chipText, chip, Justification::centred, false);
+
+    auto box = [&g] (Rectangle<float> r, const String& title, const String& sub = {})
+    {
+        raised (g, r, 17, 5);
+        g.setColour (ui::text);
+        g.setFont (ui::font (14.0f, true));
+        g.drawText (title, sub.isEmpty() ? r : r.withTrimmedBottom (19), Justification::centred, false);
+        g.setColour (ui::muted);
+        g.setFont (ui::font (12.5f));
+        g.drawText (sub, r.withTrimmedTop (22), Justification::centred, false);
+    };
+    box (l.in, "IN", proc.isEffect() ? (inShownDb > -80 ? String (inShownDb) + " dB" : String ("still")) : String());
+    box (l.drive, "Drive", ui::format (drive, "dB"));
+    box (l.out, "OUT");
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto r = l.stage[(size_t) i];
+        const float sat = juce::jlimit (0.0f, 1.0f, glow[(size_t) i]);
+        const bool tap = i == slope;
+        raised (g, r, 17, 5);
+        if (tap)
+        {
+            g.setColour (ui::amber);
+            g.drawRoundedRectangle (r, 17, 1.75f);
+        }
+        auto inner = r.reduced (5, 6);
+        g.setColour (ui::text);
+        g.setFont (ui::font (14.0f, true));
+        g.drawText ("Stufe " + String (i + 1), inner.removeFromTop (17), Justification::centred, false);
+        g.setColour (tap ? ui::orangeText : ui::muted);
+        g.setFont (ui::font (12.5f, tap));
+        g.drawText (String (6 * (i + 1)) + " dB" + (tap ? " Abgriff" : ""), inner.removeFromTop (17), Justification::centred, false);
+        inner.removeFromTop (5);
+        meter (g, inner.removeFromTop (7).reduced (6, 0), sat);
+        g.setColour (ui::muted);
+        g.setFont (ui::font (11.5f));
+        g.drawText (ui::U ("Sättigung ") + String (juce::roundToInt (100 * sat)) + " %",
+                    inner, Justification::centredBottom, false);
+    }
+}
+
+void CircuitView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto l = layout();
+    for (int i = 0; i < 4; ++i)
+        if (l.stage[(size_t) i].contains (e.position))
+            slopeAttach.setValueAsCompleteGesture ((float) i);
+}
+
+//==============================================================================
+DroneLanes::DroneLanes (FilterlaborProcessor& p) : proc (p)
+{
+    static const char* ids[] = { "droneL1", "droneL2", "droneL3", "droneL4", "droneL5" };
+    for (auto* id : ids)
+        addAndMakeVisible (levels.add (new ParamBar (parameter (p, id), {}, "%", 0)));
+
+    static const char* sourceIds[] = { "droneSrc1", "droneSrc2", "droneSrc3", "droneSrc4", "droneSrc5" };
+    const juce::StringArray sourceNames { "Klassisch", "Schwarm", ui::U ("Obertöne"), "Atem", "Chor", "Klangschale" };
+    for (auto* id : sourceIds)
+        addAndMakeVisible (sources.add (new ChoiceDrop (parameter (p, id), sourceNames, ui::cyan)));
+}
+
+Rectangle<int> DroneLanes::lane (int i) const
+{
+    const int h = getHeight() / 5;
+    return { 0, i * h, getWidth(), h - 6 };
+}
+
+void DroneLanes::resized()
+{
+    // je Schicht zwei Zeilen: oben Name, Ton und Pegel, darunter der Tongenerator
+    for (int i = 0; i < levels.size(); ++i)
+    {
+        const auto r = lane (i);
+        levels[i]->setBounds (r.withTrimmedLeft (128).withWidth (210).withHeight (28));
+        sources[i]->setBounds (r.withWidth (338).withTrimmedTop (r.getHeight() - 26).reduced (0, 1));
+    }
+}
+
+void DroneLanes::tick()
+{
+    if (++divider < 4)
+        return;
+    divider = 0;
+
+    for (size_t i = 0; i < 5; ++i)
+    {
+        history[i][(size_t) head] = proc.drone.layerNow[i].load (std::memory_order_relaxed);
+        shown[i] = proc.drone.intervalNow[i].load (std::memory_order_relaxed);
+    }
+    head = (head + 1) % historySize;
+    filled = juce::jmin (filled + 1, (int) historySize);
+    repaint();
+}
+
+void DroneLanes::paint (Graphics& g)
+{
+    const bool ensemble = parameter (proc, "droneEnsemble").getValue() > 0.5f;
+    const int root = 24 + 12 * (int) proc.apvts.getRawParameterValue ("droneOct")->load()
+                        + (int) proc.apvts.getRawParameterValue ("droneRoot")->load();
+    const int latest = (head + historySize - 1) % historySize;
+    int lead = -1;
+    if (ensemble)
+        for (int i = 2; i < 5; ++i)
+            if (history[i][latest] > (lead < 0 ? 0.01f : history[lead][latest]))
+                lead = i;
+
+    // Die fuenfte Schicht hiess bis zum 14.12.2026 "Luft": seit es den Regler "Luft" gibt, heisst sie "Spitze"
+    static const char* names[] = { "Sub", "Grund", "Mitte", "Hoch", "Spitze" };
+    for (int i = 0; i < 5; ++i)
+    {
+        auto r = lane (i).toFloat();
+
+        const auto colour = lead == i ? ui::orange : ui::mint;
+        g.setColour (lead == i ? ui::orangeText : ui::text);
+        g.setFont (ui::font (13.0f, true));
+        const auto top = r.withHeight (28.0f);
+        g.drawText (names[i], top.withWidth (60.0f), Justification::centredLeft, false);
+
+        const int st = shown[(size_t) i];
+        g.setColour (ui::muted);
+        g.setFont (ui::mono (11.5f));
+        const auto pitch = ensemble ? (history[i][latest] > 0.001f ? juce::MidiMessage::getMidiNoteName (root + st, true, true, 4) : ui::U ("–"))
+                                    : (st > 0 ? "+" : "") + String (st) + " st";
+        g.drawText (pitch, top.withTrimmedLeft (60.0f).withWidth (62.0f), Justification::centredLeft, false);
+
+        // Verlauf der letzten Sekunden
+        const auto trace = r.withTrimmedLeft (350.0f);
+        displayBackground (g, trace, 12);
+
+        if (filled > 1)
+        {
+            juce::Path path;
+            const auto area = trace.reduced (6.0f, 5.0f);
+            const int count = ensemble ? historySize : 180;
+            const int first = juce::jmax (0, filled - count);
+            for (int n = first; n < filled; ++n)
+            {
+                const float v = history[(size_t) i][(size_t) ((head - filled + n + historySize * 2) % historySize)];
+                const float x = area.getRight() - area.getWidth() * (float) (filled - 1 - n) / (float) (count - 1);
+                const float y = area.getBottom() - area.getHeight() * juce::jlimit (0.0f, 1.0f, v);
+                if (n == first)
+                    path.startNewSubPath (x, y);
+                else
+                    path.lineTo (x, y);
+            }
+            if (ensemble)
+            {
+                auto fill = path;
+                fill.lineTo (area.getRight(), area.getBottom());
+                fill.lineTo (path.getBounds().getX(), area.getBottom());
+                fill.closeSubPath();
+                g.setGradientFill (juce::ColourGradient (colour.withAlpha (0.46f), 0, area.getY(),
+                                                         colour.withAlpha (0.03f), 0, area.getBottom(), false));
+                g.fillPath (fill);
+            }
+            g.setColour (colour.withAlpha (0.85f));
+            g.strokePath (path, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            const auto end = path.getCurrentPosition();
+            g.setColour (colour);
+            g.fillEllipse (Rectangle<float> (7.0f, 7.0f).withCentre (end));
+        }
+    }
+}
+
+//==============================================================================
+ReverbView::ReverbView (FilterlaborProcessor& p) : proc (p) {}
+
+void ReverbView::tick()
+{
+    const auto now = proc.currentReverbParams();
+    const float target = proc.reverbLevel.load (std::memory_order_relaxed);
+    const float next = target > level ? target : level + 0.2f * (target - level);
+
+    const bool changed = first || now.mix != shown.mix || now.mode != shown.mode || now.decay != shown.decay || now.size != shown.size
+                      || now.dampHz != shown.dampHz || now.lowCutHz != shown.lowCutHz || now.freeze != shown.freeze
+                      || now.shimmer != shown.shimmer || now.pitch != shown.pitch || now.preDelayMs != shown.preDelayMs;
+    if (changed || std::abs (next - level) > 0.002f)
+    {
+        first = false;
+        shown = now;
+        level = next;
+        repaint();
+    }
+}
+
+void ReverbView::paint (Graphics& g)
+{
+    auto area = getLocalBounds().toFloat();
+    auto meterRow = area.removeFromBottom (22.0f);
+    const auto p = area.withTrimmedBottom (6.0f);
+
+    displayBackground (g, p);
+    g.saveState();
+    roundedClip (g, p, 16);
+
+    // Achsen: Frequenz 20 Hz bis 20 kHz, Nachhallzeit 0,1 bis 100 s, beide logarithmisch
+    auto xOf = [p] (double hz)      { return p.getX() + p.getWidth() * (float) (std::log10 (hz / 20.0) / 3.0); };
+    auto yOf = [p] (double seconds) { return p.getBottom() - p.getHeight() * (float) juce::jlimit (0.0, 1.0, std::log10 (juce::jmax (0.1, seconds) / 0.1) / 3.0); };
+
+    const std::pair<double, const char*> hzMarks[] = { { 100.0, "100 Hz" }, { 1000.0, "1 kHz" }, { 10000.0, "10 kHz" } };
+    const std::pair<double, const char*> timeMarks[] = { { 1.0, "1 s" }, { 10.0, "10 s" }, { 100.0, "100 s" } };
+    g.setColour (ui::grid);
+    for (const auto& mark : hzMarks)
+        g.fillRect (xOf (mark.first), p.getY(), 1.0f, p.getHeight());
+    for (const auto& mark : timeMarks)
+        g.fillRect (p.getX(), yOf (mark.first), p.getWidth(), 1.0f);
+
+    // Kurve: dieselbe Rechnung wie im Hall selbst (Verstaerkung und Daempfung je Umlauf)
+    const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+    const bool active = shown.mix > 0.0f;
+    juce::Path curve;
+    bool started = false;
+    for (float x = p.getX(); x <= p.getRight() + 0.5f; x += 3.0f)
+    {
+        const double hz = 20.0 * std::pow (1000.0, (double) ((x - p.getX()) / p.getWidth()));
+        const float y = yOf (juce::jmin (100.0, Reverb::decayAt (shown, juce::jmin (hz, 0.45 * rate), rate)));
+        if (! started)
+            curve.startNewSubPath (x, y);
+        else
+            curve.lineTo (x, y);
+        started = true;
+    }
+    juce::Path fill (curve);
+    fill.lineTo (p.getRight(), p.getBottom());
+    fill.lineTo (p.getX(), p.getBottom());
+    fill.closeSubPath();
+    g.saveState();
+    g.reduceClipRegion (p.toNearestInt());
+    g.setColour (ui::mint.withAlpha (active ? 0.12f : 0.05f));
+    g.fillPath (fill);
+    g.setColour (ui::mint.withAlpha (active ? 1.0f : 0.4f));
+    g.strokePath (curve, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.restoreState();
+
+    g.setColour (ui::legend);
+    g.setFont (ui::font (12.0f));
+    for (const auto& mark : hzMarks)
+        g.drawText (mark.second, Rectangle<float> (xOf (mark.first) + 5.0f, p.getBottom() - 18.0f, 60.0f, 14.0f), Justification::centredLeft, false);
+    for (const auto& mark : timeMarks)
+        g.drawText (mark.second, Rectangle<float> (p.getX() + 6.0f, yOf (mark.first) + 2.0f, 50.0f, 14.0f), Justification::centredLeft, false);
+
+    g.setColour (active ? ui::legend : ui::legend.withAlpha (0.82f));
+    g.setFont (ui::mono (12.0f));
+    static const char* intervals[] = { "+12", "+7", "+19", "-12" };
+    String info = shown.freeze ? String ("Halten: der Hall steht") : "Nachhallzeit " + ui::format (shown.decay, "s");
+    if (shown.shimmer > 0.0f && ! shown.freeze)
+        info << "   Shimmer " << intervals[juce::jlimit (0, 3, shown.pitch)] << " st, " << ui::format (shown.shimmer, "%");
+    if (! active)
+        info = ui::U ("Hall-Mix aus · unten rechts aufdrehen oder oben ein Preset wählen");
+    g.drawText (info, p.reduced (10.0f, 6.0f).withHeight (16.0f), Justification::centredRight, false);
+    g.restoreState();
+
+    // Pegel des Halls
+    g.setColour (ui::muted);
+    g.setFont (ui::font (11.0f));
+    g.drawText ("Pegel des Halls", meterRow.removeFromLeft (100.0f), Justification::centredLeft, false);
+    const auto barArea = meterRow.withSizeKeepingCentre (meterRow.getWidth(), 6.0f);
+    const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+    meter (g, barArea, (db + 60.0f) / 60.0f);
+}
+
+//==============================================================================
+static const char* const eqTypeNames[Equalizer::numTypes] = { "Aus", "Low Cut", "Low Shelf", "Bell", "Notch", "Band Pass", "High Shelf", "High Cut" };
+
+static void setRealValue (juce::RangedAudioParameter& p, float real)
+{
+    p.setValueNotifyingHost (p.convertTo0to1 (p.getNormalisableRange().snapToLegalValue (real)));
+}
+
+EqView::EqView (FilterlaborProcessor& p, const OutputSpectrum& fft) : spectrum (fft), proc (p)
+{
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const String n (b + 1);
+        freqParam[(size_t) b] = &parameter (p, ("eq" + n + "Freq").toRawUTF8());
+        gainParam[(size_t) b] = &parameter (p, ("eq" + n + "Gain").toRawUTF8());
+        qParam[(size_t) b]    = &parameter (p, ("eq" + n + "Q").toRawUTF8());
+    }
+}
+
+Rectangle<float> EqView::plot() const       { return getLocalBounds().toFloat(); }
+
+float EqView::xOf (double hz) const
+{
+    const auto p = plot();
+    return p.getX() + p.getWidth() * (float) (std::log10 (juce::jlimit (20.0, 20000.0, hz) / 20.0) / 3.0);
+}
+
+double EqView::hzOf (float x) const
+{
+    const auto p = plot();
+    return 20.0 * std::pow (1000.0, (double) juce::jlimit (0.0f, 1.0f, (x - p.getX()) / p.getWidth()));
+}
+
+float EqView::yOf (double db) const
+{
+    const auto p = plot();
+    return p.getCentreY() - 0.5f * p.getHeight() * (float) (juce::jlimit (-1.25 * rangeDb, 1.25 * rangeDb, db) / rangeDb);
+}
+
+double EqView::dbOf (float y) const
+{
+    const auto p = plot();
+    return rangeDb * (double) ((p.getCentreY() - y) / (0.5f * p.getHeight()));
+}
+
+juce::Point<float> EqView::node (int band) const
+{
+    const auto& b = shown.bands[(size_t) band];
+    return { xOf (b.freq), yOf (Equalizer::hasGain (b.type) ? (double) b.gainDb : 0.0) };
+}
+
+int EqView::bandAt (juce::Point<float> at, float radius) const
+{
+    int best = -1;
+    float bestDistance = radius;
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        if (shown.bands[(size_t) b].type == Equalizer::off) continue;
+        const float d = node (b).getDistanceFrom (at);
+        if (d <= bestDistance)
+        {
+            bestDistance = d;
+            best = b;
+        }
+    }
+    return best;
+}
+
+void EqView::tick()
+{
+    shown = proc.currentEqParams();
+    repaint();  // das Spektrum bewegt sich auch bei unveraenderten Baendern
+}
+
+void EqView::mouseDown (const juce::MouseEvent& e)
+{
+    tick();
+    grabbed = bandAt (e.position, 16.0f);
+    if (grabbed < 0)
+        return;
+
+    // gegriffen wird relativ: ein Klick ohne Bewegung aendert nichts
+    const auto& band = shown.bands[(size_t) grabbed];
+    grabPoint = e.position;
+    grabFreq = band.freq;
+    grabGain = band.gainDb;
+    grabHasGain = Equalizer::hasGain (band.type);
+    freqParam[(size_t) grabbed]->beginChangeGesture();
+    if (grabHasGain)
+        gainParam[(size_t) grabbed]->beginChangeGesture();
+    repaint();
+}
+
+void EqView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (grabbed < 0)
+        return;
+
+    setRealValue (*freqParam[(size_t) grabbed], (float) hzOf (xOf (grabFreq) + e.position.x - grabPoint.x));
+    if (grabHasGain)
+        setRealValue (*gainParam[(size_t) grabbed], (float) juce::jlimit (-18.0, 18.0, dbOf (yOf (grabGain) + e.position.y - grabPoint.y)));
+    tick();
+}
+
+void EqView::mouseUp (const juce::MouseEvent&)
+{
+    if (grabbed < 0)
+        return;
+
+    freqParam[(size_t) grabbed]->endChangeGesture();
+    if (grabHasGain)
+        gainParam[(size_t) grabbed]->endChangeGesture();
+    grabbed = -1;
+    repaint();
+}
+
+void EqView::mouseMove (const juce::MouseEvent& e)
+{
+    const int now = bandAt (e.position, 16.0f);
+    if (now != hover)
+    {
+        hover = now;
+        setMouseCursor (hover >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void EqView::mouseExit (const juce::MouseEvent&)
+{
+    if (hover >= 0)
+    {
+        hover = -1;
+        repaint();
+    }
+}
+
+void EqView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    tick();
+    const int band = bandAt (e.position, 16.0f);
+    if (band < 0 || ! Equalizer::hasGain (shown.bands[(size_t) band].type))
+        return;
+
+    auto& gain = *gainParam[(size_t) band];
+    gain.beginChangeGesture();
+    gain.setValueNotifyingHost (gain.getDefaultValue());
+    gain.endChangeGesture();
+    tick();
+}
+
+void EqView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    tick();
+    const int band = bandAt (e.position, 30.0f);
+    if (band < 0 || wheel.deltaY == 0.0f)
+        return;
+
+    auto& q = *qParam[(size_t) band];
+    q.beginChangeGesture();
+    q.setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, q.getValue() + wheel.deltaY * 0.15f));
+    q.endChangeGesture();
+    tick();
+}
+
+void EqView::paint (Graphics& g)
+{
+    const auto p = plot();
+    displayBackground (g, p);
+    juce::Graphics::ScopedSaveState displayState (g);
+    roundedClip (g, p, 16);
+    spectrum.draw (g, p);
+    g.setFont (ui::font (11.5f, true));
+    g.setColour (ui::mint);
+    for (int db : { 0, -24, -48, -72 })
+    {
+        const float y = p.getY() + p.getHeight() * OutputSpectrum::yForDb ((float) db);
+        g.drawText (String (db) + " dBFS", Rectangle<float> (p.getRight() - 66, y - 7, 57, 14), Justification::centredRight);
+    }
+
+    const std::pair<double, const char*> hzMarks[] = { { 100.0, "100 Hz" }, { 1000.0, "1 kHz" }, { 10000.0, "10 kHz" } };
+    const std::pair<double, const char*> dbMarks[] = { { 12.0, "+12 dB" }, { 0.0, "0 dB" }, { -12.0, "-12 dB" } };
+    for (const auto& mark : hzMarks)
+    {
+        g.setColour (ui::grid);
+        g.fillRect (xOf (mark.first), p.getY(), 1.0f, p.getHeight());
+    }
+    for (const auto& mark : dbMarks)
+    {
+        g.setColour (mark.first == 0.0 ? ui::line : ui::grid);
+        g.fillRect (p.getX(), yOf (mark.first), p.getWidth(), 1.0f);
+    }
+
+    // Kurven aus derselben Rechnung wie im Equalizer. Ist er aus, steht die Kurve blass da: so klaenge er.
+    const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+    const bool active = shown.on;
+    auto curveOf = [&] (const EqParams& params)
+    {
+        juce::Path path;
+        bool started = false;
+        for (float x = p.getX(); x <= p.getRight() + 0.5f; x += 2.0f)
+        {
+            const float y = yOf (Equalizer::magnitudeDb (params, hzOf (x), rate));
+            if (! started)
+                path.startNewSubPath (x, y);
+            else
+                path.lineTo (x, y);
+            started = true;
+        }
+        return path;
+    };
+
+    for (size_t b = 0; b < shown.bands.size(); ++b)
+        if (shown.bands[b].type != Equalizer::off)
+        {
+            EqParams one;
+            one.on = true;
+            one.bands[b] = shown.bands[b];
+            g.setColour (ui::orange.withAlpha (active ? 0.32f : 0.14f));
+            g.strokePath (curveOf (one), juce::PathStrokeType (1.0f));
+        }
+
+    EqParams all = shown;
+    all.on = true;
+    const auto curve = curveOf (all);
+    juce::Path fill (curve);
+    fill.lineTo (p.getRight(), yOf (0.0));
+    fill.lineTo (p.getX(), yOf (0.0));
+    fill.closeSubPath();
+    g.setColour (ui::orange.withAlpha (active ? 0.12f : 0.04f));
+    g.fillPath (fill);
+    g.setColour (ui::orange.withAlpha (active ? 1.0f : 0.4f));
+    g.strokePath (curve, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    g.setColour (ui::legend);
+    g.setFont (ui::font (12.0f));
+    for (const auto& mark : hzMarks)
+        g.drawText (mark.second, Rectangle<float> (xOf (mark.first) + 5.0f, p.getBottom() - 18.0f, 60.0f, 14.0f), Justification::centredLeft, false);
+    g.setColour (ui::orange);
+    for (const auto& mark : dbMarks)
+        g.drawText (mark.second, Rectangle<float> (p.getX() + 6.0f, yOf (mark.first) + 2.0f, 50.0f, 14.0f), Justification::centredLeft, false);
+
+    // Nur wirksame Bandtypen haben einen Griff.
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        if (shown.bands[(size_t) b].type == Equalizer::off) continue;
+        const float r = (b == grabbed || b == hover) ? 11.5f : 9.5f;
+        const auto dot = Rectangle<float> (2 * r, 2 * r).withCentre (node (b));
+        g.setColour (ui::screen);
+        g.fillEllipse (dot.expanded (1.3f));
+        g.setColour (active ? ui::orange : ui::orange.interpolatedWith (ui::screen, 0.35f));
+        g.fillEllipse (dot);
+        g.setColour (ui::ink);
+        g.setFont (ui::font (11.5f, true));
+        g.drawText (String (b + 1), dot, Justification::centred, false);
+    }
+
+    // oben rechts: das Band unter der Maus, sonst ob der EQ laeuft
+    String info;
+    const int band = grabbed >= 0 ? grabbed : hover;
+    if (band >= 0)
+    {
+        const auto& b = shown.bands[(size_t) band];
+        const int type = juce::jlimit (0, (int) Equalizer::numTypes - 1, b.type);
+        info << "Band " << (band + 1) << ": " << eqTypeNames[type] << "   " << ui::format (b.freq, "Hz");
+        if (Equalizer::hasGain (type))
+            info << "   " << (b.gainDb > 0.0f ? "+" : "") << ui::format (b.gainDb, "dB");
+        info << "   Q " << ui::format (b.q, "");
+    }
+    else if (! active)
+    {
+        info = "EQ ist aus";
+    }
+    g.setColour (active || band >= 0 ? ui::legend : ui::legend.withAlpha (0.82f));
+    g.setFont (ui::mono (12.0f));
+    g.drawText (info, p.reduced (10.0f, 6.0f).withTrimmedRight (64).withHeight (16.0f), Justification::centredRight, false);
+}
+
+//==============================================================================
+CheckRow::CheckRow (juce::RangedAudioParameter& p, String labelText, String detailText)
+    : label (std::move (labelText)), detail (std::move (detailText)),
+      attach (p, [this] (float v) { on = v > 0.5f; repaint(); })
+{
+    attach.sendInitialUpdate();
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void CheckRow::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.0f, 2.0f);
+    const auto box = Rectangle<float> (r.getX() + 2.0f, r.getCentreY() - 8.0f, 16.0f, 16.0f);
+    g.setColour (on ? ui::amber : ui::ground);
+    g.fillRoundedRectangle (box, 4.0f);
+    g.setColour (on ? ui::amber : ui::line);
+    g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
+    if (on)
+    {
+        juce::Path tick;
+        tick.startNewSubPath (box.getX() + 4.0f, box.getCentreY());
+        tick.lineTo (box.getX() + 7.0f, box.getBottom() - 4.5f);
+        tick.lineTo (box.getRight() - 3.5f, box.getY() + 4.5f);
+        g.setColour (ui::ink);
+        g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    auto textArea = r.withTrimmedLeft (28.0f);
+    const auto countArea = textArea.removeFromRight (46.0f);
+    g.setColour (on ? ui::text : ui::muted);
+    g.setFont (ui::font (12.5f, true));
+    g.drawText (label, textArea.withHeight (textArea.getHeight() * 0.5f + 1.0f), Justification::bottomLeft, false);
+    g.setColour (ui::muted.withAlpha (on ? 1.0f : 0.6f));
+    g.setFont (ui::font (11.0f));
+    g.drawText (detail, textArea.withTrimmedTop (textArea.getHeight() * 0.5f + 1.0f), Justification::topLeft, true);
+
+    // Zahl der Dateien im Ordner dieses Topfs
+    g.setFont (ui::mono (11.0f));
+    g.setColour (count > 0 ? (on ? ui::tealText : ui::muted) : ui::muted.withAlpha (0.6f));
+    g.drawText (count > 0 ? String (count) : String ("leer"), countArea, Justification::centredRight, false);
+}
+
+void CheckRow::mouseDown (const juce::MouseEvent&)
+{
+    attach.setValueAsCompleteGesture (on ? 0.0f : 1.0f);
+}
+
+//==============================================================================
+FoundNow::FoundNow (FilterlaborProcessor& p) : proc (p)
+{
+    for (auto& action : actions)
+    {
+        addAndMakeVisible (action);
+        action.show ("Zufall", false);
+        action.setTooltip (ui::U ("Fixieren, ersetzen, importieren oder entfernen. Audiodateien direkt auf die Spur ziehen."));
+    }
+}
+
+void FoundNow::resized()
+{
+    for (int i = 0; i < 3; ++i)
+        actions[i].setBounds (getWidth() - 112, (2 * i + 1) * getHeight() / 6 - 14, 108, 28);
+}
+
+void FoundNow::tick()
+{
+    bool changed = false;
+    for (int i = 0; i < found::Mixer::numSlots; ++i)
+    {
+        auto& line = lines[(size_t) i];
+        const int token = proc.foundMixer.tokenNow[(size_t) i].load (std::memory_order_relaxed);
+        const float progress = proc.foundMixer.progressNow[(size_t) i].load (std::memory_order_relaxed);
+        const float envelope = proc.foundMixer.envelopeNow[(size_t) i].load (std::memory_order_relaxed);
+        const int command = proc.foundMixer.commands[i].load();
+        if (token != line.token || command != line.command)
+        {
+            line.command = command;
+            actions[i].show (command > 0 ? "Fixiert" : command == -1 ? "Leer" : "Zufall", command > 0);
+            line.token = token;
+            line.info = command > 0 ? proc.foundLibrary.selection (i).fixed
+                                  : token > 0 ? proc.foundLibrary.info (token) : FoundLibrary::Info();
+            changed = true;
+        }
+        if (std::abs (progress - line.progress) > 0.002f || std::abs (envelope - line.envelope) > 0.01f)
+        {
+            line.progress = progress;
+            line.envelope = envelope;
+            changed = true;
+        }
+    }
+    if (changed)
+        repaint();
+}
+
+void FoundNow::paint (Graphics& g)
+{
+    const float rowH = (float) getHeight() / (float) found::Mixer::numSlots;
+    for (int i = 0; i < found::Mixer::numSlots; ++i)
+    {
+        const auto& line = lines[(size_t) i];
+        auto r = Rectangle<float> (0.0f, (float) i * rowH, (float) getWidth(), rowH).reduced (0.0f, 3.0f);
+        g.setColour (ui::ground);
+        g.fillRoundedRectangle (r, 6.0f);
+
+        if (hover == i)
+        {
+            g.setColour (ui::amber);
+            g.drawRoundedRectangle (r.reduced (1), 6, 2);
+        }
+        r.removeFromRight (118);
+        if (line.command == -1 || (line.token <= 0 && line.command <= 0))
+        {
+            g.setColour (ui::muted.withAlpha (0.6f));
+            g.setFont (ui::font (11.5f));
+            g.drawText ("Spur " + String (i + 1) + ui::U ("   ·   Audiodatei hier ablegen"), r.reduced (12.0f, 0.0f), Justification::centredLeft, false);
+            continue;
+        }
+
+        // Fortschritt als Flaeche, ihre Helligkeit folgt der Huellkurve (Ein- und Ausblenden)
+        g.setColour (ui::cyan.withAlpha (0.06f + 0.16f * line.envelope));
+        g.fillRoundedRectangle (r.withWidth (juce::jmax (6.0f, r.getWidth() * juce::jlimit (0.0f, 1.0f, line.progress))), 6.0f);
+
+        auto textArea = r.reduced (12.0f, 0.0f);
+        const String topf = line.info.category >= 0 ? String (found::categories[line.info.category].label) : String();
+        g.setColour (ui::tealText);
+        g.setFont (ui::font (11.0f, true));
+        g.drawText (String (i + 1) + "    " + topf, textArea.removeFromLeft (136.0f), Justification::centredLeft, true);
+        String credit = line.info.author;
+        if (line.info.license.isNotEmpty())
+            credit << ", " << line.info.license;
+        g.setColour (ui::muted);
+        g.setFont (ui::font (11.0f));
+        g.drawText (credit, textArea.removeFromRight (125.0f), Justification::centredRight, true);
+        g.setColour (ui::text);
+        g.setFont (ui::font (12.0f));
+        g.drawText (line.info.name, textArea.reduced (6.0f, 0.0f), Justification::centredLeft, true);
+    }
+}
+
+//==============================================================================
+ParamBar& FilterlaborEditor::bar (const char* id, const char* label, const char* unit, int labelW)
+{
+    auto* b = new ParamBar (parameter (proc, id), ui::U (label), unit, labelW);
+    controls.add (b);
+    addAndMakeVisible (b);
+    return *b;
+}
+
+ChoicePills& FilterlaborEditor::pills (const char* id, juce::StringArray names, float textHeight)
+{
+    auto* p = new ChoicePills (parameter (proc, id), std::move (names), textHeight);
+    controls.add (p);
+    addAndMakeVisible (p);
+    return *p;
+}
+
+ChoiceDrop& FilterlaborEditor::drop (const char* id, juce::StringArray names, Colour c)
+{
+    auto* d = new ChoiceDrop (parameter (proc, id), std::move (names), c);
+    controls.add (d);
+    addAndMakeVisible (d);
+    return *d;
+}
+
+namespace
+{
+// Der Lab-Klang umfasst auch Fett, Farbe und Hall-Mix. Die Ausgangslautstaerke,
+// der FX-Eingang, die Raumparameter, Drone und EQ bleiben beim Wechsel erhalten.
+constexpr const char* labNames[] { "Init", "Warmer Bass", "Gläserne Welle", "Puls" };
+struct LabSetting
+{
+    const char* id;
+    std::array<float, 3> values;
+};
+constexpr LabSetting labSettings[] {
+    { "cutoff", { 330, 3700, 560 } }, { "resonance", { 0.42f, 0.56f, 0.78f } },
+    { "drive", { 18, 14, 14 } }, { "saturation", { 1, 1, 1 } }, { "slope", { 3, 3, 3 } },
+    { "bassComp", { 0.5f, 0.5f, 0.5f } }, { "keyTrack", { 0.5f, 0.5f, 0.5f } },
+    { "envAmount", { 2, 1.5f, 1.5f } }, { "fAttack", { 0.003f, 0.003f, 0.003f } },
+    { "fDecay", { 0.35f, 0.35f, 0.35f } }, { "fSustain", { 0.6f, 0.6f, 0.6f } },
+    { "fRelease", { 0.3f, 0.3f, 0.3f } }, { "aAttack", { 0.003f, 0.2f, 0.003f } },
+    { "aDecay", { 0.25f, 0.25f, 0.25f } }, { "aSustain", { 0.48f, 0.8f, 0.8f } },
+    { "aRelease", { 0.25f, 1.3f, 0.25f } }, { "osc1Wave", { 0, 2, 0 } },
+    { "osc2Wave", { 0, 3, 1 } }, { "osc2Semi", { 0, 12, 7 } }, { "osc2Detune", { 7, 12, 7 } },
+    { "oscMix", { 0.5f, 0.5f, 0.5f } }, { "subLevel", { 0.65f, 0, 0 } }, { "noiseLevel", { 0, 0, 0 } },
+    { "lfoRate", { 2, 2, 3 } }, { "lfoDepth", { 0, 0, 1.55f } },
+    { "fat", { 0.55f, 0.55f, 0.55f } }, { "fatColor", { 0.3f, 0.3f, 0.3f } },
+    { "revMix", { 0, 0.55f, 0.19f } }
+};
+
+float labValue (const juce::RangedAudioParameter& p, const LabSetting& setting, int index)
+{
+    return index == 0 ? p.getDefaultValue() : p.convertTo0to1 (setting.values[(size_t) index - 1]);
+}
+
+int matchingLabPreset (FilterlaborProcessor& proc)
+{
+    for (int i = 0; i < (int) std::size (labNames); ++i)
+    {
+        const auto matches = [&] (const LabSetting& setting)
+        {
+            auto& p = parameter (proc, setting.id);
+            return std::abs (p.getValue() - labValue (p, setting, i)) < 0.00001f;
+        };
+        if (std::all_of (std::begin (labSettings), std::end (labSettings), matches)) return i;
+    }
+    return -1;
+}
+}
+
+void FilterlaborEditor::updateLabPreset()
+{
+    const int i = matchingLabPreset (proc);
+    labPresets.show (i >= 0 ? ui::U (labNames[i]) : "Eigener Klang", i > 0);
+}
+
+FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
+    : AudioProcessorEditor (p), proc (p), response (p, spectrum), circuit (p), lanes (p), reverbView (p), foundNow (p), eqView (p, spectrum),
+      filterEnvelope (p, "f", ui::orange), ampEnvelope (p, "a", ui::mint)
+{
+    addAndMakeVisible (ambientButton);
+    ambientButton.setTooltip (ui::U ("Ambient-Modus mit Galerie und Vollbild öffnen"));
+    ambientButton.onClick = [this] { setAmbient (true); };
+    addAndMakeVisible (playDrone);
+    addAndMakeVisible (playNote);
+    addAndMakeVisible (labPresets);
+    addAndMakeVisible (labReset);
+    playDrone.onClick = [this]
+    {
+        auto& on = parameter (proc, "droneOn");
+        on.beginChangeGesture();
+        on.setValueNotifyingHost (on.getValue() > 0.5f ? 0.0f : 1.0f);
+        on.endChangeGesture();
+    };
+    playNote.onClick = [this]
+    {
+        noteKey = 0;
+        noteTicks = 21; // 700 ms
+        playNote.setLit (true);
+        proc.previewNote (45);
+    };
+    labPresets.onBuildMenu = [this] (juce::PopupMenu& menu)
+    {
+        const int match = matchingLabPreset (proc);
+        for (int i = 0; i < (int) std::size (labNames); ++i)
+            menu.addItem (i + 1, ui::U (labNames[i]), true, i == match);
+    };
+    labPresets.onChoose = [this] (int id)
+    {
+        if (id < 1 || id > (int) std::size (labNames)) return;
+        for (const auto& setting : labSettings)
+        {
+            auto& param = parameter (proc, setting.id);
+            const float target = labValue (param, setting, id - 1);
+            if (param.getValue() == target) continue;
+            param.beginChangeGesture();
+            param.setValueNotifyingHost (target);
+            param.endChangeGesture();
+        }
+        updateLabPreset();
+    };
+    labReset.onClick = [this] { stopPreview(); labPresets.onChoose (1); };
+    addAndMakeVisible (presets);
+    addAndMakeVisible (presetReset);
+    addAndMakeVisible (presetSave);
+    addChildComponent (presetName);
+
+    // Menue der Presets: Grundeinstellung, Werkspresets, eigene Presets, Loeschen
+    enum { firstUserId = 1000, deleteId = 5000 };
+    presets.onBuildMenu = [this] (juce::PopupMenu& menu)
+    {
+        const auto factory = FilterlaborProcessor::dronePresetNames();
+        const auto current = proc.userDronePreset();
+        const int choice = proc.dronePresetChoice();
+
+        menu.addItem (1, factory[0], true, current.isEmpty() && choice == 0);
+        // je Gruppe ein Untermenue: die Tabelle ist zu lang fuer eine einzige Liste
+        menu.addSectionHeader ("Werkspresets");
+        for (const auto& group : dronePresets::groups)
+        {
+            juce::PopupMenu inner;
+            for (int i = group.first; i <= group.last && i < factory.size(); ++i)
+                inner.addItem (i + 1, factory[i], true, current.isEmpty() && choice == i);
+            menu.addSubMenu (ui::U (group.name), inner, true, nullptr, current.isEmpty() && choice >= group.first && choice <= group.last);
+        }
+
+        menu.addSectionHeader ("Eigene Presets");
+        menuUserPresets = FilterlaborProcessor::userDronePresetNames();
+        for (int i = 0; i < menuUserPresets.size(); ++i)
+            menu.addItem (firstUserId + i, menuUserPresets[i], true, menuUserPresets[i] == current);
+        if (menuUserPresets.isEmpty())
+            menu.addItem (firstUserId - 1, ui::U ("noch keine, anlegen mit \"Speichern\""), false, false);
+
+        menuDeleteName = current;
+        if (current.isNotEmpty())
+        {
+            menu.addSeparator();
+            menu.addItem (deleteId, ui::U ("Löschen (in den Papierkorb): ") + current);
+        }
+    };
+    presets.onChoose = [this] (int id)
+    {
+        // ein Preset schaltet den Drone gleich ein, die Grundeinstellung laesst den Schalter, wie er ist
+        if (id == deleteId)
+            proc.deleteUserDronePreset (menuDeleteName);        // der Name, der im Menue stand
+        else if (id >= firstUserId)
+            proc.applyUserDronePreset (menuUserPresets[id - firstUserId], true);
+        else
+            proc.applyDronePreset (id - 1, id > 1);
+        updatePresetState();
+    };
+    presetReset.onClick = [this]
+    {
+        if (namingPreset)
+            endPresetNaming (false);
+        else
+            proc.reapplyDronePreset();
+        updatePresetState();
+    };
+    presetSave.onClick = [this]
+    {
+        if (namingPreset)
+            endPresetNaming (true);
+        else
+            beginPresetNaming();
+    };
+
+    presetName.setMultiLine (false);
+    presetName.setFont (ui::font (12.5f, true));
+    presetName.setIndents (10, 6);
+    presetName.setInputRestrictions (48);
+    presetName.setTextToShowWhenEmpty ("Name des Presets", ui::muted);
+    presetName.setColour (juce::TextEditor::backgroundColourId, ui::ground);
+    presetName.setColour (juce::TextEditor::textColourId, ui::text);
+    presetName.setColour (juce::TextEditor::highlightColourId, ui::cyan.withAlpha (0.35f));
+    presetName.setColour (juce::TextEditor::outlineColourId, ui::cyan);
+    presetName.setColour (juce::TextEditor::focusedOutlineColourId, ui::cyan);
+    presetName.setColour (juce::CaretComponent::caretColourId, ui::cyan);
+    presetName.onReturnKey = [this] { endPresetNaming (true); };
+    presetName.onEscapeKey = [this] { endPresetNaming (false); };
+
+    addAndMakeVisible (response);
+    addAndMakeVisible (circuit);
+    addAndMakeVisible (lanes);
+    addAndMakeVisible (reverbView);
+    addAndMakeVisible (hallPresets);
+    addAndMakeVisible (eqPresets);
+    addAndMakeVisible (tabs);
+
+    const juce::StringArray waves { "Saw", "Square", "Tri", "Sine" };
+
+    // --- Lab ---
+    cutoffDial = &bar ("cutoff", "Cutoff", "Hz");
+    resDial = &bar ("resonance", "Resonance", "%");
+    drive     = &bar ("drive", "Drive", "dB");
+    // Saettigung des Ladders: 100 % ist die Transistor-Kennlinie, 0 % rechnet linear (dann ohne Mischtoene)
+    saturation = &bar ("saturation", "Saturation", "%");
+    saturation->textFor = [] (float s) { return s <= 0.0f ? String ("linear") : ui::format (s, "%"); };
+    bassComp  = &bar ("bassComp", "Bass-Komp.", "%");
+    keyTrack  = &bar ("keyTrack", "Keytracking", "%");
+    envAmount = &bar ("envAmount", "Env Amount", "oct");
+    if (proc.isEffect())
+    {
+        inputOn    = &pills ("inputOn", { "Aus", "An" });
+        inputLevel = &bar ("inputLevel", "", "dB", 0);
+    }
+
+    osc1Wave   = &pills ("osc1Wave", waves);
+    osc2Wave   = &pills ("osc2Wave", waves);
+    osc1Wave->showWaveform = osc2Wave->showWaveform = true;
+    osc2Semi   = &bar ("osc2Semi", "Osc 2 Halbton", "st");
+    osc2Detune = &bar ("osc2Detune", "Osc 2 Detune", "ct");
+    oscMix     = &bar ("oscMix", "Mix 1 / 2", "%");
+    subLevel   = &bar ("subLevel", "Sub", "%");
+    noiseLevel = &bar ("noiseLevel", "Noise", "%");
+
+    lfoRate  = &bar ("lfoRate", "Rate", "Hz");
+    lfoDepth = &bar ("lfoDepth", "Tiefe", "oct");
+
+    fA = &bar ("fAttack", "Attack", "s", 22);
+    fD = &bar ("fDecay", "Decay", "s", 22);
+    fS = &bar ("fSustain", "Sustain", "%", 22);
+    fR = &bar ("fRelease", "Release", "s", 22);
+    aA = &bar ("aAttack", "Attack", "s", 22);
+    aD = &bar ("aDecay", "Decay", "s", 22);
+    aS = &bar ("aSustain", "Sustain", "%", 22);
+    aR = &bar ("aRelease", "Release", "s", 22);
+
+    addAndMakeVisible (filterEnvelope);
+    addAndMakeVisible (ampEnvelope);
+    labOnly = { &filterEnvelope, &ampEnvelope, &labPresets, &labReset, &circuit, drive, saturation, bassComp, keyTrack, envAmount, osc1Wave, osc2Wave, osc2Semi, osc2Detune, oscMix,
+                subLevel, noiseLevel, lfoRate, lfoDepth, fA, fD, fS, fR, aA, aD, aS, aR };
+    if (inputOn != nullptr)
+    {
+        labOnly.push_back (inputOn);
+        labOnly.push_back (inputLevel);
+    }
+
+    // --- Drone ---
+    addAndMakeVisible (dronePages);
+    addAndMakeVisible (sampleLink);
+    dronePage = parameter (proc, "droneFugue").getValue() > 0.0f ? 2 : 0;
+    dronePages.select (dronePage);
+    dronePages.onChange = [this] (int page) { dronePage = page; layout(); canvas.repaint(); };
+    sampleLink.onClick = [this] {
+        soundPage = 2;
+        soundPages.select (soundPage);
+        tabs.select (3);
+        showTab (3);
+    };
+    droneEnsemble = &pills ("droneEnsemble", { "Basis", "Ensemble" });
+    droneHold = &pills ("droneHold", { "Wandel", "Halten" });
+    droneDensity = &bar ("droneDensity", "Dichte", "%", 52);
+    droneChange = &bar ("droneChange", "Wechsel", "s", 64);
+    droneDensity->valueWidth = 52;
+    droneChange->valueWidth = 54;
+    droneChange->textFor = [] (float v) { return String (juce::roundToInt (v)) + " s"; };
+    droneEnsemble->setTooltip (ui::U ("Im Ensemble lösen sich die oberen Stimmen über einem gemeinsamen Grundton ab."));
+    droneDensity->setTooltip (ui::U ("Wie stark sich Hoch und Spitze überlappen. Links bleibt mehr Platz für die tiefen Stimmen."));
+    droneChange->setTooltip (ui::U ("Mittlere Dauer eines Wechsels. Die einzelnen Übergänge dauern unterschiedlich lang."));
+    droneHold->setTooltip (ui::U ("Halten stoppt den Wechsel der Stimmen. Schwebung, Klangfarbe und eine laufende Fuge bewegen sich weiter."));
+    droneRoot = &pills ("droneRoot", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 11.0f);
+    droneOct  = &pills ("droneOct", { "1", "2", "3" });
+    droneMood = &drop ("droneMood", { "Grund", "Quinte", "Moll", "Dur", "Sus2", "Sus4", "Dunkel",
+                                      "Moll 7", "Dur maj7", "Dominant 7", "Vermindert", "Dur add9" }, ui::cyan);
+    droneWave = &pills ("droneWave", waves);
+
+    juce::StringArray fugueNames { "Aus" };
+    for (const auto& f : bach::fugues)
+        fugueNames.add (f.name);
+    fugueNames.add ("Eigene MIDI-Datei");               // Eintrag bach::userChoice, zeigt nach dem Laden den Namen der Datei
+    droneFugue      = &drop ("droneFugue", fugueNames, ui::cyan);
+    addAndMakeVisible (midiLoad);
+    midiLoad.onClick = [this]
+    {
+        static juce::File lastFolder = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        midiChooser = std::make_unique<juce::FileChooser> (ui::U ("MIDI-Datei für die eigene Fuge wählen"), lastFolder, "*.mid;*.midi");
+        midiChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& chooser)
+                                  {
+                                      const auto file = chooser.getResult();
+                                      if (file.existsAsFile())
+                                      {
+                                          lastFolder = file.getParentDirectory();
+                                          loadMidi (file);
+                                      }
+                                  });
+    };
+    refreshMidiInfo (true);
+    droneFugueMode  = &pills ("droneFugueMode", { "Akkorde", "Melodie", "Beides" });
+    droneFugueCycle = &bar ("droneFugueCycle", "Durchlauf", "s");
+
+    droneMove       = &bar ("droneMove", "Bewegung", "%");
+    droneTempo      = &bar ("droneTempo", "Tempo", "x");
+    droneBeat       = &bar ("droneBeat", "Schwebung", "%");
+    droneDrift      = &bar ("droneDrift", "Drift", "ct");
+    droneFilterMove = &bar ("droneFilterMove", "Filterbewegung", "oct");
+    droneWidth      = &bar ("droneWidth", "Breite", "%");
+    droneNoise      = &bar ("droneNoise", "Rauschen", "%");
+    droneNoiseColor = &bar ("droneNoiseColor", "Rauschfarbe", "Hz");
+    droneLevel      = &bar ("droneLevel", "Pegel", "dB");
+
+    // binaurale Schwebung: der Name zeigt das Band, unter 0,5 Hz ist sie aus
+    droneBinaural      = &bar ("droneBinaural", "Binaural", "Hz");
+    droneBinauralLevel = &bar ("droneBinauralLevel", "Binaural-Pegel", "dB");
+    droneBinaural->labelFor = [] (float hz) { return hz < 0.5f ? String ("Binaural") : "Binaural " + String (DroneEngine::binauralBand (hz)); };
+    droneBinaural->textFor  = [] (float hz) { return hz < 0.5f ? String ("Aus") : ui::format (hz, "Hz"); };
+
+    // leichter und luftiger: Lage der oberen Schichten, Glaette, Luft
+    droneLift   = &pills ("droneLift", { "0", "+1", "+2" });
+    droneSmooth = &bar ("droneSmooth", "Glätte", "%");
+    droneAir    = &bar ("droneAir", "Luft", "%");
+
+    // Klangerzeuger entkoppelt: Glanz (Linien der Luft), Entflechten, Verstimmung, Schwinden.
+    // Glanz und Schwinden stehen am linken Anschlag auf "folgt" (der Luft, der Schwebung): so war es vor dem Umbau.
+    droneAirLines = &bar ("droneAirLines", "Glanz", "%");
+    droneThin     = &bar ("droneThin", "Entflechten", "%");
+    droneDetune   = &bar ("droneDetune", "Verstimmung", "%");
+    droneFade     = &bar ("droneFade", "Schwinden", "%");
+    droneAirLines->textFor = [] (float v) { return drone::isFollowing (v) ? String ("folgt") : ui::format (juce::jmax (0.0f, v), "%"); };
+    droneFade->textFor     = [] (float v) { return drone::isFollowing (v) ? String ("folgt") : ui::format (juce::jmax (0.0f, v), "%"); };
+    droneThin->textFor     = [] (float v) { return v <= 0.0f ? String ("Aus") : ui::format (v, "%"); };
+
+    droneOnly = { &lanes, droneLift, droneSmooth, droneAir, droneAirLines, droneThin, droneDetune, droneFade, &presets, &presetReset, &presetSave, &midiLoad, droneRoot, droneOct, droneMood, droneWave, droneFugue, droneFugueMode, droneFugueCycle,
+                  droneMove, droneTempo, droneBeat, droneDrift, droneFilterMove, droneWidth, droneNoise, droneNoiseColor, droneLevel,
+                  droneBinaural, droneBinauralLevel, droneEnsemble, droneDensity, droneChange, droneHold, &dronePages, &sampleLink };
+
+    // --- Hall ---
+    revMode      = &pills ("revMode", { "Raum", "Halle", "Platte", "Weite" });
+    revDecay     = &bar ("revDecay", "Nachhallzeit", "s");
+    revSize      = &bar ("revSize", "Größe", "x");
+    revPreDelay  = &bar ("revPreDelay", "Vorverzögerung", "ms");
+    revDiffusion = &bar ("revDiffusion", "Diffusion", "%");
+    revDamp      = &bar ("revDamp", "Höhen bis", "Hz");
+    revLowCut    = &bar ("revLowCut", "Tiefen ab", "Hz");
+    revMod       = &bar ("revMod", "Modulation", "%");
+    revWidth     = &bar ("revWidth", "Breite", "%");
+    revShimmer   = &bar ("revShimmer", "Shimmer", "%");
+    revPitch     = &pills ("revPitch", { "+12 st", "+7 st", "+19 st", "-12 st" });
+    revFreeze    = &pills ("revFreeze", { "Aus", "Halten" });
+    revDamp->textFor = [] (float hz) { return hz >= 19000.0f ? String ("offen") : ui::format (hz, "Hz"); };
+
+    hallOnly = { &reverbView, &hallPresets, revMode, revDecay, revSize, revPreDelay, revDiffusion, revDamp, revLowCut, revMod, revWidth,
+                 revShimmer, revPitch, revFreeze };
+
+    hallPresets.onBuildMenu = [this] (juce::PopupMenu& menu)
+    {
+        const auto names = FilterlaborProcessor::reverbPresetNames();
+        const int match = proc.matchingReverbPreset();
+        for (int i = 0; i < names.size(); ++i)
+            menu.addItem (i + 1, names[i], true, i == match);
+    };
+    hallPresets.onChoose = [this] (int id)
+    {
+        proc.applyReverbPreset (id - 1);
+        // Wer ein Hall-Preset waehlt, will es hoeren: steht der Mix auf Aus, geht er auf 40 %
+        if (auto* mix = proc.apvts.getParameter ("revMix"); mix != nullptr && mix->getValue() <= 0.0f)
+        {
+            mix->beginChangeGesture();
+            mix->setValueNotifyingHost (mix->convertTo0to1 (0.4f));
+            mix->endChangeGesture();
+        }
+        updateHallPreset();
+    };
+
+    // --- Fundklaenge ---
+    proc.foundLibrary.start();                          // Ordner lesen, auch wenn der Host noch nicht spielt
+    foundOn      = &pills ("foundOn", { "Aus", "An" });
+    foundLink    = &pills ("foundLink", { "Frei", "Mit Drone" });
+    foundLink->setTooltip (ui::U ("Mit Drone spielt die CC0-Auswahl gemeinsam mit der Drone. Frei spielt unabhängig aus allen angehakten Ordnern."));
+    addAndMakeVisible (soundPages);
+    addChildComponent (browser);
+    soundPages.onChange = [this] (int page) {
+        if (page != 1) proc.foundLibrary.preview.stop();
+        soundPage = page;
+        layout();
+        updateFoundState();
+        canvas.repaint();
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& ch = sampleBars[i];
+        const auto& id = FilterlaborProcessor::stripIds[i];
+        ch = { &bar (id[0], "Pegel", "dB", 50), &bar (id[1], "Low Cut", "Hz", 66), &bar (id[2], "High Cut", "Hz", 66),
+               &bar (id[3], "Hall", "%", 50), &bar (id[4], "Zufall", "%", 50) };
+        for (auto* b : ch) b->valueWidth = 68;
+        ch[0]->textFor = [] (float v) { return v <= -60 ? String ("Aus") : ui::format (v, "dB"); };
+        ch[1]->textFor = [] (float v) { return v <= 0 ? String ("Aus") : ui::format (v, "Hz"); };
+        ch[2]->textFor = [] (float v) { return v >= 20000 ? String ("Aus") : ui::format (v, "Hz"); };
+        ch[1]->setTooltip (ui::U ("Hochpass. Senkt Frequenzen unterhalb dieser Grenze ab."));
+        ch[2]->setTooltip (ui::U ("Tiefpass. Senkt Frequenzen oberhalb dieser Grenze ab."));
+        ch[3]->setTooltip (ui::U ("Anteil am gemeinsamen Hall der Aufnahmen. Bei 0 % bleibt die Spur trocken."));
+        ch[4]->setTooltip (ui::U ("Pro neuer Aufnahme variieren Pegel, Höhen und Hall. Ganz links bleiben die eingestellten Werte fest."));
+    }
+    foundLevel   = &bar ("foundLevel", "Pegel", "dB");
+    foundDensity = &bar ("foundDensity", "Dichte", "%");
+    foundTone    = &bar ("foundTone", "Farbe", "Hz");
+    foundReverb  = &bar ("foundReverb", "Hall-Anteil", "%");
+    foundReverb->textFor = [] (float mix) { return mix <= 0.0f ? String ("trocken") : ui::format (mix, "%"); };
+    for (int c = 0; c < found::numCategories; ++c)
+    {
+        const String id = "foundCat" + String (c + 1);
+        auto* row = foundRows.add (new CheckRow (parameter (proc, id.toRawUTF8()), ui::U (found::categories[c].label), ui::U (found::categories[c].character)));
+        addAndMakeVisible (row);
+    }
+    addAndMakeVisible (foundNow);
+    browser.onAssign = [this] (int i, FoundLibrary::Info info) {
+        proc.foundLibrary.preview.stop();
+        proc.foundLibrary.assign (i, info);
+        enableSamples();
+    };
+    browser.onTrash = [this] (juce::File f) { confirmTrash (f); };
+    for (int i = 0; i < 3; ++i)
+    {
+        foundNow.actions[i].onBuildMenu = [this, i] (juce::PopupMenu& menu) {
+            const auto state = proc.foundLibrary.selection (i);
+            const bool fixed = state.fixed.category >= 0;
+            menuToken = proc.foundMixer.tokenNow[i].load();
+            menuSound = fixed ? state.fixed : proc.foundLibrary.info (menuToken);
+            menu.addItem (1, fixed ? ui::U ("Fixierung lösen") : "Fixieren", ! state.empty && menuSound.category >= 0);
+            menu.addItem (2, ui::U ("Ersetzen aus Bibliothek …"));
+            menu.addItem (3, ui::U ("Datei importieren …"));
+            menu.addItem (4, state.empty ? "Zufall aktivieren" : ui::U ("Weiter zum nächsten Klang"));
+            menu.addItem (5, "Von Spur entfernen", ! state.empty);
+            menu.addSeparator();
+            menu.addItem (6, ui::U ("Aus Bibliothek löschen …"), ! state.empty && menuSound.category >= 0);
+        };
+        foundNow.actions[i].onChoose = [this, i] (int id) {
+            auto& lib = proc.foundLibrary;
+            if (id == 1 && lib.selection (i).fixed.category < 0)
+                lib.assign (i, menuSound, menuToken);
+            else if (id == 2)
+            {
+                browser.replace (i, slotCategory (i));
+                soundPages.select (1);
+                soundPages.onChange (1);
+            }
+            else if (id == 3)
+            {
+                sampleChooser = std::make_unique<juce::FileChooser> ("Aufnahme importieren", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                sampleChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                    [this, i] (const juce::FileChooser& f) { if (f.getResult().existsAsFile()) importSound (i, f.getResult()); });
+            }
+            else if (id == 6) confirmTrash (menuSound.file);
+            else lib.automatic (i, id == 5);
+            proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+            foundNow.tick();
+            canvas.repaint();
+        };
+    }
+    addAndMakeVisible (foundLicense);
+    addAndMakeVisible (foundLoad);
+    addAndMakeVisible (foundOpen);
+    foundLicense.select (juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)));
+    foundLicense.onChange = [this] (int choice)
+    {
+        proc.apvts.state.setProperty ("foundLicense", choice, nullptr);
+        foundLicense.select (choice);
+    };
+    foundLoad.onClick = [this]
+    {
+        if (proc.foundLibrary.busy())
+        {
+            proc.foundLibrary.cancelFetch();
+            return;
+        }
+        if (proc.foundLibrary.fetch (proc.foundCategoryMask(), parameter (proc, "foundLink").getValue() > 0.5f ? 0
+                                     : juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0))))
+        {
+            // Wer laedt, will hoeren: Fundklaenge einschalten
+            if (auto* on = proc.apvts.getParameter ("foundOn"); on != nullptr && on->getValue() < 0.5f)
+            {
+                on->beginChangeGesture();
+                on->setValueNotifyingHost (1.0f);
+                on->endChangeGesture();
+            }
+        }
+        updateFoundState();
+    };
+    foundOpen.onClick = []
+    {
+        FoundLibrary::folder().createDirectory();
+        FoundLibrary::folder().revealToUser();
+    };
+
+    foundOnly = { &foundNow, &foundLicense, &foundLoad, &foundOpen, foundOn, foundLink, foundLevel, foundDensity, foundTone, foundReverb, &soundPages, &browser };
+    for (const auto& ch : sampleBars) for (auto* control : ch) foundOnly.push_back (control);
+    for (auto* row : foundRows)
+        foundOnly.push_back (row);
+
+    // --- Equalizer ---
+    addAndMakeVisible (eqView);
+    eqOn = &pills ("eqOn", { "Aus", "An" });
+    eqOnly = { &eqView, eqOn, &eqPresets };
+
+    eqPresets.onBuildMenu = [this] (juce::PopupMenu& menu)
+    {
+        const auto names = FilterlaborProcessor::eqPresetNames();
+        const int match = proc.matchingEqPreset();
+        for (int i = 0; i < names.size(); ++i)
+            menu.addItem (i + 1, names[i], true, i == match);
+    };
+    eqPresets.onChoose = [this] (int id)
+    {
+        proc.applyEqPreset (id - 1);
+        // Wer eine Kurve waehlt, will sie hoeren: der EQ geht an. Die Grundeinstellung (alles bei 0 dB) laesst den Schalter.
+        if (auto* on = proc.apvts.getParameter ("eqOn"); on != nullptr && id > 1 && on->getValue() < 0.5f)
+        {
+            on->beginChangeGesture();
+            on->setValueNotifyingHost (1.0f);
+            on->endChangeGesture();
+        }
+        eqPresetShown = -2;
+        updateEqState();
+    };
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const String n (b + 1);
+        juce::StringArray types;
+        for (const char* name : eqTypeNames)
+            types.add ("Band " + n + ": " + name);
+        eqType[(size_t) b] = &drop (("eq" + n + "Type").toRawUTF8(), types, ui::cyan);
+        eqFreq[(size_t) b] = &bar (("eq" + n + "Freq").toRawUTF8(), "Frequenz", "Hz");
+        eqGain[(size_t) b] = &bar (("eq" + n + "Gain").toRawUTF8(), "Gain", "dB");
+        eqQ[(size_t) b]    = &bar (("eq" + n + "Q").toRawUTF8(), "Q", "");
+        for (juce::Component* c : { (juce::Component*) eqType[(size_t) b], (juce::Component*) eqFreq[(size_t) b],
+                                    (juce::Component*) eqGain[(size_t) b], (juce::Component*) eqQ[(size_t) b] })
+            eqOnly.push_back (c);
+    }
+
+    // --- in allen Ansichten ---
+    solver   = &pills ("solver", { "Fast", "Fine", "Precise" });
+    fat      = &bar ("fat", "Fett", "%");
+    fatColor = &bar ("fatColor", "Farbe", "%");
+    revMix   = &bar ("revMix", "Hall-Mix", "%");
+    gain     = &bar ("gain", "Gain", "dB");
+    for (auto* b : { cutoffDial, resDial, fA, fD, fS, fR, aA, aD, aS, aR, fat, fatColor, revMix })
+        b->useDial();
+    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+    for (auto* b : { fA, fD, fS, fR })
+        b->onValueChange = [this] { filterEnvelope.repaint(); };
+    for (auto* b : { aA, aD, aS, aR })
+        b->onValueChange = [this] { ampEnvelope.repaint(); };
+    revMix->textFor = [] (float mix) { return mix <= 0.0f ? String ("Aus") : ui::format (mix, "%"); };
+
+    // Hilfe dort, wo die Wirkung von einer zweiten Einstellung abhaengt.
+    playDrone.setTooltip (ui::U ("Den Dauerton starten oder stoppen. Im Tab Drone stellst du seinen Klang ein."));
+    playNote.setTooltip (ui::U ("Spielt eine kurze Note mit den aktuellen Lab-Einstellungen."));
+    labPresets.setTooltip (ui::U ("Lab-Klang wählen. Fett, Farbe und Hall-Mix wechseln mit. Gain bleibt gleich."));
+    labReset.setTooltip (ui::U ("Stellt den Lab-Klang einschließlich Fett, Farbe und Hall-Mix auf Init."));
+    presets.setTooltip (ui::U ("Ein Drone-Preset startet den Drone und stellt auch Filter, Hall und EQ ein."));
+    eqPresets.setTooltip (ui::U ("Eine Kurve wählen und den EQ einschalten."));
+    hallPresets.setTooltip (ui::U ("Raum wählen. Wenn der Hall-Mix aus ist, startet er bei 40 %."));
+    solver->setTooltip (ui::U ("Fast, Fine und Precise berechnen das Filter in einem, zwei oder drei Durchläufen. Mehr Durchläufe erhöhen die Genauigkeit und die CPU-Last."));
+    saturation->setTooltip (ui::U ("Bei 0 % arbeitet das Filter linear. Dann genügt immer ein Durchlauf."));
+    circuit.setTooltip (ui::U ("Stufe anklicken, um die Filtersteilheit zu wählen. Die Balken zeigen die Sättigung pro Stufe."));
+    for (auto* env : { &filterEnvelope, &ampEnvelope })
+        env->setTooltip (ui::U ("Punkte für Attack, Decay und Release waagerecht ziehen, Sustain senkrecht. Änderungen hörst du ab der nächsten Note."));
+    envAmount->setTooltip (ui::U ("Wie weit die Filter-Hüllkurve den Cutoff bewegt. Negative Werte senken ihn."));
+    lfoRate->setTooltip (ui::U ("Erhöhe die Tiefe, um die Bewegung des Cutoffs zu hören."));
+    fat->setTooltip (ui::U ("Komprimiert den Klang nach dem Filter und erhöht die Sättigung."));
+    fatColor->setTooltip (ui::U ("Betont die Höhen vor der Sättigung. Wirkt erst, wenn Fett aufgedreht ist."));
+    droneNoiseColor->setTooltip (ui::U ("Stellt die Mittenfrequenz des Rauschens ein. Wirkt nur bei aufgedrehtem Rauschen."));
+    droneAirLines->setTooltip (ui::U ("Pegel der hohen Töne. Ganz links folgt er der Luft."));
+    droneFade->setTooltip (ui::U ("Ganz links folgt das Schwinden der Schwebung."));
+    droneBinauralLevel->setTooltip (ui::U ("Pegel des Sinuspaars. Wirkt ab 0,5 Hz binauraler Schwebung."));
+    revPitch->setTooltip (ui::U ("Das Intervall wirkt bei aufgedrehtem Shimmer und ausgeschaltetem Halten."));
+    revMix->setTooltip (ui::U ("Hallanteil für Instrument, Drone und FX-Eingang. Fundklänge haben ihren eigenen Hallanteil."));
+
+    tab = juce::jlimit (0, 4, (int) proc.apvts.state.getProperty ("uiTab", 0));
+    tabs.select (tab);
+    tabs.onChange = [this] (int t)
+    {
+        showTab (t);
+        if (t == 0 && getPeer() != nullptr) grabKeyboardFocus();
+    };
+
+    juce::Component::addAndMakeVisible (canvas);
+    canvas.setBounds (0, 0, designW, designH);
+    showTab (tab);
+
+    // Aufziehbar an der Ecke unten rechts und durch den Host, mit festem Seitenverhaeltnis.
+    // Die Breite steht im Zustand des Plugins und gilt beim naechsten Oeffnen wieder.
+    // (Erst lesen: schon das Setzen der Grenzen aendert die Groesse und schreibt die Breite zurueck.)
+    const int width = juce::jlimit (minW, maxW, (int) proc.apvts.state.getProperty ("uiWidth", designW));
+    setResizable (true, true);
+    setResizeLimits (minW, heightFor (minW), maxW, heightFor (maxW));
+    getConstrainer()->setFixedAspectRatio ((double) designW / (double) designH);
+    setSize (width, heightFor (width));
+    updatePresetState();
+    updateHallPreset();
+    startTimerHz (30);
+}
+
+FilterlaborEditor::~FilterlaborEditor()
+{
+    ambient.reset();
+    proc.foundLibrary.preview.stop();
+    stopTimer();
+    stopPreview();
+}
+
+void FilterlaborEditor::stopPreview()
+{
+    if (noteKey == 0 && noteTicks == 0) return;
+    noteKey = noteTicks = 0;
+    playNote.setLit (false);
+    proc.previewNote (0);
+}
+
+bool FilterlaborEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (ambientActive) return false;
+    if (namingPreset || key.getModifiers().isAnyModifierKeyDown()) return false;
+    if (key == juce::KeyPress::escapeKey && (noteKey || noteTicks))
+    {
+        stopPreview();
+        return true;
+    }
+    if (tab != 0) return false;
+    const int i = String ("ASDFGHJK").indexOfChar ((juce::juce_wchar) key.getKeyCode());
+    if (i < 0) return false;
+    if (noteKey != key.getKeyCode())
+    {
+        constexpr int notes[] { 45, 47, 49, 50, 52, 54, 56, 57 };
+        noteKey = key.getKeyCode();
+        noteTicks = 0;
+        playNote.setLit (true);
+        proc.previewNote (notes[i]);
+    }
+    return true;
+}
+
+bool FilterlaborEditor::keyStateChanged (bool isDown)
+{
+    if (isDown || ! noteKey || juce::KeyPress::isKeyCurrentlyDown (noteKey)) return false;
+    stopPreview();
+    return true;
+}
+
+void FilterlaborEditor::focusLost (FocusChangeType)
+{
+    stopPreview();
+}
+
+void FilterlaborEditor::showTab (int newTab)
+{
+    if (newTab != 3) proc.foundLibrary.preview.stop();
+    stopPreview();
+    tab = newTab;
+    setWantsKeyboardFocus (tab == 0);
+    if (tab == 0) updateLabPreset();
+    if (tab == 1) updatePresetState();
+    if (tab == 2) updateHallPreset();
+    proc.apvts.state.setProperty ("uiTab", tab, nullptr);
+
+    for (auto* c : labOnly)   c->setVisible (tab == 0);
+    for (auto* c : droneOnly) c->setVisible (tab == 1);
+    for (auto* c : hallOnly)  c->setVisible (tab == 2);
+    for (auto* c : foundOnly) c->setVisible (tab == 3);
+    for (auto* c : eqOnly)    c->setVisible (tab == 4);
+    endPresetNaming (false);
+    if (tab == 3)
+    { foundNow.tick(); updateFoundState(); }
+    if (tab == 4)
+    {
+        eqTypeShown.fill (-1);
+        eqView.tick();
+        updateEqState();
+    }
+
+    layout();
+    repaint();
+}
+
+void FilterlaborEditor::timerCallback()
+{
+    if (proc.foundLibrary.importReady.exchange (false)) enableSamples();
+    if (ambientActive) return;
+    if (noteTicks == 1) stopPreview();
+    else if (noteTicks > 0) --noteTicks;
+    if (noteKey && ! juce::KeyPress::isKeyCurrentlyDown (noteKey)) stopPreview();
+    const bool running = parameter (proc, "droneOn").getValue() > 0.5f;
+    playDrone.setLit (running);
+    playDrone.setLabel (running ? ui::U ("■  Drone") : ui::U ("▶  Drone"));
+    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+    fatColor->setAlpha (fat->currentValue() > 0.0f ? 1.0f : 0.54f);
+
+    spectrum.update (proc);
+    response.repaint();
+
+    if (tab == 0)
+    {
+        circuit.updateMeters();
+        if (++presetTick >= 6)
+        {
+            presetTick = 0;
+            updateLabPreset();
+        }
+        const bool envActive = envAmount->currentValue() != 0;
+        filterEnvelope.setAlpha (envActive ? 1.0f : 0.54f);
+        for (auto* dial : { fA, fD, fS, fR })
+            dial->setAlpha (envActive ? 1.0f : 0.54f);
+        const float mix = oscMix->currentValue();
+        osc1Wave->setAlpha (mix == 1.0f ? 0.54f : 1.0f);
+        osc2Wave->setAlpha (mix == 0.0f ? 0.54f : 1.0f);
+        osc2Semi->setAlpha (osc2Wave->getAlpha());
+        osc2Detune->setAlpha (osc2Wave->getAlpha());
+        lfoRate->setAlpha (lfoDepth->currentValue() > 0.0f ? 1.0f : 0.54f);
+        if (inputLevel != nullptr)
+            inputLevel->setAlpha (parameter (proc, "inputOn").getValue() > 0.5f ? 1.0f : 0.54f);
+    }
+    else if (tab == 2)
+    {
+        reverbView.tick();
+        const bool frozen = parameter (proc, "revFreeze").getValue() > 0.5f;
+        for (auto* control : { revShimmer, revMod, revDecay, revPreDelay })
+            control->setAlpha (frozen ? 0.54f : 1.0f);
+        revPitch->setAlpha (! frozen && revShimmer->currentValue() > 0 ? 1.0f : 0.54f);
+        if (++presetTick >= 6)
+        {
+            presetTick = 0;
+            updateHallPreset();
+        }
+    }
+    else if (tab == 3)
+    {
+        foundNow.tick();
+        if (soundPage == 1) browser.tick();
+        if (++presetTick >= 6)
+        {
+            presetTick = 0;
+            updateFoundState();
+        }
+    }
+    else if (tab == 4)
+    {
+        eqView.tick();
+        updateEqState();
+    }
+    else
+    {
+        if (ensembleShown != (parameter (proc, "droneEnsemble").getValue() > 0.5f))
+        {
+            layout();
+            canvas.repaint();
+        }
+        lanes.tick();
+        if (ensembleShown)
+        {
+            const bool moving = parameter (proc, "droneHold").getValue() < 0.5f;
+            droneChange->setEnabled (moving);
+            droneChange->setAlpha (moving ? 1.0f : 0.48f);
+        }
+        if (presetTick == 0)
+        {
+            bool usesWave = false;
+            for (int i = 1; i <= 5 && ! usesWave; ++i)
+            {
+                const auto n = String (i);
+                usesWave = proc.apvts.getRawParameterValue ("droneSrc" + n)->load() <= (float) drone::swarm
+                           && proc.apvts.getRawParameterValue ("droneL" + n)->load() > 0;
+            }
+            droneWave->setAlpha (usesWave ? 1.0f : 0.54f);
+        }
+        droneNoiseColor->setAlpha (droneNoise->currentValue() > 0 ? 1.0f : 0.54f);
+        updateFugueState();
+        updateBinauralState();
+        if (++presetTick >= 6)
+        {
+            presetTick = 0;
+            updatePresetState();
+            const bool linked = parameter (proc, "foundLink").getValue() > 0.5f;
+            const bool on = parameter (proc, "foundOn").getValue() > 0.5f;
+            sampleLink.setLabel (on ? (linked ? ui::U ("Samples · mit Drone   ›") : ui::U ("Samples · frei   ›"))
+                                    : ui::U ("Samples · aus   ›"));
+            refreshMidiInfo();          // der Host kann jederzeit einen Zustand mit einer anderen Fuge laden
+        }
+    }
+
+    const float target = proc.fatActivity.load (std::memory_order_relaxed);
+    const float next = target > fatShown ? target : fatShown + 0.25f * (target - fatShown);
+    if (std::abs (next - fatShown) > 0.003f)
+    {
+        fatShown = next;
+        canvas.repaint (fatMeterArea);
+    }
+
+    // Spitze am Ausgang (faellt langsam), und ob der Schutz gerade eingreift
+    const float peak = proc.takeOutPeak();          // hoechste Spitze seit dem letzten Bild, nicht nur die des letzten Blocks
+    const float shownNext = peak > outShown ? peak : outShown * 0.93f;
+    const int holdNext = proc.takeOutGuard() ? 30 : juce::jmax (0, guardHold - 1);
+    if (std::abs (shownNext - outShown) > 1.0e-4f || (holdNext > 0) != (guardHold > 0))
+        canvas.repaint (outMeterArea);
+    outShown = shownNext;
+    guardHold = holdNext;
+}
+
+void FilterlaborEditor::updateFoundState()
+{
+    auto& lib = proc.foundLibrary;
+    const bool linked = parameter (proc, "foundLink").getValue() > 0.5f;
+    if (tab == 3 && linkedShown != linked)
+    {
+        layout();
+        canvas.repaint();
+    }
+    if (soundPage == 2)
+        for (int i = 0; i < 3; ++i)
+        {
+            const int token = proc.foundMixer.tokenNow[i].load();
+            if (mixerTokens[i] == token) continue;
+            mixerTokens[i] = token;
+            canvas.repaint (soundContent.withTrimmedTop (146 * i).withHeight (34));
+        }
+    foundLicense.select (linked ? 0 : juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)));
+    int total = 0, usable = 0, checked = 0;
+    for (int c = 0; c < found::numCategories; ++c)
+    {
+        const int n = lib.count (c, linked);
+        foundRows[c]->setCount (n);
+        total += n;
+        if (foundRows[c]->isOn())
+        {
+            ++checked;
+            usable += n;
+        }
+    }
+
+    // Erst sagen, warum gerade nichts zu hoeren waere, sonst was im Ordner liegt
+    String hint;
+    const bool on = proc.apvts.getRawParameterValue ("foundOn")->load() > 0.5f;
+    int fixed = 0, empty = 0;
+    for (auto& command : proc.foundMixer.commands)
+    {
+        fixed += command.load() > 0;
+        empty += command.load() == -1;
+    }
+    if (empty == 3) hint = ui::U ("Alle Spuren leer. Ziehe eine Datei auf eine Spur.");
+    else if (fixed > 0)
+        hint = ! on ? ui::U ("Fundklänge sind aus.") : linked && parameter (proc, "droneOn").getValue() < 0.5f
+            ? ui::U ("Starte die Drone für die fixierten Aufnahmen.") : String (fixed) + ui::U (" von 3 Spuren fixiert");
+    else if (total == 0)
+        hint = ui::U ("Noch keine Klänge im Ordner. Quellen auswählen und Klänge laden.");
+    else if (checked == 0)
+        hint = ui::U ("Keine Quelle ausgewählt.");
+    else if (usable == 0)
+        hint = ui::U ("Die gewählten Quellen sind leer. Bitte Klänge laden.");
+    else if (! on)
+        hint = ui::U ("Fundklänge sind aus. ") + String (usable) + ui::U (" Klänge liegen bereit.");
+    else if (linked && parameter (proc, "droneOn").getValue() < 0.5f)
+        hint = ui::U ("Starte die Drone, um die Aufnahmen zu hören.");
+    else
+        hint = String (usable) + (linked ? ui::U (" CC0-Aufnahmen · mit Drone gekoppelt") : ui::U (" Aufnahmen ausgewählt · freie Wiedergabe"));
+
+    const auto status = lib.status();
+    foundLoad.setLabel (lib.busy() ? "Abbrechen" : ui::U ("Zufallsauswahl laden"));
+    if (hint != foundHint || status != foundStatus)
+    {
+        foundHint = hint;
+        foundStatus = status;
+        canvas.repaint (foundTextArea);
+    }
+}
+
+void FilterlaborEditor::updateEqState()
+{
+    // angezeigt wird das Preset, das zu den Baendern passt (wie beim Hall), sonst "Eigene Einstellung"
+    if (const int match = proc.matchingEqPreset(); match != eqPresetShown)
+    {
+        eqPresetShown = match;
+        eqPresets.show (ui::U ("EQ · ") + (match >= 0 ? FilterlaborProcessor::eqPresetNames()[match] : String ("Eigene Kurve")), match > 0);
+    }
+
+    // Nur Regler anbieten, die dieser Filtertyp auswertet.
+    for (size_t b = 0; b < eqType.size(); ++b)
+    {
+        const String id = "eq" + String ((int) b + 1) + "Type";
+        const int type = (int) proc.apvts.getRawParameterValue (id)->load();
+        if (type == eqTypeShown[b])
+            continue;
+
+        eqTypeShown[b] = type;
+        const bool live = type != Equalizer::off;
+        eqFreq[b]->setAlpha (live ? 1.0f : 0.4f);
+        eqQ[b]->setAlpha (live ? 1.0f : 0.4f);
+        const bool hasGain = Equalizer::hasGain (type);
+        eqGain[b]->setAlpha (hasGain ? 1.0f : 0.4f);
+        eqGain[b]->setEnabled (hasGain);
+        eqGain[b]->setVisible (hasGain);
+        eqFreq[b]->setEnabled (live);
+        eqQ[b]->setEnabled (live);
+    }
+}
+
+/** Liest eine MIDI-Datei als eigene Fuge ein. Die Meldung (Tonart und Umfang, oder der Grund des Scheiterns) steht
+    danach ein paar Sekunden neben "Bach-Fuge". */
+void FilterlaborEditor::loadMidi (const juce::File& file)
+{
+    dronePage = 2;
+    dronePages.select (dronePage);
+    layout();
+    canvas.repaint();
+    String message;
+    midiMessageBad = ! proc.loadMidiFugue (file, message);
+    midiMessage = message;
+    midiMessageTicks = 240;
+    refreshMidiInfo (true);
+    updatePresetState();
+    canvas.repaint (fugueInfoArea);
+}
+
+void FilterlaborEditor::refreshMidiInfo (bool force)
+{
+    const auto info = proc.midiFugueInfo();
+    if (force || info.name != midiInfo.name || info.notes != midiInfo.notes)
+    {
+        midiInfo = info;
+        droneFugue->setItem (bach::userChoice, info.loaded() ? "MIDI: " + info.name : String ("Eigene MIDI-Datei"));
+        canvas.repaint (fugueInfoArea);
+    }
+}
+
+bool FilterlaborEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& path : files)
+        if (juce::File (path).hasFileExtension ("mid;midi;wav;aif;aiff;flac;ogg;mp3;png;jpeg;jpg"))
+            return true;
+    return false;
+}
+
+void FilterlaborEditor::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    for (const auto& path : files)
+        if (juce::File (path).hasFileExtension ("png;jpeg;jpg"))
+        {
+            setAmbient (true);
+            ambient->filesDropped (files, x, y);
+            return;
+        }
+    if (ambientActive) setAmbient (false);
+    int slot = dropSlot (x, y);
+    fileDragExit (files);
+    // Bei gemischter Auswahl hat eine MIDI-Fuge wie bisher Vorrang.
+    for (const auto& path : files)
+        if (juce::File (path).hasFileExtension ("mid;midi"))
+        {
+            // die Meldung steht im Drone-Tab, also dorthin wechseln
+            if (tab != 1)
+            {
+                tabs.select (1);
+                showTab (1);
+            }
+            loadMidi (juce::File (path));
+            return;
+        }
+    if (slot < 0)
+    {
+        slot = 0;
+        for (int i = 0; i < 3; ++i)
+            if (proc.foundLibrary.selection (i).empty) { slot = i; break; }
+    }
+    int count = 0;
+    for (const auto& path : files)
+        if (juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3") && count < 3)
+        {
+            if (tab != 3) { tabs.select (3); showTab (3); }
+            importSound ((slot + count++) % 3, juce::File (path));
+        }
+
+}
+
+void FilterlaborEditor::updateHallPreset()
+{
+    const int match = proc.matchingReverbPreset();
+    hallPresets.show (ui::U ("Hall · ") + (match >= 0 ? FilterlaborProcessor::reverbPresetNames()[match] : String ("Eigener Raum")), match > 0);
+}
+
+void FilterlaborEditor::updateBinauralState()
+{
+    const float hz = proc.apvts.getRawParameterValue ("droneBinaural")->load();
+    const int root = 24 + 12 * (int) proc.apvts.getRawParameterValue ("droneOct")->load() + (int) proc.apvts.getRawParameterValue ("droneRoot")->load();
+
+    if (hz != binauralShown || root != binauralRootShown)
+    {
+        if ((hz >= 0.5f) != (binauralShown >= 0.5f) || binauralShown < 0.0f)
+            droneBinauralLevel->setAlpha (hz >= 0.5f ? 1.0f : 0.4f);
+
+        binauralShown = hz;
+        binauralRootShown = root;
+        canvas.repaint (laneCaptionArea);
+    }
+
+    // Entflechten: wie tief gerade abgesenkt wird, in halben dB (steht ueber den Schichten)
+    const float thin = proc.apvts.getRawParameterValue ("droneThin")->load() > 0.0f
+                           ? 0.5f * (float) juce::roundToInt (2.0f * proc.drone.thinDepthNow.load (std::memory_order_relaxed)) : -1.0f;
+    if (thin != thinShown)
+    {
+        thinShown = thin;
+        canvas.repaint (laneCaptionArea);
+    }
+}
+
+void FilterlaborEditor::updatePresetState()
+{
+    // Stern = seit dem Laden verstellt
+    presets.show (proc.dronePresetName() + (proc.dronePresetChanged() ? " *" : ""),
+                  proc.userDronePreset().isNotEmpty() || proc.dronePresetChoice() > 0);
+}
+
+/** "Speichern": anstelle der Auswahl erscheint ein Feld fuer den Namen. Eingabetaste oder OK sichert, Esc oder Abbruch verwirft. */
+void FilterlaborEditor::beginPresetNaming()
+{
+    namingPreset = true;
+    presetName.setColour (juce::TextEditor::outlineColourId, ui::cyan);
+    presetName.setColour (juce::TextEditor::focusedOutlineColourId, ui::cyan);
+    const auto current = proc.userDronePreset();
+    presetName.setText (current.isNotEmpty() ? current : String ("Mein Drone"), false);
+    presets.setVisible (false);
+    presetName.setVisible (true);
+    presetName.grabKeyboardFocus();
+    presetName.selectAll();
+    presetSave.setLabel ("OK");
+    presetReset.setLabel ("Abbruch");
+}
+
+void FilterlaborEditor::endPresetNaming (bool save)
+{
+    if (! namingPreset)
+        return;
+
+    namingPreset = false;
+    if (save)
+    {
+        // ein eigenes Preset darf nicht wie ein Werkspreset heissen, sonst steht der Name doppelt in der Liste
+        auto name = FilterlaborProcessor::legalDronePresetName (presetName.getText());
+        if (FilterlaborProcessor::dronePresetNames().contains (name))
+            name << " (eigen)";
+        if (! proc.saveUserDronePreset (name))
+        {
+            // leerer Name oder die Datei liess sich nicht schreiben: Feld bleibt offen, roter Rand
+            namingPreset = true;
+            presetName.setColour (juce::TextEditor::outlineColourId, Colour (0xffFF6B5E));
+            presetName.setColour (juce::TextEditor::focusedOutlineColourId, Colour (0xffFF6B5E));
+            presetName.repaint();
+            return;
+        }
+    }
+
+    presetName.setVisible (false);
+    presets.setVisible (tab == 1);
+    presetSave.setLabel ("Speichern");
+    presetReset.setLabel ("Reset");
+    updatePresetState();
+}
+
+void FilterlaborEditor::updateFugueState()
+{
+    const int fugue = (int) proc.apvts.getRawParameterValue ("droneFugue")->load();
+    const int mode  = (int) proc.apvts.getRawParameterValue ("droneFugueMode")->load();
+    const int note  = proc.drone.fugueNoteNow.load (std::memory_order_relaxed);
+
+    if (fugue != fugueShown || mode != fugueModeShown)
+    {
+        if (ensembleShown) canvas.repaint (laneCaptionArea);
+        // was gerade nichts bewirkt, tritt zurueck: die Stimmung, sobald die Fuge die Akkorde liefert
+        const bool active = fugue > 0;
+        droneMood->setAlpha (active && mode != bach::melodyOnly ? 0.4f : 1.0f);
+        droneFugueMode->setAlpha (active ? 1.0f : 0.4f);
+        droneFugueCycle->setAlpha (active ? 1.0f : 0.4f);
+    }
+
+    if (midiMessageTicks > 0 && --midiMessageTicks == 0)
+        canvas.repaint (fugueInfoArea);
+
+    if (fugue != fugueShown || mode != fugueModeShown || note != fugueNoteShown)
+    {
+        fugueShown = fugue;
+        fugueModeShown = mode;
+        fugueNoteShown = note;
+        canvas.repaint (fugueInfoArea);
+    }
+}
+
+void FilterlaborEditor::resized()
+{
+    if (ambient && ! ambient->isOnDesktop()) ambient->setBounds (getLocalBounds());
+    // Die Flaeche behaelt ihre Entwurfsgroesse und wird in das Fenster skaliert.
+    // Passt das Seitenverhaeltnis nicht (ein Host, der die Vorgabe uebergeht), sitzt sie mittig.
+    const float scale = juce::jmin ((float) getWidth() / (float) designW, (float) getHeight() / (float) designH);
+    if (scale <= 0.0f)
+        return;
+
+    canvas.setTransform (juce::AffineTransform::scale (scale)
+                             .translated (0.5f * ((float) getWidth() - scale * (float) designW),
+                                          0.5f * ((float) getHeight() - scale * (float) designH)));
+    proc.apvts.state.setProperty ("uiWidth", getWidth(), nullptr);
+}
+
+void FilterlaborEditor::layout()
+{
+    panels.clear();
+    captions.clear();
+
+    const int pad = 14, gap = 14, top = 80, rowH = 26, titleH = 34;
+    const int leftX = 16, leftW = 704, bottom = designH - (tab == 0 ? 48 : 16);
+    const int rightX = leftX + leftW + gap, rightW = designW - 16 - rightX;
+    auto addPanel = [this] (Rectangle<int> r, const char* title) { panels.push_back ({ r, ui::U (title) }); return r; };
+
+    // Kopfzeile
+    tabs.setBounds (186, 22, 288, 34);
+    playDrone.setBounds (484, 20, 84, 38);
+    playNote.setBounds (569, 20, 70, 38);
+    ambientButton.setBounds (642, 20, 86, 38);
+    const Rectangle<int> selection = tab == 0 ? Rectangle<int> (734, 22, 148, 34) : Rectangle<int> (734, 22, 336, 34);
+    presets.setBounds (selection);
+    presetName.setBounds (selection);
+    labPresets.setBounds (selection);
+    hallPresets.setBounds (selection);
+    eqPresets.setBounds (selection);
+    foundOpen.setBounds (selection.withTrimmedLeft (146));
+    labReset.setBounds (14, 786, 134, 38);
+    solver->setBounds (890, 22, 180, 34);
+    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+
+    // Bei den Klangquellen macht der Frequenzgang Platz fuer die laufenden Aufnahmen.
+    // Im EQ steht dessen Kurve oben, Filter A darunter.
+    ensembleShown = tab == 1 && parameter (proc, "droneEnsemble").getValue() > 0.5f;
+    const int responseH = tab == 4 ? 244 : tab == 1 ? 270 : 300;
+    response.showSpectrum = tab != 4;
+    response.setVisible (tab != 3);
+    cutoffDial->setVisible (tab != 3);
+    resDial->setVisible (tab != 3);
+    if (tab != 3)
+    {
+        auto display = addPanel ({ leftX, tab == 4 ? bottom - responseH : top, leftW, responseH }, "").reduced (pad, 10);
+        auto knobs = display.removeFromRight (114);
+        cutoffDial->setBounds (knobs.removeFromTop (knobs.getHeight() / 2).reduced (0, 2));
+        resDial->setBounds (knobs.reduced (0, 2));
+        response.setBounds (display.withTrimmedRight (12));
+    }
+
+    const int fatH = 164;
+    auto fatPanel = addPanel ({ rightX, bottom - fatH, rightW, fatH }, "Ausgang");
+    auto out = fatPanel.reduced (pad, 0).withTrimmedTop (titleH).withTrimmedBottom (8);
+    fatMeterArea = Rectangle<int> (out.getRight() - 124, fatPanel.getY() + 8, 124, 18);
+    outMeterArea = Rectangle<int> (out.getRight() - 124 - 118, fatPanel.getY() + 8, 112, 18);
+    gain->setBounds (out.removeFromBottom (rowH));
+    const int dialWidth = out.getWidth() / 3;
+    for (auto* b : { fat, fatColor, revMix })
+        b->setBounds (out.removeFromLeft (dialWidth));
+
+    const int lowerY = top + responseH + gap;
+
+    if (tab == 0)
+    {
+        circuit.setBounds (addPanel ({ leftX, lowerY, leftW, 174 }, "").reduced (pad, 10));
+
+        const int envY = lowerY + 174 + gap, envW = (leftW - gap) / 2, envH = bottom - envY;
+        auto layEnv = [&] (Rectangle<int> r, ParamBar* a, ParamBar* d, ParamBar* s, ParamBar* rel)
+        {
+            auto inner = r.reduced (pad, 0).withTrimmedTop (titleH);
+            inner.removeFromBottom (8);
+            auto knobsRow = inner.removeFromBottom (101);
+            const int width = knobsRow.getWidth() / 4;
+            for (auto* b : { a, d, s, rel })
+                b->setBounds (knobsRow.removeFromLeft (width));
+            return inner.withTrimmedBottom (6);
+        };
+        filterEnvelope.setBounds (layEnv (addPanel ({ leftX, envY, envW, envH }, "Filter-Hüllkurve"), fA, fD, fS, fR));
+        ampEnvelope.setBounds (layEnv (addPanel ({ leftX + envW + gap, envY, envW, envH }, "Amp-Hüllkurve"), aA, aD, aS, aR));
+
+        int y = top;
+        auto stack = [&] (const char* title, int contentH)
+        {
+            auto r = addPanel ({ rightX, y, rightW, titleH + contentH + 8 }, title);
+            y = r.getBottom() + gap;
+            return r.reduced (pad, 0).withTrimmedTop (titleH).withHeight (contentH);
+        };
+
+        const int labRow = inputOn != nullptr ? 23 : 25;
+        auto f = stack ("Filter A · Transistor-Ladder", (inputOn != nullptr ? 6 : 5) * labRow);
+        if (inputOn != nullptr)
+        {
+            // Effekt-Fassung: der Eingang, der durch das Filter laeuft
+            auto row = f.removeFromTop (labRow);
+            captions.push_back ({ row.removeFromLeft (64), "Eingang" });
+            inputOn->setBounds (row.removeFromLeft (96).withSizeKeepingCentre (96, 22));
+            row.removeFromLeft (10);
+            inputLevel->setBounds (row);
+        }
+        for (auto* b : { drive, saturation, bassComp, keyTrack, envAmount })
+            b->setBounds (f.removeFromTop (labRow));
+
+        auto o = stack ("Oszillatoren", 2 * 34 + 5 * labRow);
+        for (auto item : { std::pair<ChoicePills*, const char*> { osc1Wave, "Osc 1" }, { osc2Wave, "Osc 2" } })
+        {
+            auto row = o.removeFromTop (34).withTrimmedBottom (4);
+            captions.push_back ({ row.removeFromLeft (52), item.second });
+            item.first->setBounds (row);
+        }
+        for (auto* b : { osc2Semi, osc2Detune, oscMix, subLevel, noiseLevel })
+            b->setBounds (o.removeFromTop (labRow));
+
+        auto lf = stack ("LFO auf Cutoff", 2 * labRow);
+        lfoRate->setBounds (lf.removeFromTop (labRow));
+        lfoDepth->setBounds (lf.removeFromTop (labRow));
+    }
+    else if (tab == 3)
+    {
+        auto playing = addPanel ({ leftX, top, leftW, 174 }, "Aufnahmen");
+        captions.push_back ({ playing.withTrimmedLeft (150).withHeight (34), ui::U ("Dateien auf Spuren ziehen · Spuren rechts verwalten") });
+        foundNow.setBounds (playing.reduced (pad, 0).withTrimmedTop (titleH).withTrimmedBottom (10));
+        auto lower = addPanel ({ leftX, playing.getBottom() + gap, leftW, bottom - playing.getBottom() - gap }, "");
+        auto body = lower.reduced (pad, 12);
+        soundPages.setBounds (body.removeFromTop (34).withWidth (358));
+        foundNowCaption = body.withY (soundPages.getY()).withHeight (34).withTrimmedLeft (368);
+        body.removeFromTop (14);
+        soundContent = body;
+        browser.setBounds (body);
+        browser.setVisible (soundPage == 1);
+        if (soundPage == 1) browser.open();
+        const int colW = (body.getWidth() - 24) / 2;
+        for (int c = 0; c < found::numCategories; ++c)
+        {
+            foundRows[c]->setVisible (soundPage == 0);
+            foundRows[c]->setBounds (body.getX() + (c / 6) * (colW + 24), body.getY() + (c % 6) * 67, colW, 64);
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            auto track = body.withTrimmedTop (146 * i).withHeight (134).reduced (14, 0);
+            track.removeFromTop (33);
+            const int w = (track.getWidth() - 26) / 2;
+            for (int k = 0; k < 5; ++k)
+            {
+                auto* control = sampleBars[i][k];
+                control->setVisible (soundPage == 2);
+                control->setBounds (track.getX() + ((k == 1 || k == 2) ? w + 26 : 0),
+                                    track.getY() + (k == 0 || k == 1 ? 0 : k == 4 ? 62 : 31), w, 28);
+            }
+        }
+
+        const auto panel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "Fundklänge");
+        auto f = panel.reduced (pad, 0).withTrimmedTop (titleH + 10);
+        auto switches = f.removeFromTop (37);
+        foundOn->setBounds (switches.removeFromLeft (122));
+        foundLink->setBounds (switches.withTrimmedLeft (12));
+        f.removeFromTop (13);
+        for (auto* b : { foundLevel, foundDensity, foundTone, foundReverb })
+            b->setBounds (f.removeFromTop (36));
+        f.removeFromTop (12);
+        linkedShown = parameter (proc, "foundLink").getValue() > 0.5f;
+        foundLicense.setVisible (soundPage != 2 && ! linkedShown);
+        foundLoad.setVisible (soundPage == 0);
+        if (soundPage != 2)
+        {
+            if (linkedShown)
+                captions.push_back ({ f.removeFromTop (24), ui::U ("Zufall mit Drone verwendet nur CC0.") });
+            else
+            {
+                captions.push_back ({ f.removeFromTop (22), ui::U ("Lizenz für neue Freesound-Aufnahmen") });
+                foundLicense.setBounds (f.removeFromTop (32));
+            }
+            f.removeFromTop (12);
+            if (soundPage == 0) foundLoad.setBounds (f.removeFromTop (38));
+        }
+        f.removeFromTop (12);
+        foundTextArea = f;
+    }
+    else if (tab == 4)
+    {
+        eqView.setBounds (addPanel ({ leftX, top, leftW, bottom - responseH - gap - top }, "Equalizer")
+                              .reduced (pad, 0).withTrimmedTop (titleH + 3).withTrimmedBottom (12));
+        const auto eqPanel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "EQ-Bänder");
+        eqOn->setBounds (eqPanel.getRight() - pad - 112, eqPanel.getY() + 6, 112, 26);
+        auto q = eqPanel.reduced (pad, 0).withTrimmedTop (titleH + 8);
+        for (size_t b = 0; b < eqType.size(); ++b)
+        {
+            eqType[b]->setBounds (q.removeFromTop (30));
+            q.removeFromTop (2);
+            for (auto* control : { eqFreq[b], eqGain[b], eqQ[b] })
+                control->setBounds (q.removeFromTop (26));
+            q.removeFromTop (10);
+        }
+        eqTextArea = q;
+    }
+    else if (tab == 2)
+    {
+        reverbView.setBounds (addPanel ({ leftX, lowerY, leftW, bottom - lowerY }, "Nachhallzeit nach Frequenz")
+                                  .reduced (pad, 0).withTrimmedTop (titleH + 2).withTrimmedBottom (10));
+
+        const auto hallPanel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "Hall");
+        auto h = hallPanel.reduced (pad, 0).withTrimmedTop (titleH);
+        auto captioned = [this] (juce::Component* c, const char* caption, Rectangle<int> area)
+        {
+            captions.push_back ({ area.removeFromTop (18), ui::U (caption) });
+            c->setBounds (area.removeFromTop (28));
+        };
+        captioned (revMode, "Raumtyp", h.removeFromTop (58));
+        for (auto* b : { revDecay, revSize, revPreDelay, revDiffusion, revDamp, revLowCut, revMod, revWidth })
+            b->setBounds (h.removeFromTop (31));
+        h.removeFromTop (14);
+        captioned (revFreeze, "Halten friert den aktuellen Hall ein", h.removeFromTop (60));
+        revShimmer->setBounds (h.removeFromTop (31));
+        captioned (revPitch, "Shimmer-Intervall pro Umlauf", h.removeFromTop (55));
+    }
+    else
+    {
+        auto lanePanel = addPanel ({ leftX, lowerY, leftW, bottom - lowerY }, "Schichten");
+        auto heading = lanePanel.reduced (pad, 0).withHeight (titleH);
+        droneEnsemble->setBounds (heading.removeFromRight (170).withSizeKeepingCentre (170, 29));
+        laneCaptionArea = heading.withTrimmedLeft (96).withTrimmedRight (8);
+        droneDensity->setVisible (ensembleShown);
+        droneChange->setVisible (ensembleShown);
+        droneHold->setVisible (ensembleShown);
+        auto content = lanePanel.reduced (pad, 0).withTrimmedTop (titleH);
+        if (ensembleShown)
+        {
+            auto row = content.removeFromTop (34).withHeight (29);
+            droneHold->setBounds (row.removeFromRight (170));
+            row.removeFromRight (19);
+            droneDensity->setBounds (row.removeFromLeft (228));
+            row.removeFromLeft (18);
+            droneChange->setBounds (row);
+        }
+        lanes.setBounds (content.withTrimmedTop (5).withTrimmedBottom (8));
+
+        const auto dronePanel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "Drone-Generator");
+        presetReset.setBounds (dronePanel.getRight() - pad - 154, dronePanel.getY() + 2, 68, 34);
+        presetSave.setBounds (dronePanel.getRight() - pad - 84, dronePanel.getY() + 2, 84, 34);
+        auto d = dronePanel.reduced (pad, 0).withTrimmedTop (titleH);
+
+        // Beschriftung, darunter das Bedienelement
+        auto captioned = [this] (juce::Component* c, const char* caption, Rectangle<int> area)
+        {
+            captions.push_back ({ area.removeFromTop (18), ui::U (caption) });
+            c->setBounds (area.removeFromTop (28));
+        };
+        captioned (droneRoot, "Grundton", d.removeFromTop (48));
+        {
+            auto r = d.removeFromTop (48);
+            captioned (droneOct, "Oktave", r.removeFromLeft ((r.getWidth() - gap) / 3));
+            r.removeFromLeft (gap);
+            captioned (droneWave, "Welle (Klassisch, Schwarm)", r);
+        }
+        captioned (droneMood, "Stimmung", d.removeFromTop (48));
+        d.removeFromTop (10);
+        dronePages.setBounds (d.removeFromTop (32));
+        d.removeFromTop (12);
+        const bool movement = dronePage == 0, timbre = dronePage == 1, details = dronePage == 2;
+        for (auto* b : { droneMove, droneTempo, droneBeat, droneDrift, droneFilterMove, droneWidth })
+        {
+            b->setVisible (movement);
+            if (movement) b->setBounds (d.removeFromTop (36));
+        }
+        droneLift->setVisible (timbre);
+        if (timbre)
+        {
+            auto row = d.removeFromTop (30);
+            captions.push_back ({ row.removeFromLeft (108), ui::U ("Lage oben") });
+            droneLift->setBounds (row.withHeight (27));
+        }
+        for (auto* b : { droneSmooth, droneAir, droneAirLines, droneThin, droneDetune, droneFade })
+        {
+            b->setVisible (timbre);
+            if (timbre) b->setBounds (d.removeFromTop (31));
+        }
+        for (auto* b : { droneFugueCycle, droneNoise, droneNoiseColor, droneBinaural, droneBinauralLevel })
+            b->setVisible (details);
+        midiLoad.setVisible (details);
+        droneFugue->setVisible (details);
+        droneFugueMode->setVisible (details);
+        fugueInfoArea = {};
+        if (details)
+        {
+            auto r = d.removeFromTop (48);
+            fugueInfoArea = r.withHeight (18).withTrimmedLeft (80);
+            captions.push_back ({ r.removeFromTop (18), "Bach-Fuge" });
+            auto row = r.removeFromTop (28);
+            midiLoad.setBounds (row.removeFromRight (72));
+            droneFugue->setBounds (row.withTrimmedRight (6));
+            droneFugueMode->setBounds (d.removeFromTop (26));
+            d.removeFromTop (4);
+            for (auto* b : { droneFugueCycle, droneNoise, droneNoiseColor, droneBinaural, droneBinauralLevel })
+                b->setBounds (d.removeFromTop (28));
+        }
+        d.removeFromTop (6);
+        droneLevel->setBounds (d.removeFromTop (34));
+        d.removeFromTop (8);
+        sampleLink.setBounds (d.removeFromTop (39));
+    }
+}
+
+void FilterlaborEditor::paint (Graphics& g)
+{
+    g.fillAll (ui::ground);         // nur sichtbar, wenn das Fenster nicht das Seitenverhaeltnis der Flaeche hat
+}
+
+void FilterlaborEditor::paintCanvas (Graphics& g)
+{
+    g.fillAll (ui::ground);
+
+    // Kopfzeile
+    if (g.clipRegionIntersects ({ 0, 0, designW, 80 }))
+    {
+        raised (g, { 16, 12, designW - 32, 54 }, 25, 10);
+        for (int i = 0; i < 4; ++i)
+        {
+            g.setColour (i == 3 ? ui::tealText : ui::amber);
+            g.fillRoundedRectangle (32.0f + 5.0f * i, 25.0f + 3.0f * i, 3.5f, 19.0f, 1.75f);
+        }
+        g.setColour (ui::text);
+        g.setFont (ui::font (18.0f, true).withExtraKerningFactor (-0.025f));
+        g.drawText ("FILTERLABOR", Rectangle<int> (59, 12, 118, 54), Justification::centredLeft, false);
+        if (proc.isEffect())
+        {
+            g.setColour (ui::orangeText);
+            g.setFont (ui::font (12.0f, true));
+            g.drawText ("FX", Rectangle<int> (164, 12, 20, 54), Justification::centredLeft, false);
+        }
+        g.setColour (ui::muted);
+        g.setFont (ui::font (13.5f));
+        if (tab == 0 && ! solver->isVisible())
+            g.drawText (ui::U ("Linear · 1 Durchlauf"), solver->getBounds(), Justification::centred, false);
+    }
+
+    for (const auto& p : panels)
+    {
+        if (! g.clipRegionIntersects (p.area.expanded (18))) continue;
+        raised (g, p.area.toFloat(), 24, 11);
+        if (p.title.isNotEmpty())
+        {
+            g.setColour (ui::text);
+            g.setFont (ui::font (17.0f, true).withExtraKerningFactor (-0.02f));
+            g.drawText (p.title, p.area.reduced (14, 0).withHeight (35), Justification::centredLeft, false);
+        }
+    }
+
+    if (tab == 0)
+    {
+        g.setColour (ui::muted);
+        g.setFont (ui::font (13.0f));
+        g.drawText (ui::U ("Noten spielen mit A S D F G H J K      ·      Umschalt für Feineinstellung      ·      Doppelklick für Standardwert"),
+                    Rectangle<int> (160, 786, 885, 38), Justification::centredLeft);
+    }
+
+    // Spitze am Ausgang, bernsteinfarben, solange der Schutz eingreift
+    {
+        g.setColour (guardHold > 0 ? ui::orangeText : ui::muted);
+        g.setFont (ui::font (12.0f));
+        const String peakText = outShown > 0.001f ? ui::format (juce::Decibels::gainToDecibels (outShown), "dB") : ui::U ("–∞ dB");
+        g.drawText ((guardHold > 0 ? "Schutz " : "Spitze ") + peakText, outMeterArea, Justification::centredRight, false);
+    }
+
+    // Anzeige, wie stark die Fett-Stufe gerade begrenzt
+    {
+        auto m = fatMeterArea.toFloat();
+        const auto barArea = m.removeFromRight (50.0f).withSizeKeepingCentre (50.0f, 6.0f);
+        g.setColour (ui::muted);
+        g.setFont (ui::font (11.0f));
+        g.drawText ("Begrenzer", m.withTrimmedRight (8.0f), Justification::centredRight, false);
+        meter (g, barArea, fatShown);
+    }
+
+    g.setColour (ui::muted);
+    g.setFont (ui::font (12.5f));
+    for (const auto& c : captions)
+        g.drawText (c.second, c.first, Justification::centredLeft, false);
+
+    if (tab == 3)
+    {
+        g.setColour (ui::muted);
+        g.setFont (ui::font (12.5f));
+        const bool linked = parameter (proc, "foundLink").getValue() > 0.5f;
+        const auto note = soundPage == 0 ? (linked ? "CC0-Auswahl je Quelle" : "Dateien pro Quelle")
+                        : soundPage == 1 ? "15 s Vorschau" : "Pro Spur und Aufnahme";
+        g.drawText (note, foundNowCaption, Justification::centredRight, true);
+        if (soundPage == 2)
+            for (int i = 0; i < 3; ++i)
+            {
+                auto r = soundContent.withTrimmedTop (146 * i).withHeight (134);
+                g.setColour (ui::line.withAlpha (0.50f));
+                g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 14, 1);
+                const auto token = proc.foundMixer.tokenNow[i].load();
+                const auto choice = proc.foundLibrary.selection (i);
+                const auto info = choice.fixed.category >= 0 ? choice.fixed : proc.foundLibrary.info (token);
+                g.setColour (ui::tealText);
+                g.setFont (ui::font (14.0f, true));
+                auto name = "Spur " + String (i + 1);
+                int category = info.category;
+                const auto mask = found::channelMask (proc.foundCategoryMask(), linked, i);
+                if (choice.empty) category = -1;
+                else if (category < 0 && linked && std::has_single_bit (mask))
+                    category = std::countr_zero (mask);
+                if (category >= 0) name += ui::U ("   ·   ") + ui::U (found::categories[category].label);
+                g.drawText (name, r.reduced (14, 0).withHeight (33), Justification::centredLeft);
+            }
+        auto t = foundTextArea;
+        g.setColour (ui::text);
+        g.setFont (ui::font (13.5f, true));
+        g.drawFittedText (foundHint, t.removeFromTop (36), Justification::topLeft, 2);
+        g.setColour (ui::tealText);
+        g.setFont (ui::font (12.5f));
+        if (foundStatus.isNotEmpty())
+            g.drawFittedText (foundStatus, t.removeFromTop (42), Justification::topLeft, 3);
+        g.setColour (ui::muted);
+        auto help = soundPage == 0 ? "Die Haken bestimmen, aus welchen Ordnern Filterlabor die Aufnahmen wählt. Die Zufallsauswahl lädt bis zu drei neue OGG-Dateien je Quelle."
+                  : soundPage == 1 ? "Laden speichert die Freesound-Vorschau als OGG. Wähle danach unter Spur, wo sie spielen soll. Manuell fixierte Dateien spielen unabhängig von der CC0-Auswahl."
+                  : "Low Cut senkt den Bass ab, High Cut die Höhen. Hall schickt die Spur in den gemeinsamen Hall.\n\nZufall variiert Pegel, Höhen und Hall bei jedem neuen Ausschnitt. Die Regler bleiben auf ihrer Spur.";
+        g.drawFittedText (ui::U (help), t, Justification::topLeft, 12, 1.0f);
+    }
+
+    // ueber den Schichten: Erklaerung, oder bei binauraler Schwebung die beiden Frequenzen
+    if (tab == 1)
+    {
+        if (binauralShown >= 0.5f)
+        {
+            const double carrier = DroneEngine::binauralCarrierHz (binauralRootShown);
+            g.setColour (ui::tealText);
+            auto hertz = [] (double f) { return String (f, 1).replaceCharacter ('.', ',') + " Hz"; };
+            g.drawText (ui::U ("Kopfhörer · L ") + hertz (carrier - 0.5 * binauralShown)
+                            + "   R " + hertz (carrier + 0.5 * binauralShown)
+                            + ui::U ("   ·   ") + ui::format (binauralShown, "Hz") + " (" + DroneEngine::binauralBand (binauralShown) + ")",
+                        laneCaptionArea, Justification::centredLeft, false);
+            g.setColour (ui::muted);
+        }
+        else if (ensembleShown)
+        {
+            g.drawText (fugueShown > 0 ? ui::U ("Fuge gibt die Töne vor · Orange zeigt die führende Stimme")
+                                       : ui::U ("Orange zeigt die stärkste der drei oberen Stimmen"),
+                        laneCaptionArea, Justification::centredLeft, false);
+        }
+        else if (thinShown >= 0.0f)
+        {
+            g.drawText (thinShown > 0.0f ? ui::U ("Entflechten: senkt reibende Teiltöne gerade um bis zu ") + ui::format (thinShown, "dB") + " ab."
+                                         : ui::U ("Entflechten: gerade reibt nichts, was sich absenken ließe."),
+                        laneCaptionArea, Justification::centredLeft, false);
+        }
+        else
+        {
+            g.drawText (ui::U ("Pegel, Tongenerator und Verlauf je Schicht"), laneCaptionArea, Justification::centredLeft, false);
+        }
+    }
+
+    // welcher Ton des Fugenthemas gerade laeuft, nach dem Laden einer MIDI-Datei kurz die Meldung dazu
+    if (tab == 1)
+    {
+        const bool own = fugueShown == bach::userChoice;
+        const auto* f = bach::fugue (fugueShown);
+        const int count = own ? midiInfo.notes : (f != nullptr ? f->numNotes : 0);
+        if (midiMessageTicks > 0)
+        {
+            g.setColour (midiMessageBad ? ui::orangeText : ui::tealText);
+            g.setFont (ui::font (11.5f));
+            g.drawText (midiMessage, fugueInfoArea, Justification::centredRight, true);
+        }
+        else if (own && count == 0)
+        {
+            g.setColour (ui::orangeText);
+            g.setFont (ui::font (11.5f));
+            g.drawText (ui::U ("keine MIDI-Datei geladen: \"MIDI ...\" drücken"), fugueInfoArea, Justification::centredRight, true);
+        }
+        else if (count > 0)
+        {
+            g.setColour (fugueNoteShown > 0 ? ui::tealText : ui::muted);
+            g.setFont (ui::mono (11.5f));
+            g.drawText (fugueNoteShown > 0 ? "Ton " + String (fugueNoteShown) + " von " + String (count) : ui::U ("Drone starten"),
+                        fugueInfoArea, Justification::centredRight, false);
+        }
+    }
+
+    if (tab == 4)
+    {
+        for (size_t i = 0; i < eqGain.size(); ++i)
+            if (! eqGain[i]->isVisible())
+            {
+                g.setColour (ui::muted);
+                g.setFont (ui::font (12.5f));
+                const int type = eqTypeShown[i];
+                const char* hint = type == Equalizer::off ? "Filtertyp wählen, um das Band zu aktivieren"
+                                 : type == Equalizer::notch ? "Q bestimmt die Breite der Kerbe"
+                                 : type == Equalizer::bandPass ? "Q bestimmt die Breite des Durchlassbands"
+                                 : "Flankensteilheit · 12 dB pro Oktave";
+                g.drawText (ui::U (hint), eqGain[i]->getBounds(), Justification::centredLeft);
+            }
+        auto key = eqView.getBounds().translated (0, -37).withHeight (37).withTrimmedLeft (102);
+        g.setFont (ui::font (12.5f));
+        g.setColour (ui::muted);
+        g.drawText (ui::U ("Punkte ziehen für Frequenz und Gain · Mausrad für Q"), key, Justification::centredLeft);
+        g.setFont (ui::font (12.5f, true));
+        const auto outputKey = key.removeFromRight (126);
+        g.setColour (ui::orangeText);
+        g.drawText (ui::U ("●  EQ-Kurve"), key, Justification::centredRight);
+        g.setColour (ui::tealText);
+        g.drawText (ui::U ("●  Live-Ausgang"), outputKey, Justification::centredRight);
+        g.setColour (ui::muted);
+        g.setFont (ui::font (11.5f));
+        g.drawFittedText (ui::U ("Der EQ wirkt nach dem Hall. Das Spektrum zeigt den Ausgang nach Gain und Schutz."),
+                          eqTextArea, Justification::topLeft, 3, 1.0f);
+    }
+}
+
+int FilterlaborEditor::dropSlot (int x, int y)
+{
+    if (tab != 3) return -1;
+    auto pt = foundNow.getLocalPoint (this, juce::Point<int> (x, y));
+    if (foundNow.getLocalBounds().contains (pt))
+        return 3 * pt.y / foundNow.getHeight();
+    pt = canvas.getLocalPoint (this, juce::Point<int> (x, y));
+    if (soundPage == 2 && soundContent.contains (pt))
+        return juce::jmin (2, (pt.y - soundContent.getY()) / 146);
+    return -1;
+}
+
+void FilterlaborEditor::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    foundNow.hover = dropSlot (x, y);
+    foundNow.repaint();
+}
+
+void FilterlaborEditor::fileDragExit (const juce::StringArray&)
+{
+    foundNow.hover = -1;
+    foundNow.repaint();
+}
+
+int FilterlaborEditor::slotCategory (int slot) const
+{
+    auto& lib = proc.foundLibrary;
+    auto info = lib.selection (slot).fixed;
+    if (info.category < 0) info = lib.info (proc.foundMixer.tokenNow[slot].load());
+    if (info.category >= 0) return info.category;
+    if (tab == 3 && soundPage == 1) return browser.folderIndex();
+    auto mask = found::channelMask (proc.foundCategoryMask(), true, slot);
+    return mask ? std::countr_zero (mask) : (int) found::roomTone;
+}
+
+void FilterlaborEditor::enableSamples()
+{
+    auto& on = parameter (proc, "foundOn");
+    if (on.getValue() < 0.5f)
+    {
+        on.beginChangeGesture();
+        on.setValueNotifyingHost (1);
+        on.endChangeGesture();
+    }
+    proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+    foundNow.tick();
+    canvas.repaint();
+}
+
+void FilterlaborEditor::importSound (int slot, const juce::File& file)
+{
+    proc.foundLibrary.importFile (slot, file, slotCategory (slot));
+}
+
+void FilterlaborEditor::confirmTrash (const juce::File& file)
+{
+    auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+        .withTitle (ui::U ("Aus Bibliothek löschen?"))
+        .withMessage (file.getFileName() + ui::U (" in den Papierkorb verschieben? Auch andere Projekte können diese Aufnahme verwenden."))
+        .withButton ("Abbrechen", 0).withButton ("In den Papierkorb", 1).withAssociatedComponent (this);
+    trashDialog = juce::AlertWindow::showScopedAsync (options,
+        [safe = juce::Component::SafePointer<FilterlaborEditor> (this), file] (int result) {
+            if (! safe || result != 1) return;
+            if (! safe->proc.foundLibrary.trash (file))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Filterlabor",
+                    ui::U ("Datei fehlt, ist geschützt oder die Bibliothek ist gerade beschäftigt."), "OK", safe);
+            safe->proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+            safe->canvas.repaint();
+        });
+}
+
+void FilterlaborEditor::setAmbient (bool on)
+{
+    if (on == ambientActive) return;
+    if (! ambient)
+    {
+        ambient = std::make_unique<AmbientView> (proc);
+        juce::Component::addChildComponent (*ambient);
+        ambient->leave = [this] { setAmbient (false); };
+        ambient->toggleScreen = [this] { setAmbientScreen (! ambient->isOnDesktop()); };
+        ambient->toggleDrone = playDrone.onClick;
+        ambient->makeMenu = presets.onBuildMenu;
+        ambient->choosePreset = presets.onChoose;
+    }
+    ambientActive = on;
+    if (on)
+    {
+        stopPreview();
+        proc.foundLibrary.preview.stop();
+        endPresetNaming (false);
+        canvas.setVisible (false);
+        ambient->setBounds (getLocalBounds());
+        ambient->setVisible (true);
+        ambient->toFront (false);
+        ambient->enter();
+    }
+    else
+    {
+        if (ambient->isOnDesktop()) setAmbientScreen (false);
+        ambient->pause();
+        ambient->setVisible (false);
+        canvas.setVisible (true);
+        showTab (tab);
+        if (tab == 0 && isShowing()) grabKeyboardFocus();
+    }
+}
+
+void FilterlaborEditor::setAmbientScreen (bool full)
+{
+    if (! ambientActive || full == ambient->isOnDesktop()) return;
+    if (full)
+    {
+        const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+        if (! display) return;
+        const auto bounds = display->logicalBounds.getSmallestIntegerContainer();
+        ambient->addToDesktop (0);
+        ambient->setBounds (bounds);
+        ambient->setVisible (true);
+        ambient->toFront (true);
+        if (auto* peer = ambient->getPeer()) peer->setFullScreen (true);
+    }
+    else
+    {
+        ambient->removeFromDesktop();
+        juce::Component::addAndMakeVisible (*ambient);
+        ambient->setBounds (getLocalBounds());
+        ambient->toFront (true);
+    }
+    ambient->setFull (full);
+}

@@ -1,2 +1,76 @@
-# FILTERLABOR
-VST3 drone playground
+# Filterlabor
+
+Filterlabor is a synthesizer, a stereo effect and a playground for slowly changing ambient music. Play a note and listen to a nonlinear ladder filter, or let five voices drift around a shared harmony for an hour. Three tracks of field recordings can bring in rain, radio static or the sound of a room.
+
+**[Download the macOS Apple Silicon alpha](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.1)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+
+![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble.png)
+
+## Your first soundscape
+
+1. Open **Filterlabor.app** and start with the output low. The interface is currently in German.
+2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.
+3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Dichte** for more overlap or increase **Wechsel** for slower changes. **Halten** holds the harmony while pitch and tone keep moving.
+4. Open **Ambient** for the matching landscape. Double-click the picture for full screen, press **Esc** to leave full screen and choose **Studio** to return to the controls.
+
+![Treibende Küste in Ambient mode](docs/bilder/ambient.png)
+
+The six Ambient Out presets pair music with original AI-generated scenes. **Galerie** changes the picture independently of the music. **Bild halten** pins a scene across preset changes. **Diashow** changes scenes every minute with eight-second crossfades. Drop a JPEG or PNG onto the view to add your own. The images are embedded and work offline.
+
+## Install on macOS
+
+Download and extract the ZIP from the release page. Install whichever components you want.
+
+| Bundle | Where it goes | What it does |
+| --- | --- | --- |
+| Filterlabor.app | Applications | Standalone instrument |
+| Filterlabor.vst3 | ~/Library/Audio/Plug-Ins/VST3/ | Instrument on a MIDI track |
+| Filterlabor FX.vst3 | ~/Library/Audio/Plug-Ins/VST3/ | Stereo effect on an audio track |
+
+Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it if needed, then rescan VST3 plug-ins in your host.
+
+This alpha targets macOS 11 or later on Apple Silicon (arm64). The bundles are ad hoc signed and have not been notarized. macOS or your host may block them. Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
+
+## Explore the instrument
+
+- **Lab** — Play the oscillators through a four-times oversampled voice with a nonlinear transistor ladder. Try changing the filter slope from 6 to 24 dB/octave, then listen to how drive and saturation interact with resonance.
+- **Drone** — Start with one of 195 factory presets in 16 groups. Choose a generator for each layer, from a swarm to a choir or singing bowl. Try a built-in fugue theme or import a MIDI file to guide the voices.
+- **Klänge** — Blend three recordings with the synth. Each track has level, low cut, high cut, reverb send and random variation.
+- **Hall** — Shape the space with reverb, shimmer and freeze.
+- **EQ** — Watch the live spectrum as you adjust four bands.
+
+![Lab filter controls](docs/bilder/lab.png)
+
+## Add field recordings
+
+Drag up to three audio files from Finder onto the tracks in **Klänge**. The first file goes to the target track. Use the track menu to pin, replace or clear a recording. Clearing a track leaves the library copy available. Back up your library when moving a session to another machine.
+
+![Field recording mixer](docs/bilder/klang-mixer.png)
+
+The download contains no field recordings. To use the optional online browser, put your own [Freesound API key](https://freesound.org/apiv2/apply/) in the following plain-text file and keep it private.
+
+```text
+~/Library/Application Support/Filterlabor/freesound.key
+```
+
+In **Klänge → Browser**, choose a category, search with **Suchen**, preview with **Vorhören** and save with **Laden**. The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
+
+Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. A “voll” message means the category has reached the 40-file threshold for Freesound downloads. Local imports remain available.
+
+## Build from source
+
+Use Git, CMake 3.22 or newer, Ninja and a C++20 toolchain with the macOS SDK. The first configure downloads JUCE 9.0.7. Run these commands from the repository root to build without installing into your plug-in folder.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DFILTERLABOR_COPY_PLUGIN=OFF
+cmake --build build --parallel 4 --target Filterlabor_Standalone Filterlabor_VST3 FilterlaborFX_VST3
+cmake --build build --parallel 4 --target tests
+ctest --test-dir build --output-on-failure
+```
+
+The app and instrument appear in `build/Filterlabor_artefacts/Release/`. The effect appears in `build/FilterlaborFX_artefacts/Release/`. The tests cover DSP, presets, MIDI, sample handling and processor behavior. They do not replace listening tests or host validation.
+
+## Licenses and credits
+
+The repository includes the [Apache License 2.0](LICENSE) for Filterlabor's own code. [JUCE](https://github.com/juce-framework/JUCE/blob/9.0.7/LICENSE.md) and its [dependencies](https://github.com/juce-framework/JUCE/blob/9.0.7/JUCE.spdx.json) have separate terms. The release includes third-party notices. The [reference models](tests/reference/README.md) are used only for tests. The built-in fugue themes are adapted from works by Johann Sebastian Bach.
