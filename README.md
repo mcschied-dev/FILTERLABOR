@@ -2,6 +2,8 @@
 
 Filterlabor is a synthesizer, a stereo effect and a playground for slowly changing ambient music. Play a note and listen to a nonlinear ladder filter, or let five voices drift around a shared harmony for an hour. Three tracks of field recordings can bring in rain, radio static or the sound of a room.
 
+**Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural-Pegel** to blend them into the drone. Values below 0.5 Hz switch the pair off.
+
 **[Download Alpha 2 for macOS Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble.png)
