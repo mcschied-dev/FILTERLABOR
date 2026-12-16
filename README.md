@@ -4,7 +4,7 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 **Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural-Pegel** to blend them into the drone. Values below 0.5 Hz switch the pair off.
 
-**[Download Alpha 2 for macOS Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+**[Download Alpha 2 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble.png)
 
@@ -32,17 +32,30 @@ The built-in scenes use original AI-generated stills. Filterlabor draws lighting
 
 ## Install on macOS
 
-Download and extract the ZIP from the release page. Install whichever components you want.
+**[Download the Alpha 2 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.zip)
+
+The DMG and ZIP contain the same Alpha 2 builds. If you already installed Alpha 2 from the ZIP, you can skip this installer.
+
+1. Quit Filterlabor and your DAW. Open the DMG and double-click **Filterlabor Installer**.
+2. Select the standalone app, the VST3 instrument, the VST3 effect or any combination. Leave the optional quarantine checkbox unchecked for normal macOS checks.
+3. Click **Install**. The installer saves previous copies from the target folders in `~/Library/Application Support/Filterlabor/Backups/`.
+4. Quit the installer and eject the disk image. Launch the standalone app from `~/Applications/` or reopen your DAW and rescan VST3 plug-ins.
+
+The installer runs offline in your user account. Its interface is available in English and German. The installer and the included builds are ad hoc signed and have not been notarized by Apple. If macOS blocks launch, check the source and checksum before following [Apple’s guidance](https://support.apple.com/en-us/102445). The optional checkbox removes download quarantine only from the selected new copies, skipping the usual first-open quarantine check for those copies.
+
+### Installation folders
+
+For manual installation, extract the ZIP and copy the bundles to the same locations.
 
 | Bundle | Where it goes | What it does |
 | --- | --- | --- |
-| Filterlabor.app | Applications | Standalone instrument |
+| Filterlabor.app | ~/Applications/ | Standalone instrument |
 | Filterlabor.vst3 | ~/Library/Audio/Plug-Ins/VST3/ | Instrument on a MIDI track |
 | Filterlabor FX.vst3 | ~/Library/Audio/Plug-Ins/VST3/ | Stereo effect on an audio track |
 
 Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it if needed, then rescan VST3 plug-ins in your host.
 
-This alpha targets macOS 11 or later on Apple Silicon (arm64). The bundles are ad hoc signed and have not been notarized. macOS or your host may block them. Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
+This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
 
 ## Explore the instrument
 
