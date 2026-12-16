@@ -223,6 +223,15 @@ int main (int argc, char** argv)
         render (10, false);
         if (ok) ok = ! lib.preview.playing() && lib.selectHit (0, true, 0) && wait() && lib.results()[0].file.existsAsFile()
                      && FoundLibrary::creditsFile().existsAsFile();
+        if (ok)
+        {
+            const auto saved = lib.results()[0].file;
+            ok = lib.browse (found::metal, "frozen lake ice", 0, true) && wait();
+            const auto hits = lib.results();
+            ok = ok && std::any_of (hits.begin(), hits.end(), [&] (const auto& h) {
+                return h.local && h.file == saved && h.info.category == found::ice;
+            });
+        }
         if (! ok) ++bad;
         std::printf ("Suche, Vorschau, Stopp, Download und Quellen: %s\n", ok ? "OK" : "FEHLER");
     }

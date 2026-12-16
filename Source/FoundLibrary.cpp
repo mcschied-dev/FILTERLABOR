@@ -1,4 +1,5 @@
 #include "FoundLibrary.h"
+#include <set>
 
 namespace
 {
@@ -31,6 +32,44 @@ juce::Array<juce::var> readMeta (const juce::File& categoryFolder)
         return *list;
     return {};
 }
+
+std::map<juce::String, juce::var> metadataByFile (const juce::File& dir)
+{
+    std::map<juce::String, juce::var> result;
+    for (const auto& m : readMeta (dir)) result[m["file"].toString()] = m;
+    return result;
+}
+
+using LibraryIndex = std::map<juce::String, std::pair<juce::File, int>>;
+LibraryIndex savedSounds()
+{
+    LibraryIndex index;
+    for (int c = 0; c < found::numCategories; ++c)
+    {
+        const auto dir = FoundLibrary::categoryFolder (c);
+        for (const auto& m : readMeta (dir))
+        {
+            const auto id = m["id"].toString();
+            if (id.isEmpty() || ! id.containsOnly ("0123456789")) continue;
+            const auto file = dir.getChildFile ("fs" + id + ".ogg");
+            if (file.getFileName() == m["file"].toString() && file.existsAsFile())
+                index.emplace (id, std::make_pair (file, c));
+        }
+    }
+    return index;
+}
+
+juce::File favouriteList (const juce::File& dir) { return dir.getChildFile (".favoriten.json"); }
+
+std::set<juce::String> favourites (const juce::File& dir)
+{
+    std::set<juce::String> names;
+    const auto json = juce::JSON::parse (favouriteList (dir));
+    if (auto* items = json.getArray())
+        for (const auto& item : *items) names.insert (item.toString());
+    return names;
+}
+
 }
 
 //==============================================================================
@@ -157,7 +196,8 @@ private:
                 continue;
             }
 
-            const auto meta = readMeta (dir);
+            const auto meta = metadataByFile (dir);
+            const auto stars = favourites (dir);
             for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
             {
                 if (! isAudioFile (f))
@@ -167,21 +207,23 @@ private:
                 e.file = f;
                 e.name = f.getFileNameWithoutExtension();
                 e.author = "eigene Datei";
-                for (const auto& m : meta)
-                    if (m["file"].toString() == f.getFileName())
-                    {
-                        e.name = m["name"].toString();
-                        e.author = m["username"].toString();
-                        e.license = FoundLibrary::licenseName (m["license"].toString());
-                        e.favourite = preferred (m["id"].toString().getIntValue()) || (bool) m["selected"];
-                        break;
-                    }
+                if (auto it = meta.find (f.getFileName()); it != meta.end())
+                {
+                    const auto& m = it->second;
+                    e.name = m["name"].toString();
+                    e.author = m["username"].toString();
+                    e.license = FoundLibrary::licenseName (m["license"].toString());
+                    e.favourite = preferred (m["id"].toString().getIntValue()) || (bool) m["selected"];
+                }
                 if (e.license == "CC0") pool.push_back (e);
                 list.push_back (std::move (e));
             }
             // Auf einem anderen Rechner ohne die Favoriten funktioniert dieselbe Auswahl
             // mit anderen CC0-Aufnahmen der Kategorie.
-            if (std::any_of (pool.begin(), pool.end(), [] (const Entry& e) { return e.favourite; }))
+            const auto starred = [&] (const Entry& e) { return stars.contains (e.file.getFileName()); };
+            if (std::any_of (pool.begin(), pool.end(), starred))
+                std::erase_if (pool, [&] (const Entry& e) { return ! starred (e); });
+            else if (std::any_of (pool.begin(), pool.end(), [] (const Entry& e) { return e.favourite; }))
                 std::erase_if (pool, [] (const Entry& e) { return ! e.favourite; });
             owner.curatedCounts[(size_t) c].store ((int) pool.size(), std::memory_order_relaxed);
             owner.counts[(size_t) c].store ((int) list.size(), std::memory_order_relaxed);
@@ -377,13 +419,15 @@ public:
     Task task = batch;
     Hit selected;
     juce::String query;
-    int category = 0, ticket = 0;
+    int category = 0, ticket = 0, batchTarget = defaultTarget;
+    bool favouritesOnly = false;
 
     void run() override
     {
         const auto summary = task == batch ? work() : browserWork();
         owner.setStatus (summary);
         if (task == batch || task == saveHit) owner.requestScan();
+        if (task == batch) ++owner.localRevision;
         owner.fetching.store (false, std::memory_order_relaxed);
     }
 
@@ -405,6 +449,7 @@ private:
 
         // --- 1. je Topf suchen und auswaehlen, was geladen werden soll ---
         std::vector<Job> jobs;
+        auto known = savedSounds();
         juce::StringArray notes;
         for (int c = 0; c < found::numCategories && ! threadShouldExit(); ++c)
         {
@@ -420,9 +465,10 @@ private:
             for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
                 if (isAudioFile (f))
                     ++have;
-            if (have >= FoundLibrary::maxPerCategory)
+            const int wanted = batchSize (have, perCategory, batchTarget);
+            if (wanted == 0)
             {
-                notes.add (juce::String (cat.label) + ": voll (" + juce::String (have) + ")");
+                notes.add (juce::String (cat.label) + ": Zufallsziel erreicht (" + juce::String (have) + ")");
                 continue;
             }
 
@@ -432,10 +478,9 @@ private:
             if (const auto problem = problemText (status, result); problem.isNotEmpty())
                 return problem;
 
-            // zufaellige Seite aus den 120 besten Treffern: die API kennt keine Zufallssortierung,
-            // und weiter hinten passen die Treffer immer schlechter zum Suchbegriff
+            // Mit der Sammlung wächst auch der Suchbereich.
             const int count = (int) result["count"];
-            const int pages = juce::jlimit (1, 3, (count + pageSize - 1) / pageSize);
+            const int pages = juce::jlimit (1, 3 + have / pageSize, (count + pageSize - 1) / pageSize);
             if (const int page = 1 + random.nextInt (pages); page > 1)
             {
                 result = search (key, cat.query, page, status);
@@ -459,14 +504,16 @@ private:
             int chosen = 0;
             for (const auto& hit : hits)
             {
-                if (chosen >= perCategory || have + chosen >= FoundLibrary::maxPerCategory)
+                if (chosen >= wanted)
                     break;
 
                 const auto id = hit["id"].toString();
+                if (id.isEmpty() || ! id.containsOnly ("0123456789") || known.contains (id)) continue;
                 const auto target = dir.getChildFile ("fs" + id + ".ogg");
-                if (id.isEmpty() || ! hit["previews"]["preview-hq-ogg"].toString().startsWith ("https://") || target.existsAsFile())
+                if (! hit["previews"]["preview-hq-ogg"].toString().startsWith ("https://") || target.existsAsFile())
                     continue;
 
+                known.emplace (id, std::make_pair (target, c));
                 jobs.push_back ({ c, hit, target });
                 ++chosen;
             }
@@ -682,7 +729,7 @@ int FoundLibrary::totalCount() const noexcept
     return total;
 }
 
-bool FoundLibrary::fetch (unsigned mask, int license, int perCategory)
+bool FoundLibrary::fetch (unsigned mask, int license, int perCategory, int target)
 {
     if (fetching.exchange (true))
         return false;
@@ -697,6 +744,7 @@ bool FoundLibrary::fetch (unsigned mask, int license, int perCategory)
 
     setStatus ("Verbinde mit freesound.org");
     fetcher = std::make_unique<Fetcher> (*this, mask, license, juce::jlimit (1, 10, perCategory));
+    fetcher->batchTarget = target;
     fetcher->startThread (juce::Thread::Priority::low);
     return true;
 }
@@ -732,7 +780,7 @@ std::vector<FoundLibrary::Hit> FoundLibrary::results() const
     return hits;
 }
 
-bool FoundLibrary::browse (int category, const juce::String& query, int license, bool online)
+bool FoundLibrary::browse (int category, const juce::String& query, int license, bool online, bool favouritesOnly)
 {
     if (category < 0 || category >= found::numCategories || fetching.exchange (true)) return false;
     preview.stop();
@@ -745,6 +793,7 @@ bool FoundLibrary::browse (int category, const juce::String& query, int license,
     fetcher = std::make_unique<Fetcher> (*this, 0, license, 0);
     fetcher->task = online ? Fetcher::searchOnline : Fetcher::searchLocal;
     fetcher->category = category;
+    fetcher->favouritesOnly = favouritesOnly;
     fetcher->query = query.trim().substring (0, 120);
     if (! fetcher->startThread (juce::Thread::Priority::low)) fetching.store (false);
     return true;
@@ -780,18 +829,20 @@ juce::String FoundLibrary::Fetcher::browserWork()
         const auto dir = categoryFolder (category);
         if (task == searchLocal)
         {
-            const auto meta = readMeta (dir);
+            const auto meta = metadataByFile (dir);
+            const auto stars = favourites (dir);
             for (const auto& file : dir.findChildFiles (juce::File::findFiles, false))
             {
                 if (! isAudioFile (file)) continue;
                 Hit h { { file.getFileNameWithoutExtension(), "Eigene Datei", {}, category }, file, {}, true };
-                for (const auto& m : meta)
-                    if (m["file"].toString() == file.getFileName())
-                    {
-                        h.meta = m;
-                        h.info = { m["name"].toString(), m["username"].toString(), licenseName (m["license"].toString()), category };
-                        break;
-                    }
+                if (auto it = meta.find (file.getFileName()); it != meta.end())
+                {
+                    const auto& m = it->second;
+                    h.meta = m;
+                    h.info = { m["name"].toString(), m["username"].toString(), licenseName (m["license"].toString()), category };
+                }
+                h.favourite = stars.contains (file.getFileName());
+                if (favouritesOnly && ! h.favourite) continue;
                 if (query.isEmpty() || (h.info.name + " " + h.info.author).containsIgnoreCase (query))
                     list.push_back (std::move (h));
             }
@@ -804,14 +855,18 @@ juce::String FoundLibrary::Fetcher::browserWork()
             int status = 0;
             const auto data = search (key, query.isEmpty() ? juce::String (found::categories[category].query) : query, 1, status);
             if (auto error = problemText (status, data); error.isNotEmpty()) return error;
+            const auto known = savedSounds();
             if (const auto* rows = data["results"].getArray())
                 for (const auto& hit : *rows)
                 {
                     const auto id = hit["id"].toString();
                     if (id.isEmpty() || ! id.containsOnly ("0123456789") || ! hit["previews"]["preview-hq-ogg"].toString().startsWith ("https://")) continue;
-                    const auto file = dir.getChildFile ("fs" + id + ".ogg");
-                    list.push_back ({ { hit["name"].toString(), hit["username"].toString(), licenseName (hit["license"].toString()), category },
-                                      file, hit, file.existsAsFile() });
+                    const auto it = known.find (id);
+                    const auto file = it == known.end() ? dir.getChildFile ("fs" + id + ".ogg") : it->second.first;
+                    const int source = it == known.end() ? category : it->second.second;
+                    const bool local = file.existsAsFile();
+                    list.push_back ({ { hit["name"].toString(), hit["username"].toString(), licenseName (hit["license"].toString()), source },
+                                      file, hit, local, local && favourites (file.getParentDirectory()).contains (file.getFileName()) });
                 }
         }
         if (threadShouldExit()) return "Abgebrochen.";
@@ -827,9 +882,8 @@ juce::String FoundLibrary::Fetcher::browserWork()
     {
         if (file.existsAsFile()) return "Bereits gespeichert.";
         if (! dir.createDirectory().wasOk()) return "Zielordner nicht erreichbar.";
-        int count = 0;
-        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false)) if (isAudioFile (f)) ++count;
-        if (count >= maxPerCategory) return U ("Ordner voll. Bitte wähle eine andere Zielkategorie.");
+        if (savedSounds().contains (selected.meta["id"].toString()))
+            return U ("Bereits gespeichert. Bitte Suche aktualisieren.");
     }
 
     juce::TemporaryFile temp (".ogg");
@@ -916,6 +970,29 @@ void FoundLibrary::importFile (int slot, const juce::File& file, int category)
     statusText = U ("Import läuft …");
 }
 
+bool FoundLibrary::setFavourite (const juce::File& file, bool enabled)
+{
+    const auto dir = file.getParentDirectory();
+    bool known = false;
+    for (int c = 0; c < found::numCategories; ++c) known |= dir == categoryFolder (c);
+    if (! known || dir.isSymbolicLink() || ! isAudioFile (file) || (enabled && ! file.existsAsFile())) return false;
+    auto stars = favourites (dir);
+    if (enabled) stars.insert (file.getFileName());
+    else if (! stars.erase (file.getFileName())) return true;
+    juce::Array<juce::var> names;
+    for (const auto& name : stars) names.add (name);
+    if (! favouriteList (dir).replaceWithText (juce::JSON::toString (juce::var (names))))
+    {
+        setStatus ("Favoriten konnten nicht gespeichert werden.");
+        return false;
+    }
+    const juce::ScopedLock lock (textLock);
+    for (auto& h : hits) if (h.file == file) h.favourite = enabled;
+    ++resultVersion;
+    requestScan();
+    return true;
+}
+
 bool FoundLibrary::trash (const juce::File& file)
 {
     if (busy() || ! isAudioFile (file) || ! file.existsAsFile()) return false;
@@ -924,6 +1001,7 @@ bool FoundLibrary::trash (const juce::File& file)
     for (int c = 0; c < found::numCategories; ++c) known |= dir == categoryFolder (c);
     if (! known || dir.isSymbolicLink() || file.isSymbolicLink() || ! file.moveToTrash()) return false;
     preview.stop();
+    setFavourite (file, false);
     auto meta = readMeta (dir);
     const int size = meta.size();
     meta.removeIf ([&] (const juce::var& v) { return v["file"].toString() == file.getFileName(); });

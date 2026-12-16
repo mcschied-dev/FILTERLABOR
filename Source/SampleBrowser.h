@@ -34,7 +34,7 @@ public:
             showCategory();
             refresh();
         };
-        origin.onChange = [this] (int i) { online = i == 1; refresh(); };
+        origin.onChange = [this] (int i) { online = i == 1; favouritesOnly = i == 2; refresh(); };
         back.onClick = [this] { if (page > 0) { --page; update(); } };
         forward.onClick = [this] { if ((page + 1) * pageSize < (int) hits.size()) { ++page; update(); } };
         for (int row = 0; row < pageSize; ++row)
@@ -53,12 +53,18 @@ public:
                 for (int i = 0; i < 3; ++i)
                     m.addItem (i + 1, "Auf Spur " + juce::String (i + 1) + " fixieren", true, target == i);
                 m.addSeparator();
+                m.addItem (5, chosen.favourite ? "Aus Favoriten entfernen" : "Als Favorit markieren");
+                m.addSeparator();
                 m.addItem (4, ui::U ("Aus Bibliothek löschen …"));
             };
             action.onChoose = [this] (int id) {
                 if (! chosen.file.existsAsFile()) return;
                 chosen.info.file = chosen.file;
-                if (id == 4) onTrash (chosen.file);
+                if (id == 5)
+                {
+                    if (library.setFavourite (chosen.file, ! chosen.favourite) && favouritesOnly) refresh();
+                }
+                else if (id == 4) onTrash (chosen.file);
                 else { onAssign (id - 1, chosen.info); target = -1; repaint(); }
             };
             listen->onClick = [this, row] {
@@ -86,7 +92,7 @@ public:
         opened = true;
         selectedCategory = folder;
         query.clear();
-        online = false;
+        online = favouritesOnly = false;
         origin.select (0);
         showCategory();
         refresh();
@@ -134,9 +140,9 @@ public:
     void resized() override
     {
         auto top = getLocalBounds().removeFromTop (34);
-        origin.setBounds (top.removeFromLeft (219));
+        origin.setBounds (top.removeFromLeft (285));
         top.removeFromLeft (14);
-        category.setBounds (top.removeFromLeft (226));
+        category.setBounds (top.removeFromLeft (205));
         auto input = getLocalBounds().withTrimmedTop (48).withHeight (36);
         search.setBounds (input.removeFromRight (110));
         query.setBounds (input.withTrimmedRight (10).reduced (0, 2));
@@ -157,10 +163,11 @@ public:
         g.setColour (ui::muted);
         g.setFont (ui::font (12.0f));
         g.drawText (target >= 0 ? "Spur " + juce::String (target + 1) + " ersetzen" : online ? ui::U ("Zielordner für Downloads") : ui::U ("Lokaler Ordner"),
-                    470, 0, getWidth() - 470, 34, juce::Justification::centredRight);
+                    510, 0, getWidth() - 510, 34, juce::Justification::centredRight);
         if (hits.empty())
         {
             auto text = waiting ? ui::U ("Suche läuft …") : online && ! searched ? ui::U ("Suchbegriff eingeben oder direkt nach der gewählten Kategorie suchen.")
+                      : favouritesOnly ? ui::U ("Keine Favoriten gefunden. Unter Lokal → Spur kannst du Aufnahmen markieren.")
                       : ui::U ("Keine Treffer. Prüfe die Kategorie und den Suchbegriff.");
             g.drawFittedText (text, getLocalBounds().reduced (40, 100), juce::Justification::centred, 2);
             return;
@@ -176,8 +183,9 @@ public:
             auto textArea = r.reduced (12, 4).withTrimmedRight (185);
             g.setColour (ui::text);
             g.setFont (ui::font (14.0f, true));
-            g.drawText (hit.info.name, textArea.removeFromTop (24), juce::Justification::centredLeft, true);
+            g.drawText ((hit.favourite ? ui::U ("★  ") : juce::String()) + hit.info.name, textArea.removeFromTop (24), juce::Justification::centredLeft, true);
             auto info = hit.info.author;
+            if (online && hit.local) info = ui::U (found::categories[hit.info.category].label) + ui::U ("   ·   ") + info;
             if (hit.info.license.isNotEmpty()) info += ui::U ("   ·   ") + hit.info.license;
             if ((double) hit.meta["duration"] > 0.0) info += ui::U ("   ·   ") + juce::String (juce::roundToInt ((double) hit.meta["duration"])) + " s";
             g.setColour (ui::muted);
@@ -212,7 +220,7 @@ private:
     }
     void runSearch()
     {
-        if (! library.browse (selectedCategory, query.getText(), license(), online)) return;
+        if (! library.browse (selectedCategory, query.getText(), license(), online, favouritesOnly)) return;
         page = 0;
         active = -1;
         stale = false;
@@ -245,7 +253,7 @@ private:
     FilterlaborProcessor& proc;
     FoundLibrary& library;
     ActionDrop category;
-    TabPills origin { { "Lokal", "Freesound" } };
+    TabPills origin { { "Lokal", "Freesound", "Favoriten" } };
     juce::TextEditor query;
     TextKnob search { "Suchen" }, back { ui::U ("Zurück") }, forward { "Weiter" };
     juce::OwnedArray<TextKnob> buttons;
@@ -254,5 +262,5 @@ private:
     int target = -1, localSeen = 0;
     std::vector<FoundLibrary::Hit> hits;
     int selectedCategory = 0, page = 0, seen = -1, active = -1;
-    bool opened = false, waiting = false, online = false, stale = false, searched = false;
+    bool opened = false, waiting = false, online = false, favouritesOnly = false, stale = false, searched = false;
 };

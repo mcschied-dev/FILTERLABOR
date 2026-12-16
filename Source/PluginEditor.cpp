@@ -1613,7 +1613,7 @@ void CheckRow::paint (Graphics& g)
     }
 
     auto textArea = r.withTrimmedLeft (28.0f);
-    const auto countArea = textArea.removeFromRight (46.0f);
+    const auto countArea = textArea.removeFromRight (files >= 0 ? 72.0f : 46.0f);
     g.setColour (on ? ui::text : ui::muted);
     g.setFont (ui::font (12.5f, true));
     g.drawText (label, textArea.withHeight (textArea.getHeight() * 0.5f + 1.0f), Justification::bottomLeft, false);
@@ -1624,7 +1624,9 @@ void CheckRow::paint (Graphics& g)
     // Zahl der Dateien im Ordner dieses Topfs
     g.setFont (ui::mono (11.0f));
     g.setColour (count > 0 ? (on ? ui::tealText : ui::muted) : ui::muted.withAlpha (0.6f));
-    g.drawText (count > 0 ? String (count) : String ("leer"), countArea, Justification::centredRight, false);
+    const auto summary = files >= 0 ? String (count) + " / " + String (files)
+                                    : count > 0 ? String (count) : String ("leer");
+    g.drawFittedText (summary, countArea.toNearestInt(), Justification::centredRight, 1);
 }
 
 void CheckRow::mouseDown (const juce::MouseEvent&)
@@ -2197,6 +2199,19 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     }
     addAndMakeVisible (foundLicense);
     addAndMakeVisible (foundLoad);
+    addAndMakeVisible (foundTarget);
+    foundTarget.setTooltip (ui::U ("Ziel pro Ordner für Zufallsdownloads. Einzelne Aufnahmen kannst du immer laden."));
+    foundTarget.onBuildMenu = [this] (juce::PopupMenu& m) {
+        const int current = proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget);
+        m.addSectionHeader (ui::U ("Zufallsauswahl je Ordner"));
+        for (int n : { 50, 100, 250, 500, 0 })
+            m.addItem (n + 1, n ? "Bis " + juce::String (n) : "Ohne Limit", true, n == current);
+    };
+    foundTarget.onChoose = [this] (int id) {
+        proc.apvts.state.setProperty ("foundBatchTarget", id - 1, nullptr);
+        proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+        updateFoundState();
+    };
     addAndMakeVisible (foundOpen);
     foundLicense.select (juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)));
     foundLicense.onChange = [this] (int choice)
@@ -2212,7 +2227,8 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
             return;
         }
         if (proc.foundLibrary.fetch (proc.foundCategoryMask(), parameter (proc, "foundLink").getValue() > 0.5f ? 0
-                                     : juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0))))
+                                     : juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)),
+                                     3, proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget)))
         {
             // Wer laedt, will hoeren: Fundklaenge einschalten
             if (auto* on = proc.apvts.getParameter ("foundOn"); on != nullptr && on->getValue() < 0.5f)
@@ -2230,7 +2246,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         FoundLibrary::folder().revealToUser();
     };
 
-    foundOnly = { &foundNow, &foundLicense, &foundLoad, &foundOpen, foundOn, foundLink, foundLevel, foundDensity, foundTone, foundReverb, &soundPages, &browser };
+    foundOnly = { &foundNow, &foundLicense, &foundLoad, &foundTarget, &foundOpen, foundOn, foundLink, foundLevel, foundDensity, foundTone, foundReverb, &soundPages, &browser };
     for (const auto& ch : sampleBars) for (auto* control : ch) foundOnly.push_back (control);
     for (auto* row : foundRows)
         foundOnly.push_back (row);
@@ -2565,7 +2581,7 @@ void FilterlaborEditor::updateFoundState()
     for (int c = 0; c < found::numCategories; ++c)
     {
         const int n = lib.count (c, linked);
-        foundRows[c]->setCount (n);
+        foundRows[c]->setCount (n, linked ? lib.count (c) : -1);
         total += n;
         if (foundRows[c]->isOn())
         {
@@ -2601,6 +2617,8 @@ void FilterlaborEditor::updateFoundState()
         hint = String (usable) + (linked ? ui::U (" CC0-Aufnahmen · mit Drone gekoppelt") : ui::U (" Aufnahmen ausgewählt · freie Wiedergabe"));
 
     const auto status = lib.status();
+    const int batchTarget = proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget);
+    foundTarget.show (batchTarget > 0 ? "Bis " + juce::String (batchTarget) : "Ohne Limit", false);
     foundLoad.setLabel (lib.busy() ? "Abbrechen" : ui::U ("Zufallsauswahl laden"));
     if (hint != foundHint || status != foundStatus)
     {
@@ -2999,6 +3017,7 @@ void FilterlaborEditor::layout()
         linkedShown = parameter (proc, "foundLink").getValue() > 0.5f;
         foundLicense.setVisible (soundPage != 2 && ! linkedShown);
         foundLoad.setVisible (soundPage == 0);
+        foundTarget.setVisible (soundPage == 0);
         if (soundPage != 2)
         {
             if (linkedShown)
@@ -3009,7 +3028,12 @@ void FilterlaborEditor::layout()
                 foundLicense.setBounds (f.removeFromTop (32));
             }
             f.removeFromTop (12);
-            if (soundPage == 0) foundLoad.setBounds (f.removeFromTop (38));
+            if (soundPage == 0)
+            {
+                auto buttons = f.removeFromTop (38);
+                foundTarget.setBounds (buttons.removeFromRight (110).reduced (0, 3));
+                foundLoad.setBounds (buttons.withTrimmedRight (8));
+            }
         }
         f.removeFromTop (12);
         foundTextArea = f;
@@ -3219,7 +3243,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         g.setColour (ui::muted);
         g.setFont (ui::font (12.5f));
         const bool linked = parameter (proc, "foundLink").getValue() > 0.5f;
-        const auto note = soundPage == 0 ? (linked ? "CC0-Auswahl je Quelle" : "Dateien pro Quelle")
+        const auto note = soundPage == 0 ? (linked ? "CC0-Auswahl / Dateien" : "Dateien pro Quelle")
                         : soundPage == 1 ? "15 s Vorschau" : "Pro Spur und Aufnahme";
         g.drawText (note, foundNowCaption, Justification::centredRight, true);
         if (soundPage == 2)

@@ -583,6 +583,36 @@ int main()
         FoundLibrary::setFolder ({});
     }
 
+    {
+        check (FoundLibrary::batchSize (40, 3, FoundLibrary::defaultTarget) == 3
+               && FoundLibrary::batchSize (99, 3, 100) == 1
+               && FoundLibrary::batchSize (101, 3, 100) == 0
+               && FoundLibrary::batchSize (500, 3, 0) == 3, "Zufallsziel und unbegrenzte Sammlung");
+        juce::TemporaryFile root;
+        FoundLibrary::setFolder (root.getFile().getNonexistentSibling());
+        const auto dir = FoundLibrary::categoryFolder (found::ice);
+        dir.createDirectory();
+        for (int i = 0; i < 105; ++i)
+            dir.getChildFile ("test" + juce::String (i) + ".ogg").replaceWithText ("test");
+        const auto star = dir.getChildFile ("test104.ogg");
+        {
+            Rig rig (256);
+            auto& lib = rig.proc.foundLibrary;
+            auto list = [&] (bool only) {
+                lib.browse (found::ice, {}, 0, false, only);
+                for (int i = 0; i < 500 && lib.busy(); ++i) juce::Thread::sleep (5);
+                return lib.results();
+            };
+            check (list (false).size() == 105 && lib.setFavourite (star, true), "105 Dateien und Favorit markieren");
+            const auto fav = list (true);
+            check (fav.size() == 1 && fav.front().file == star && fav.front().favourite, "Favorit erneut vom Datentraeger gelesen");
+            check (lib.setFavourite (star, false) && list (true).empty() && list (false).size() == 105,
+                   "Favorit entfernen behaelt alle Dateien");
+        }
+        FoundLibrary::folder().deleteRecursively();
+        FoundLibrary::setFolder ({});
+    }
+
     // --- 10. Nur auf Wunsch (FL_FREESOUND=1), braucht Netz und den Schluessel: echte Suche und Download in einen Wegwerf-Ordner ---
     if (std::getenv ("FL_FREESOUND") != nullptr)
     {

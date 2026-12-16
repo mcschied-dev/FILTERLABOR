@@ -55,7 +55,15 @@ The download contains no field recordings. To use the optional online browser, p
 
 In **Klänge → Browser**, choose a category, search with **Suchen**, preview with **Vorhören** and save with **Laden**. The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
 
-Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. A “voll” message means the category has reached the 40-file threshold for Freesound downloads. Local imports remain available.
+Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. The following library controls are available on the main branch after Alpha 1.
+
+- **Manual downloads and imports** have no file-count limit. A Freesound search returns up to 40 matches at a time. Filterlabor recognizes saved Freesound IDs across folders and reuses the existing recording.
+- **Quellen → Zufallsauswahl laden** adds up to three new recordings per selected folder per click. The menu next to it sets a per-project target of 50, 100 (default), 250, 500 or **Ohne Limit**. The target counts all audio files in each folder. Lowering it leaves existing recordings intact.
+- **Browser → Lokal → Spur → Als Favorit markieren** adds a star. Choose **Favoriten** to see starred recordings in the current folder. With **Mit Drone** enabled, starred CC0 recordings take priority for random playback in that folder. The two counts show eligible recordings and total files.
+
+![Library targets and per-folder counts](docs/bilder/quellen.png)
+
+![Sample browser with local, Freesound and favorites tabs](docs/bilder/klang-browser.png)
 
 ## Build from source
 

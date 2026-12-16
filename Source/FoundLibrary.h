@@ -39,10 +39,14 @@ public:
 
     // --- Laden von freesound.org (vom Message-Thread aufrufen) ---
     enum License { onlyCc0 = 0, cc0AndAttribution, anyLicense };
-    static constexpr int maxPerCategory = 40;           // mehr Dateien je Topf legt das Plugin nicht an
+    static constexpr int defaultTarget = 100;
+    static int batchSize (int have, int requested, int target)
+    {
+        return target <= 0 ? requested : juce::jlimit (0, requested, target - have);
+    }
 
     /** Holt je angehaktem Topf bis zu perCategory neue Klaenge. Liefert false, wenn schon ein Lauf unterwegs ist. */
-    bool fetch (unsigned mask, int license, int perCategory = 3);
+    bool fetch (unsigned mask, int license, int perCategory = 3, int target = defaultTarget);
     void cancelFetch();
     bool busy() const noexcept                          { return fetching.load (std::memory_order_relaxed); }
     juce::String status() const;
@@ -73,9 +77,10 @@ public:
         Info info;
         juce::File file;
         juce::var meta;
-        bool local = false;
+        bool local = false, favourite = false;
     };
-    bool browse (int category, const juce::String& query, int license, bool online);
+    bool browse (int category, const juce::String& query, int license, bool online, bool favouritesOnly = false);
+    bool setFavourite (const juce::File&, bool);
     bool selectHit (int index, bool save, int license);
     std::vector<Hit> results() const;
     int revision() const { return resultVersion.load(); }

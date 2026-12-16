@@ -359,13 +359,19 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
-    void setCount (int newCount)            { if (newCount != count) { count = newCount; repaint(); } }
+    void setCount (int usable, int total)
+    {
+        if (count == usable && files == total) return;
+        count = usable;
+        files = total;
+        repaint();
+    }
     bool isOn() const noexcept              { return on; }
 
 private:
     juce::String label, detail;
     bool on = false;
-    int count = -1;
+    int count = -1, files = -1;
     juce::ParameterAttachment attach;
 };
 
@@ -489,6 +495,7 @@ private:
     EqView eqView;
     juce::OwnedArray<CheckRow> foundRows;
     TabPills foundLicense { { "Nur CC0", "CC0 und BY", "Alle" } };
+    ActionDrop foundTarget;
     TextKnob foundLoad { "Laden" }, foundOpen { "Ordner zeigen" };
     juce::String foundHint, foundStatus;
     juce::Rectangle<int> foundTextArea, foundNowCaption;
