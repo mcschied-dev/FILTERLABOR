@@ -39,7 +39,7 @@ This alpha targets macOS 11 or later on Apple Silicon (arm64). The bundles are a
 - **Hall** — Shape the space with reverb, shimmer and freeze.
 - **EQ** — Watch the live spectrum as you adjust four bands.
 
-![Lab filter controls](docs/bilder/lab.png)
+![Lab filter controls](docs/bilder/lab-studio.png)
 
 ## Add field recordings
 
