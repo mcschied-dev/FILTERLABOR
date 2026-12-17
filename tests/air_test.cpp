@@ -1,6 +1,6 @@
 #include <ctime>
 // Test of the air layer: c++ -O2 -std=c++20 tests/air_test.cpp -o air_test && ./air_test Levels are measured at three
-// sampling rates, position of the noise band, relationship of the channels, the high lines, the behavior at air 0,
+// sampling rates, position of the noise band, relationship of the channels, the diffuse Sparkle band, the behavior at air 0,
 // when changing the root note and when the drone is silenced.
 #include "../Source/AirLayer.h"
 #include <complex>
@@ -99,7 +99,7 @@ int main()
         check (! render (48000.0, 2.0, silent, &base).touched, "Luft 100 % ohne Drone: nichts kommt dazu");
     }
 
-    // Level of noise at three sampling rates (without lines): 26 dB under the drone
+    // Level of noise at three sampling rates (without Sparkle): 26 dB under the drone
     {
         bool level = true;
         for (double fs : { 44100.0, 48000.0, 96000.0 })
@@ -154,33 +154,29 @@ int main()
         check (wide > 0.15 && wide < 0.45 && mono > 0.99, "Rauschen: breit, aber nicht voellig getrennt, bei Breite 0 mono");
     }
 
-    // The High Lines: Octaves and Fifths of the Root Tone
+    // A pitched oscillator would concentrate power in just a few FFT bins.
+    // Test Sparkle in isolation, including the old whistle frequencies.
+    for (double fs : { 44100.0, 48000.0, 96000.0 })
     {
-        const double fs = 48000.0, base = 146.83;
-        AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = base;
-        const auto a = render (fs, 240.0, p);
-        std::vector<float> mid (a.l.size());
-        for (size_t i = 0; i < mid.size(); ++i) mid[i] = 0.5f * (a.l[i] + a.r[i]);
-        const auto s = spectrum (a.l), sr = spectrum (a.r);
-        auto lineDb = [&] (double f) {
-            double e = 0, around = 0;
-            const size_t k = (size_t) std::lround (f * 65536.0 / fs);
-            for (size_t j = k - 3; j <= k + 3; ++j) e += s[j] + sr[j];
-            for (size_t j = k + 20; j <= k + 26; ++j) around += s[j] + sr[j];
-            return std::pair<double, double> { 10.0 * std::log10 (0.5 * e / 0.01 + 1e-30), 10.0 * std::log10 (0.5 * around / 0.01 + 1e-30) };
-        };
-        bool present = true; double total = 0;
-        for (int m : { 12, 16, 24, 32, 48 })
+        AirParams p; p.lines = 1.0f; p.drive = 0.1f; p.baseHz = 146.83;
+        const auto a = render (fs, 16.0, p);
+        const auto s = spectrum (a.l);
+        double total = 0, peak = 0, body = 0;
+        for (size_t k = 1; k < s.size(); ++k)
         {
-            const auto v = lineDb (base * m);
-            std::printf ("Linie bei %.0f Hz (das %d-fache): %.1f dB unter dem Drone, daneben %.1f dB\n", base * m, m, -v.first, -v.second);
-            if (v.first < v.second + 10.0) present = false;
-            total += std::pow (10.0, v.first / 10.0);
+            const double hz = (double) k * fs / 65536.0;
+            total += s[k];
+            peak = std::fmax (peak, s[k]);
+            if (hz >= 500 && hz <= 4000) body += s[k];
         }
-        const auto none = lineDb (base * 10.0);
-        std::printf ("zusammen %.1f dB unter dem Drone, bei %.0f Hz (kein Vielfaches aus der Liste) %.1f dB\n", -10.0 * std::log10 (total), base * 10.0, -none.first);
-        check (present, "Linien: Oktaven und Quinten des Grundtons zwischen 1,7 und 7,2 kHz sind da");
-        check (10.0 * std::log10 (total) < -27.0 && 10.0 * std::log10 (total) > -40.0, "Linien: zusammen 27 bis 40 dB unter dem Drone");
+        const double rel = dB (rms (a.l, (size_t) fs) / p.drive);
+        std::printf ("Glanz %.1f kHz: %.1f dB, staerkstes FFT-Bin %.3f %%\n",
+                     fs / 1000, rel, 100 * peak / total);
+        check (rel > -39 && rel < -32 && body > 0.9 * total && peak < 0.005 * total,
+               "Glanz 100 %: weiches Band ohne dominante Einzelfrequenz");
+        p.width = 0.0f;
+        const auto mono = render (fs, 1.0, p);
+        check (mono.l == mono.r && a.l != a.r, "Glanz respektiert die Stereobreite");
     }
 
     // Changing the root note and silencing the drone
@@ -193,7 +189,7 @@ int main()
         for (size_t i = (size_t) (10 * fs); i < (size_t) (20 * fs); ++i) before = std::fmax (before, std::fabs ((double) a.l[i]));
         for (size_t i = (size_t) (20 * fs); i < (size_t) (21 * fs); ++i) during = std::fmax (during, std::fabs ((double) a.l[i]));
         std::printf ("Grundton wechselt: Spitze vorher %.4f, in der Sekunde danach %.4f\n", before, during);
-        check (during < 1.3 * before, "Grundtonwechsel: keine Spitze beim Umschalten der Linien");
+        check (during < 1.3 * before, "Grundtonwechsel: keine Spitze bei der Filterbewegung");
 
         AirParams gone = p; gone.drive = 0.0f;
         AirLayer air; air.prepare (fs);
@@ -221,8 +217,7 @@ int main()
         check (ns < 400.0, "Rechenzeit unter 400 ns je Sample");
     }
 
-    // Review of 14.12.2026: same instance delivers the same after the same preparation (the phases of the lines start
-    // again)
+    // Review of 14.12.2026: same instance delivers the same after the same preparation
     {
         AirLayer air;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = 110.0; p.width = 0.7f;
@@ -244,8 +239,7 @@ int main()
         check (diff == 0.0 && rms (first, 48000) > 1.0e-4, "gleiche Vorbereitung, gleiches Ergebnis");
     }
 
-    // Sparkle (14.12.2026): own level of the lines. "follows" is as before, Sparkle equals air gives the same thing,
-    // Air 0 with Sparkle brings only lines, Air with Sparkle 0 only the noise band.
+    // Independent levels and legacy follow mode.
     {
         const double fs = 48000.0;
         AirParams follow; follow.amount = 0.6f; follow.drive = 0.1f; follow.baseHz = 110.0; follow.width = 0.7f;
@@ -255,30 +249,18 @@ int main()
         for (size_t i = 0; i < a.l.size() && equal; ++i) equal = a.l[i] == b.l[i] && a.r[i] == b.r[i];
         check (equal, "Glanz gleich Luft: bitgenau dasselbe wie \"folgt\"");
 
-        // Energy in narrow windows around the three lowest lines (1760, 2640, 3520 Hz at root 110 Hz) and in the
-        // noise band between 8 and 11 kHz where no line lies
-        auto shares = [fs] (const std::vector<float>& x, double& atLines, double& inBand) {
-            const auto p = spectrum (std::vector<float> (x.begin() + (long) (4 * fs), x.end()));
-            atLines = inBand = 0.0;
-            for (size_t k = 1; k < p.size(); ++k)
-            {
-                const double hz = (double) k * fs / (2.0 * (double) p.size());
-                if (std::fabs (hz - 1760.0) < 20.0 || std::fabs (hz - 2640.0) < 20.0 || std::fabs (hz - 3520.0) < 20.0) atLines += p[k];
-                if (hz > 8000.0 && hz < 11000.0) inBand += p[k];
-            }
-        };
-        AirParams onlyLines = follow; onlyLines.amount = 0.0f; onlyLines.lines = 1.0f;
-        AirParams onlyNoise = follow; onlyNoise.amount = 1.0f; onlyNoise.lines = 0.0f;
-        AirParams both = follow; both.amount = 1.0f; both.lines = 1.0f;
-        const auto lines = render (fs, 60.0, onlyLines), noise = render (fs, 60.0, onlyNoise), full = render (fs, 60.0, both);
-        double lineAt, lineBand, noiseAt, noiseBand, fullAt, fullBand;
-        shares (lines.l, lineAt, lineBand); shares (noise.l, noiseAt, noiseBand); shares (full.l, fullAt, fullBand);
-        std::printf ("Glanz: nur Linien %.1f dB an den Linien und %.1f dB im Rauschband, nur Rauschen %.1f und %.1f dB, beides %.1f und %.1f dB\n",
-                     0.5 * dB (lineAt), 0.5 * dB (lineBand), 0.5 * dB (noiseAt), 0.5 * dB (noiseBand), 0.5 * dB (fullAt), 0.5 * dB (fullBand));
-        check (lines.touched && lineBand < 1.0e-4 * noiseBand && lineAt > 1.0e-8, "Luft 0 mit Glanz 100 %: nur die Linien, kein Rauschband");
-        check (noiseAt < 0.01 * lineAt, "Luft 100 % mit Glanz 0: nur das Rauschband, keine Linien");
-        check (std::fabs (0.5 * dB (fullAt / lineAt)) < 0.5 && std::fabs (0.5 * dB (fullBand / noiseBand)) < 0.5,
-               "beide zusammen: Linien und Rauschen so laut wie einzeln");
+        AirParams onlySparkle = follow; onlySparkle.amount = 0.0f; onlySparkle.lines = 1.0f;
+        AirParams onlyAir = follow; onlyAir.amount = 1.0f; onlyAir.lines = 0.0f;
+        AirParams both = onlyAir; both.lines = 1.0f;
+        const auto sparkle = render (fs, 8.0, onlySparkle), noise = render (fs, 8.0, onlyAir);
+        const auto full = render (fs, 8.0, both);
+        check (sparkle.touched && noise.touched && sparkle.l != noise.l,
+               "Glanz und Luft sind getrennt regelbar");
+        bool independent = true;
+        for (size_t i = 0; i < full.l.size(); ++i)
+            independent &= std::abs (full.l[i] - (sparkle.l[i] + noise.l[i])) < 1.0e-8f
+                        && std::abs (full.r[i] - (sparkle.r[i] + noise.r[i])) < 1.0e-8f;
+        check (independent, "Glanz und Luft beeinflussen den jeweils anderen Rauschgenerator nicht");
 
         // both to 0: fades out and then rests (the buffer remains unaffected again)
         AirLayer air; air.prepare (fs);
@@ -286,7 +268,7 @@ int main()
         bool touchedLate = false;
         for (long pos = 0; pos < (long) (12 * fs); pos += 256)
         {
-            AirParams p = pos < (long) (4 * fs) ? onlyLines : follow;
+            AirParams p = pos < (long) (4 * fs) ? onlySparkle : follow;
             if (pos >= (long) (4 * fs)) { p.amount = 0.0f; p.lines = 0.0f; }
             std::fill (l.begin(), l.end(), 0.0f); std::fill (r.begin(), r.end(), 0.0f);
             const bool touched = air.process (l.data(), r.data(), 256, p);

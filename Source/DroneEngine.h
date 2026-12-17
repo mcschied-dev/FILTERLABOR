@@ -52,7 +52,7 @@ struct DroneParams
     float thin = 0.0f;                  // Unmask 0..1 attenuates partials that clash across layers.
     float detune = 1.0f;                // Detuning 0..1: fixed detuning of the partials and own drift of the swarm voices
     float fading = -1.0f;               // Fade 0..3 sets the partial envelope rate. Negative values follow Beating.
-    float airLines = -1.0f;             // Sparkle 0..1: own level of the high lines of the air layer, negative = follows the air
+    float airLines = -1.0f;             // Sparkle 0..1: soft noise band, negative = follows the air
 
     // Effect: external audio runs through its own pair of ladders with the same migrating cutoff (see process)
     float inputGain = 0.0f;             // Level of the input as a factor, 0 = no input

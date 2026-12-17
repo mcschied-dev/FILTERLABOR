@@ -9,28 +9,25 @@ struct AirParams
 {
     float  amount = 0.0f;       // control "air" 0..1, 0 = off
     float  drive = 0.0f;        // Drone level (RMS, measured by DroneEngine): the air follows it
-    double baseHz = 0.0;        // Drone's root note, from which the high lines (0 = none)
-    float  width = 1.0f;        // Stereo width, 0..1
-    float  lines = -1.0f;       // "Shine" control 0..1: own level of the high lines, negative = follows the air (as before)
+    double baseHz = 0.0;        // Root for the Sparkle band, 0 disables Sparkle
+    float  width = 1.0f;
+    float  lines = -1.0f;       // Legacy parameter name. Negative values follow Air.
 };
 
-/**
-    Air adds a quiet layer above the ladder cutoff. Band-limited noise (5.5–11 kHz) has low stereo correlation
-    and breathes by 2 dB. Up to five slow sine tones follow octaves and fifths of the root between 1.7 and 7.2
-    kHz. At full Air the noise follows about 26 dB below the drone and goes silent with it. Runs at host rate
-    after Fat and downsampling, before reverb.
-*/
+/** Air is a high noise band. Sparkle is a separate, softer stereo noise band
+    coloured by the root and fifth. Both follow drone RMS before reverb. */
 class AirLayer
 {
 public:
-    static constexpr int numLines = 5;
-
     void prepare (double sampleRate, uint32_t seed = 0x51ED270Bu) noexcept
     {
         sr = sampleRate > 0.0 ? sampleRate : 48000.0;
         rng = seed ? seed : 1u;
         smooth = (float) (1.0 - std::exp (-1.0 / (0.050 * sr)));
-        gate = (float) (1.0 - std::exp (-(double) controlInterval / (0.080 * sr)));
+        colourSmooth = (float) (1.0 - std::exp (-(double) controlInterval / (0.35 * sr)));
+        sparkleRng = rng ^ 0x9E3779B9u;
+        if (! sparkleRng) sparkleRng = 1u;
+        shimmer.start (19.0f, sparkleRng);
 
         // Second-order high-pass and low-pass filters without peaking.
         gHigh = (float) std::tan (3.14159265358979323846 * std::fmin (5500.0, 0.40 * sr) / sr);
@@ -39,19 +36,17 @@ public:
         // narrowing near Nyquist (tests/air_test.cpp).
         noiseNorm = (float) (std::sqrt (3.0) * std::sqrt (0.5 * sr / 7600.0) * std::pow (10.0, (86400.0 / sr - 0.4) / 20.0));
 
-        breath.start (15.0f, rng);
-        for (int i = 0; i < numLines; ++i)
-            lines[(size_t) i].swell.start (9.0f + 2.0f * (float) i, rng);
-        for (auto& l : lines)
-            l.phase = 0.0;                  // same preparation, same result (the phases continue when in and out)
+        breathRng = rng;
+        breath.start (15.0f, breathRng);
         reset();
     }
 
     void reset() noexcept
     {
         for (auto& f : filters) f = {};
-        for (auto& l : lines) { l.gain = l.open = 0.0f; l.mult = 0; }
-        noiseGain = 0.0f;
+        for (auto& f : sparkleFilters) f = {};
+        noiseGain = noiseTarget = sparkleGain = sparkleTarget = 0.0f;
+        colourHz = 0.0;
         counter = 0;
         idle = true;
     }
@@ -61,9 +56,9 @@ public:
     {
         const float amount = p.amount < 0.0f ? 0.0f : (p.amount > 1.0f ? 1.0f : p.amount);
         const float level = (p.drive > 0.0f ? p.drive : 0.0f) * amount;
-        // Shine: own level of the lines, otherwise they hang on the air as before
-        const float lineLevel = p.lines < 0.0f ? level : (p.drive > 0.0f ? p.drive : 0.0f) * (p.lines > 1.0f ? 1.0f : p.lines);
-        const bool quiet = level <= 1.0e-7f && lineLevel <= 1.0e-7f;
+        const float sparkle = p.lines < 0.0f ? amount : std::fmin (1.0f, p.lines);
+        const float sparkleLevel = p.baseHz > 8.0 && p.drive > 0.0f ? p.drive * sparkle : 0.0f;
+        const bool quiet = level <= 1.0e-7f && sparkleLevel <= 1.0e-7f;
         if (quiet && idle)
             return false;
 
@@ -77,28 +72,26 @@ public:
         {
             if (counter <= 0)
             {
-                control (p, level, lineLevel, width);
+                control (p, level, sparkleLevel);
                 counter = controlInterval;
             }
             --counter;
 
             noiseGain += smooth * (noiseTarget - noiseGain);
-            const float n0 = white(), n1 = white(), n2 = white();
+            const float n0 = white (rng), n1 = white (rng), n2 = white (rng);
             float l = noiseGain * filters[1].lowpass (filters[0].highpass (common * n0 + own * n1, gHigh), gLow);
             float r = noiseGain * filters[3].lowpass (filters[2].highpass (common * n0 + own * n2, gHigh), gLow);
             loudest = noiseGain > loudest ? noiseGain : loudest;
 
-            for (auto& line : lines)
+            sparkleGain += smooth * (sparkleTarget - sparkleGain);
+            if (sparkleGain > 1.0e-8f)
             {
-                line.gain += smooth * (line.target - line.gain);
-                if (line.gain <= 1.0e-8f)
-                    continue;
-                line.phase += line.inc;
-                if (line.phase >= 1.0) line.phase -= 1.0;
-                const float s = line.gain * (float) std::sin (6.283185307179586 * line.phase);
-                l += line.panL * s;
-                r += line.panR * s;
-                loudest = line.gain > loudest ? line.gain : loudest;
+                const float shared = common * white (sparkleRng);
+                const float x = shared + own * white (sparkleRng);
+                const float y = shared + own * white (sparkleRng);
+                l += sparkleGain * sparkleFilters[1].lowpass (sparkleFilters[0].highpass (x, lower), upper);
+                r += sparkleGain * sparkleFilters[3].lowpass (sparkleFilters[2].highpass (y, lower), upper);
+                loudest = std::fmax (loudest, sparkleGain);
             }
 
             left[i]  += l;
@@ -133,74 +126,47 @@ private:
         float s1 = 0.0f, s2 = 0.0f;
     };
 
-    struct Line
+    static float white (uint32_t& state) noexcept
     {
-        drone::Wanderer swell;
-        double phase = 0.0, inc = 0.0;
-        float gain = 0.0f, target = 0.0f, open = 0.0f, panL = 0.7f, panR = 0.7f;
-        int mult = 0;               // Multiples of the root note, 0 = no line
-    };
+        return (float) (drone::xorshift (state) >> 8) * (2.0f / 16777216.0f) - 1.0f;
+    }
 
-    float white() noexcept      { return (float) (drone::xorshift (rng) >> 8) * (2.0f / 16777216.0f) - 1.0f; }
-
-    void control (const AirParams& p, float level, float lineLevel, float width) noexcept
+    void control (const AirParams& p, float level, float sparkleLevel) noexcept
     {
         const float seconds = (float) ((double) controlInterval / sr);
 
         // Noise: in air 100% about 26 dB under the drone, it breathes around 2 dB
-        const float breathDb = 2.0f * breath.advance (seconds, rng);
+        const float breathDb = 2.0f * breath.advance (seconds, breathRng);
         noiseTarget = level * 0.0501f * noiseNorm * std::pow (10.0f, breathDb / 20.0f);
 
-        // Lines: octaves and fifths of the root note falling between 1.7 and 7.2 kHz
-        static const int candidates[] = { 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512 };
-        static const float place[numLines] = { -0.6f, 0.5f, -0.25f, 0.7f, 0.1f };
-        int wanted[numLines] = { 0, 0, 0, 0, 0 };
-        if (p.baseHz > 8.0)
-        {
-            int found = 0;
-            for (int m : candidates)
-            {
-                const double f = p.baseHz * (double) m;
-                if (f >= 1700.0 && f <= 7200.0 && f < 0.45 * sr && found < numLines)
-                    wanted[found++] = m;
-            }
-        }
+        sparkleTarget = 0.0f;
+        if (sparkleLevel <= 1.0e-7f || ! std::isfinite (p.baseHz)) return;
 
-        for (int i = 0; i < numLines; ++i)
-        {
-            auto& line = lines[(size_t) i];
+        // Fold the root into 800–1600 Hz. Smooth octave crossings before
+        // updating both Butterworth edges, even during MIDI pitch changes.
+        int exponent = 0;
+        const double root = 1600.0 * std::frexp (p.baseHz / 800.0, &exponent);
+        colourHz += colourHz == 0.0 ? root : colourSmooth * (root - colourHz);
+        const double motion = 1.0 + 0.10 * shimmer.advance (seconds, sparkleRng);
+        const double edge = std::fmin (colourHz * motion, 0.25 * sr);
+        lower = (float) std::tan (3.141592653589793 * edge / sr);
+        upper = (float) std::tan (3.141592653589793 * 1.5 * edge / sr);
 
-            // other line desired (the root note has changed): first close, then switch, then back on
-            const bool change = wanted[i] != line.mult;
-            line.open += gate * ((change ? 0.0f : 1.0f) - line.open);
-            if (change && line.open < 1.0e-3f)
-            {
-                line.mult = wanted[i];
-                line.open = 0.0f;
-            }
-
-            const double f = p.baseHz * (double) line.mult;
-            line.inc = f / sr;
-
-            // Rare and slow: half of the time is silent, 6 dB quieter over 4 kHz per octave.
-            const float w = line.swell.advance (seconds, rng);
-            const float swell = w > 0.0f ? w * w : 0.0f;
-            const float tilt = f > 4000.0 ? (float) (4000.0 / f) : 1.0f;
-            line.target = line.mult > 0 ? lineLevel * 0.1f * tilt * swell * line.open : 0.0f;
-
-            const float pan = place[i] * width;
-            line.panL = std::sqrt (0.5f * (1.0f - pan));
-            line.panR = std::sqrt (0.5f * (1.0f + pan));
-        }
+        // Compensate for bandwidth and sample rate. No pitched oscillators.
+        sparkleTarget = sparkleLevel * 0.019f * (float) std::sqrt (1.5 * sr / edge);
     }
 
     double sr = 48000.0;
-    uint32_t rng = 1u;
-    float smooth = 0.001f, gate = 0.01f, gHigh = 0.4f, gLow = 0.9f, noiseNorm = 1.0f;
+    uint32_t rng = 1u, breathRng = 1u;
+    float smooth = 0.001f, colourSmooth = 0.01f, gHigh = 0.4f, gLow = 0.9f, noiseNorm = 1.0f;
     float noiseGain = 0.0f, noiseTarget = 0.0f;
     int counter = 0;
     bool idle = true;
     drone::Wanderer breath;
     std::array<Svf, 4> filters;         // left high pass, low pass, right high pass, low pass
-    std::array<Line, numLines> lines;
+    std::array<Svf, 4> sparkleFilters;
+    drone::Wanderer shimmer;
+    uint32_t sparkleRng = 1u;
+    double colourHz = 0.0;
+    float lower = 0.0f, upper = 0.0f, sparkleGain = 0.0f, sparkleTarget = 0.0f;
 };

@@ -10,9 +10,29 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
 
-**English / Deutsch** — The standalone instrument and both VST3s share a language switch. Preset and scene names keep their original spelling.
+**English / Deutsch** — The standalone instrument and both VST3s share a language switch. In Alpha 4, preset and scene names keep their original spelling.
 
-## Your first soundscape
+## On main · Ambient Drones and Smooth
+
+These changes are available when you [build from source](#build-from-source). The **Alpha 4** installer, ZIP and audio preview above still use the earlier sounds and interface.
+
+![Blue Hour in Ambient mode](docs/bilder/blue-hour-en.png)
+
+New instrument and standalone sessions open in Ambient mode with playback stopped. Open the sound menu and choose **Ambient Drones → Blue Hour**, then press **Start**. The 26 scene presets are first in the menu. **Sound Generators** contains the other 189 factory sounds in their original groups. **Studio** returns to the controls. FX opens in Studio. The project remembers your view.
+
+English is the default. Factory sounds and built-in scenes now follow the interface language. For example, **Blaue Stunde** appears as **Blue Hour**. Saved preset identifiers, personal names and imported images stay unchanged.
+
+The 26 Ambient Drones have gentler filter settings. **Sparkle** now adds a soft band of filtered noise and starts at zero in these presets. If an older session still rings, save your edits first, then reload the factory preset to hear the revised settings.
+
+### Smooth
+
+![Smooth in Filterlabor FX](docs/bilder/smooth-en.png)
+
+In **Studio → Smooth**, try **Soft** with **Soften** at 40%, **Threshold** at 16 dB and **Smoothness** at 65%. Raise Soften above 50% for persistent ringing. At 0% the processor bypasses resonance control. It works independently of the EQ.
+
+**Soft** compares peaks with nearby frequencies. **Hard** also responds to input level. Lower Threshold to catch more peaks. Drag an orange point up to increase sensitivity or down to protect a region. The blue curve shows up to four linked stereo cuts, each limited to 12 dB or the selected maximum. **Detail** narrows the filters. **Smoothness** sets how long the detector remembers peaks. **Attack** and **Release** control how quickly the cuts engage and recover.
+
+## Your first soundscape in Alpha 4
 
 1. Open **Filterlabor.app** and start with the output low. Alpha 4 starts in English by default. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions.
 2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.

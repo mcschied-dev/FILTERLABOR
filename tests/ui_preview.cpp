@@ -52,10 +52,10 @@ int main (int argc, char** argv)
         FilterlaborProcessor::setUserDronePresetFolder (folder);
         FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
         FilterlaborProcessor writer, reader;
-        for (int i = 196; i <= dronePresets::count; ++i)
+        for (int i = dronePresets::ambientFirst; i <= dronePresets::count; ++i)
         {
             writer.applyDronePreset (i, false);
-            auto name = "AO " + juce::String (i) + " - " + writer.dronePresetName();
+            auto name = "AO Soft " + juce::String (i) + " - " + writer.dronePresetName();
             if (! writer.saveUserDronePreset (name) || ! reader.applyUserDronePreset (name, false)
                 || reader.dronePresetChanged()) return 7;
             for (auto* param : writer.getParameters())
@@ -69,6 +69,23 @@ int main (int argc, char** argv)
     FilterlaborProcessor proc (fx);
     proc.setRateAndBufferSizeDetails (48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
+    if (std::getenv ("FL_AMBIENT_DEFAULT"))
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor (proc.createEditorAndMakeActive());
+        auto& view = *static_cast<FilterlaborEditor*> (editor.get());
+        bool ok = view.ambientActive == ! fx && proc.apvts.getRawParameterValue ("droneOn")->load() == 0;
+        juce::PopupMenu menu;
+        view.presets.onBuildMenu (menu);
+        juce::StringArray categories;
+        for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+            if (it.getItem().subMenu != nullptr) categories.add (it.getItem().text);
+        ok &= categories.joinIntoString ("/") == "Ambient Drones/Sound Generators";
+        view.setAmbient (false);
+        ok &= ! (bool) proc.apvts.state.getProperty ("ambientView");
+        proc.editorBeingDeleted (editor.get());
+        return ok ? 0 : 9;
+    }
+    proc.apvts.state.setProperty ("ambientView", false, nullptr);
     auto set = [&] (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
     set ("cutoff", argc > 2 ? (float) atof (argv[2]) : 1240.0f); set ("resonance", 0.72f); set ("drive", 14.0f); set ("envAmount", 1.5f); set ("fSustain", 0.6f); set ("fat", 0.55f);
     const bool droneTab = argc > 3;
@@ -139,6 +156,11 @@ int main (int argc, char** argv)
         set ("eq4Type", 6.0f); set ("eq4Freq", 7000.0f); set ("eq4Gain", 4.0f);  // High shelf
         proc.apvts.state.setProperty ("uiTab", 4, nullptr);
     }
+    if (std::getenv ("FL_SOFTEN"))
+    {
+        set ("resSoften", 0.8f);
+        set ("resThreshold", 10.0f);
+    }
     if (const char* shownTab = std::getenv ("FL_TAB"))
         proc.apvts.state.setProperty ("uiTab", atoi (shownTab), nullptr);      // Show only the tab, do not use anything
     juce::AudioBuffer<float> buf (2, 512);
@@ -165,7 +187,7 @@ int main (int argc, char** argv)
         if (ui::language() != ui::Language::english || ui::translate ("Klänge") != "Sounds"
             || ui::format (1240, "Hz") != "1.24 kHz" || ! e->playNote.getTooltip().startsWith ("Play")) return 1;
 
-        for (int page = 0; page < 5; ++page)
+        for (int page = 0; page < 6; ++page)
         {
             e->showTab (page);
             const auto before = proc.apvts.copyState();
@@ -397,7 +419,7 @@ int main (int argc, char** argv)
         set ("cutoff", cutoffBefore); set ("resonance", resBefore);
 
         // The reverb must be visible and arranged before its cells are hit.
-        click (&e->tabs, e->tabs.getLocalBounds().toFloat().getCentre());
+        click (&e->tabs, { e->tabs.getWidth() * 0.42f, 12 });
         check (e->tab == 2 && e->revMode->isVisible() && e->revMode->getWidth() > 0, "Hall-Tab per Maus geoeffnet");
         click (e->revMode, e->revMode->cell (3).getCentre());
         check ((int) raw ("revMode") == 3, "Klick auf \"Weite\" stellt die Art des Halls");
@@ -438,9 +460,19 @@ int main (int argc, char** argv)
             check (second->getWidth() == 1650 && second->getHeight() == 1242, "eine zweite Instanz aus dem Zustand oeffnet in derselben Groesse (" + juce::String (second->getWidth()) + " mal " + juce::String (second->getHeight()) + ")");
             other.editorBeingDeleted (second.get());
         }
+        click (&e->tabs, { e->tabs.getWidth() * 0.92f, 12 });
+        check (e->tab == 5 && e->smoothView.isVisible() && ! e->response.isVisible(), "Smooth tab");
+        auto& focus = e->smoothView;
+        const auto centre = focus.node (2);
+        focus.mouseDown (event (&focus, centre, centre, false));
+        focus.mouseDrag (event (&focus, centre.translated (0, -42), centre, true));
+        focus.mouseUp (event (&focus, centre.translated (0, -42), centre, true));
+        check (raw ("resFocus3") > 3, "Smooth focus drag");
+        e->focusReset.onClick();
+        check (raw ("resFocus3") == 0, "Smooth focus reset");
         // Equalizer: grab points, drag, mouse wheel, double click
         {
-            e->tabs.mouseDown (event (&e->tabs, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, false));
+            e->tabs.mouseDown (event (&e->tabs, { (float) e->tabs.getWidth() * 0.75f, 10.0f }, { (float) e->tabs.getWidth() * 0.75f, 10.0f }, false));
             check (e->tab == 4 && e->eqView.isVisible() && ! e->lanes.isVisible() && e->eqView.getWidth() > 600, "Klick auf den fuenften Tab zeigt den EQ");
             check (! e->response.showSpectrum && e->eqView.getHeight() > e->response.getHeight(), "EQ hat die grosse Anzeige, Spektrum nur einmal");
             click (e->eqOn, e->eqOn->cell (1).getCentre());
@@ -785,7 +817,7 @@ int main (int argc, char** argv)
                 ambient.timerCallback();
                 paired &= ambient.selected == preset - dronePresets::ambientFirst;
             }
-            expect (paired && wait ([&] { return ambient.shown == 25; }), "20 new Ambient Out pairings");
+            expect (paired && wait ([&] { return ambient.shown == 25; }), "20 new Ambient Drones pairings");
             proc.applyDronePreset (195, false);
             expect (wait ([&] { return ambient.shown == 5; }), "Original scene after new presets");
             ambient.slideshow.onClick();

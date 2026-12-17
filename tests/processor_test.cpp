@@ -160,6 +160,114 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
 
+    for (double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        ResonanceControl control;
+        control.prepare (rate);
+        ResonanceControl::Settings shape;
+        auto tone = [&] (float hz, float amount, float threshold, double seconds, int block, float smoothness = 0.5f, float amplitude = 0.12f)
+        {
+            std::vector<float> l ((size_t) block), r ((size_t) block);
+            double in = 0, out = 0;
+            bool linked = true;
+            for (int pos = 0; pos < seconds * rate; pos += block)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    l[i] = amplitude * (float) std::sin (juce::MathConstants<double>::twoPi * hz * (pos+i) / rate);
+                    r[i] = -l[i];
+                    if (pos > seconds * rate * 0.8) in += l[i] * l[i];
+                }
+                control.process (l.data(), r.data(), block, amount, threshold, smoothness, shape);
+                for (int i = 0; i < block; ++i)
+                {
+                    linked &= l[i] == -r[i];
+                    if (pos > seconds * rate * 0.8) out += l[i] * l[i];
+                }
+            }
+            return linked ? 10.0 * std::log10 (out / in) : 999.0;
+        };
+        check (tone (3100, 0, 12, 1, 257) == 0, "Resonance control defaults to transparent bypass");
+        check (tone (110, 1, 12, 2, 128) == 0, "Bass fundamentals do not trigger attenuation");
+        control.reset();
+        const double lowMid = tone (234, 1, 6, 8, 257, 1);
+        control.reset();
+        const double gentle = tone (234, 0.4f, 6, 8, 257, 1);
+        std::printf ("%.0f Hz rate: 234 Hz at threshold 6 dB / smoothness 100%%: full %.2f dB, gentle %.2f dB\n", rate, lowMid, gentle);
+        control.reset();
+        check (lowMid < -8.0 && lowMid >= -12.1 && gentle > -0.9 && gentle < -0.55,
+               "234 Hz: strong suppression with gentle range preserved");
+        check (tone (165, 1, 6, 3, 257, 1) == 0, "Maximum depth still protects bass");
+        control.reset();
+        const double brief = tone (3100, 1, 12, 0.3, 137);
+        control.reset();
+        const double held = tone (3100, 1, 12, 6, 257);
+        check (held < -10.0 && held > -12.1 && brief > -1.5 && control.display().on,
+               "Stereo resonance at " + juce::String (rate) + " Hz, brief " + juce::String (brief, 2)
+               + " dB, held " + juce::String (held, 2) + " dB");
+        check (tone (3100, 0, 12, 1, 67) == 0 && ! control.display().on, "Bypass releases cuts");
+        const double strict = tone (3100, 1, 36, 6, 512);
+        check (strict > held + 3, "Raising threshold reduces attenuation");
+        control.reset();
+        const double mid = tone (900, 1, 29, 6, 223);
+        control.reset();
+        const double presence = tone (3100, 1, 29, 6, 223);
+        check (presence < mid - 0.8, "Stronger weighting near 3 kHz at equal contrast");
+        control.reset();
+        shape.maxCut = 3;
+        const double limited = tone (3100, 1, 6, 6, 257);
+        check (limited > -3.1 && limited < -2.7, "Maximum cut bounds held peaks");
+        control.reset();
+        shape = {};
+        shape.focus[3] = -12;
+        const auto protectedBand = tone (3200, 1, 30, 5, 257);
+        control.reset();
+        shape.focus[3] = 12;
+        shape.detail = 1;
+        const auto boostedBand = tone (3200, 1, 30, 5, 257);
+        check (protectedBand > -0.1 && boostedBand < -9 && control.display().bands[0].q == 20,
+               "Frequency focus and Detail drive the live filter");
+        control.reset();
+        shape = {};
+        shape.attack = 0.02f;
+        const double fast = tone (3100, 1, 6, 1, 128);
+        control.reset();
+        shape.attack = 1.5f;
+        const double slow = tone (3100, 1, 6, 1, 128);
+        check (fast < slow - 1, "Attack controls onset");
+        shape = {};
+        shape.hard = true;
+        control.reset();
+        const auto quiet = tone (3100, 0.7f, 12, 5, 128, 0.5f, 0.003f);
+        control.reset();
+        check (tone (3100, 0.7f, 12, 5, 128) < quiet - 3, "Hard mode responds to absolute level");
+        auto tail = [&] (float release)
+        {
+            control.reset();
+            shape.release = release;
+            tone (3100, 1, 6, 4, 128);
+            std::vector<float> l ((size_t) (rate / 2)), r (l.size());
+            control.process (l.data(), r.data(), (int) l.size(), 1, 6, 0.5f, shape);
+            return control.display().bands[0].gainDb;
+        };
+        const auto shortTail = tail (0.06f);
+        check (tail (5) < shortTail - 3, "Release controls recovery");
+        shape = {};
+        control.reset();
+        std::vector<float> noise (251);
+        juce::Random random (77);
+        double energy = 0, after = 0;
+        for (int n = 0; n < rate * 6; n += (int) noise.size())
+        {
+            for (auto& v : noise) { v = 0.2f * random.nextFloat() - 0.1f; energy += v*v; }
+            auto right = noise;
+            control.process (noise.data(), right.data(), (int) noise.size(), 1, 16, 0.5f, shape);
+            for (float v : noise) after += v*v;
+        }
+        check (std::abs (10 * std::log10 (after / energy)) < 0.05, "Broadband noise stays neutral");
+    }
+    if (std::getenv ("FL_RESONANCE_TEST")) return failures ? 1 : 0;
+
     // --- 1. note-off in each phase of the envelope: the sound must fade out and then be still ---
     {
         struct Case { const char* name; float attack, decay; double holdSeconds; };
@@ -333,6 +441,9 @@ int main()
         a.set ("droneSrc3", 4.0f);
         a.set ("revFreeze", 1.0f);
         a.set ("eqOn", 1.0f);
+        a.set ("resSoften", 0.62f);
+        a.set ("resThreshold", 13.0f);
+        a.set ("resSmooth", 0.4f); a.set ("resFocus3", 7.0f); a.set ("resRelease", 2.1f);
         a.set ("eq2Gain", 7.5f);
         a.set ("eq4Type", 7.0f);
         a.set ("foundReverb", 0.8f);
@@ -346,7 +457,7 @@ int main()
             if (auto* with = dynamic_cast<juce::AudioProcessorParameterWithID*> (p))
                 if (std::abs (a.proc.apvts.getParameter (with->paramID)->getValue() - b.proc.apvts.getParameter (with->paramID)->getValue()) > 1.0e-6f)
                     ++different;
-        check (different == 0 && a.proc.getParameters().size() == 134 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
+        check (different == 0 && a.proc.getParameters().size() == 148 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
                juce::String (a.proc.getParameters().size()) + " Parameter nach dem Laden des Zustands gleich (" + juce::String (different) + " Abweichungen)");
         check (b.proc.dronePresetChoice() == 22 && b.proc.dronePresetName().startsWith (a.proc.dronePresetName().upToFirstOccurrenceOf (" *", false, false)) && b.proc.dronePresetChanged(),
                "Preset-Auswahl ueberlebt das Laden: \"" + b.proc.dronePresetName() + "\", als geaendert erkannt");

@@ -8,6 +8,7 @@
 #include "FoundLibrary.h"
 #include "Equalizer.h"
 #include "AirLayer.h"
+#include "ResonanceControl.h"
 
 // The effect version ("FILTERLABOR FX") is the same plugin with a stereo input: CMake sets FILTERLABOR_FX=1
 #ifndef FILTERLABOR_FX
@@ -95,6 +96,8 @@ public:
     int  matchingReverbPreset() const;                        // Preset that corresponds exactly to the controls, otherwise -1
     static juce::StringArray reverbPresetNames();
 
+    static constexpr const char* focusIds[] { "resFocus1", "resFocus2", "resFocus3", "resFocus4", "resFocus5" };
+    EqParams liveCuts() const noexcept { return resonanceControl.display(); }
     void applyEqPreset (int choice);                          // 0 = default setting, 1..eqPresets::count.
     int  matchingEqPreset() const;                            // Preset that exactly corresponds to the bands, otherwise -1
     static juce::StringArray eqPresetNames();
@@ -167,6 +170,7 @@ private:
     const bool effect;                                        // Effect mount with stereo input
     AirLayer air;                                             // Drone air layer at the host sample rate before reverb
     juce::AudioBuffer<float> inputScratch;                    // the high-clocked input of a subblock,
+    ResonanceControl resonanceControl;
     Equalizer equalizer;
     EqParams eqParams;
     mutable juce::CriticalSection midiLock;                           // protects midiInfo and the transfer to the drone (never in the audio thread)

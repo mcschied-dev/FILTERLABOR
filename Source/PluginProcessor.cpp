@@ -174,7 +174,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
         std::make_unique<Float> (pid ("droneThin"), "Drone Untangle", Range (0.0f, 1.0f), 0.0f),
         std::make_unique<Float> (pid ("droneDetune"), "Drone Partial Detune", Range (0.0f, 1.0f), 1.0f),
         std::make_unique<Float> (pid ("droneFade"), "Drone Fading (below 0: follows Beating)", Range (drone::follows, 3.0f), drone::follows, followText ("Beating")),
-        std::make_unique<Float> (pid ("droneAirLines"), "Drone Air Lines (below 0: follows Air)", Range (drone::follows, 1.0f), drone::follows, followText ("Air"))));
+        std::make_unique<Float> (pid ("droneAirLines"), "Drone Sparkle (below 0: follows Air)", Range (drone::follows, 1.0f), drone::follows, followText ("Air"))));
 
     layout.add (std::make_unique<Group> ("ensemble", "Drone Ensemble", "|",
         std::make_unique<Choice> (pid ("droneEnsemble"), "Drone Mode", juce::StringArray { "Base", "Ensemble" }, 0),
@@ -195,6 +195,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
         tracks->addChild (std::make_unique<Float> (pid (ids[4]), label + " Variation", Range (0.0f, 1.0f), 0.0f));
     }
     layout.add (std::move (tracks));
+    layout.add (std::make_unique<Group> ("resControl", "Resonance Control", "|",
+        std::make_unique<Float> (pid ("resSoften"), "Resonance Soften", Range (0.0f, 1.0f), 0.0f),
+        std::make_unique<Float> (pid ("resThreshold"), "Resonance Threshold (dB)", Range (6.0f, 36.0f), 16.0f),
+        std::make_unique<Float> (pid ("resSmooth"), "Resonance Smoothing", Range (0.0f, 1.0f), 0.65f)));
+    auto shaping = std::make_unique<Group> ("smoothShape", "Smooth", "|",
+        std::make_unique<Float> (pid ("resDetail"), "Resonance Detail", Range (0, 1), 0.5f),
+        std::make_unique<Float> (pid ("resAttack"), "Resonance Attack (s)", skewed (0.02f, 1.5f, 0.25f), 0.255f),
+        std::make_unique<Float> (pid ("resRelease"), "Resonance Release (s)", skewed (0.06f, 5.0f, 0.85f), 0.86f),
+        std::make_unique<Float> (pid ("resLimit"), "Maximum Cut (dB)", Range (1, 12), 12.0f),
+        std::make_unique<juce::AudioParameterBool> (pid ("resEnabled"), "Smooth Enabled", true));
+    for (int i = 0; i < 5; ++i)
+        shaping->addChild (std::make_unique<Float> (pid (focusIds[i]), "Smooth Focus "
+            + juce::String ((int) ResonanceControl::anchors[i]) + " Hz (dB)", Range (-12, 12), 0.0f));
+    shaping->addChild (std::make_unique<Choice> (pid ("resMode"), "Smooth Mode", juce::StringArray { "Soft", "Hard" }, 0));
+    layout.add (std::move (shaping));
     return layout;
 }
 
@@ -205,6 +220,7 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
       apvts (*this, nullptr, "PARAMS", createLayout (effectVersion)),
       effect (effectVersion)
 {
+    apvts.state.setProperty ("ambientView", ! effect, nullptr);
     synth.addSound (new LabSound());
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new LabVoice (voiceParams));
@@ -282,6 +298,7 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     foundScratch.setSize (4, maxBlock, false, true, false);
     foundHallSamples = 0;
     equalizer.prepare (sampleRate);
+    resonanceControl.prepare (sampleRate);
     foundLibrary.start();
     synth.allNotesOff (0, false);
     lastGain = -1.0f;           // the first block takes over Gain without a ramp: the first stop of a recording remains completely
@@ -797,6 +814,7 @@ void FilterlaborProcessor::silence (bool keepDry)
     reverb.reset();
     air.reset();
     equalizer.reset();
+    resonanceControl.reset();
     foundHallSamples = 0;
     foundTail.store (false, std::memory_order_relaxed);
     lastGain = -1.0f;
@@ -998,6 +1016,19 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     // Equalizer on the sum of everything, behind the reverb and before Gain
     equalizer.process (buffer.getWritePointer (0), buffer.getWritePointer (1), total, eqParams);
+    const float soften = value ("resEnabled") > 0.5f ? value ("resSoften") : 0.0f;
+    ResonanceControl::Settings shape;
+    if (soften > 0)
+    {
+        shape.hard = value ("resMode") > 0.5f;
+        shape.detail = value ("resDetail");
+        shape.attack = value ("resAttack");
+        shape.release = value ("resRelease");
+        shape.maxCut = value ("resLimit");
+        for (size_t i = 0; i < shape.focus.size(); ++i) shape.focus[i] = value (focusIds[i]);
+    }
+    resonanceControl.process (buffer.getWritePointer (0), buffer.getWritePointer (1), total,
+                              soften, value ("resThreshold"), value ("resSmooth"), shape);
 
     const float gain = juce::Decibels::decibelsToGain (value ("gain"));
     if (total > 0)
@@ -1038,6 +1069,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             air.reset();
             foundHallSamples = 0;
             equalizer.reset();
+            resonanceControl.reset();
             fattener.reset();
             drone.prepare (getSampleRate() * (double) factor);
             synth.allNotesOff (0, false);

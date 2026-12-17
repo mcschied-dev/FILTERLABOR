@@ -1316,6 +1316,151 @@ static void setRealValue (juce::RangedAudioParameter& p, float real)
     p.setValueNotifyingHost (p.convertTo0to1 (p.getNormalisableRange().snapToLegalValue (real)));
 }
 
+SmoothView::SmoothView (FilterlaborProcessor& owner, const OutputSpectrum& source)
+    : proc (owner), spectrum (source)
+{
+    for (size_t i = 0; i < focus.size(); ++i)
+        focus[i] = &parameter (proc, FilterlaborProcessor::focusIds[i]);
+}
+
+float SmoothView::xFor (float hz) const
+{
+    return getWidth() * std::log10 (hz / 20.0f) / 3.0f;
+}
+
+juce::Point<float> SmoothView::node (int i) const
+{
+    auto& p = *focus[(size_t) i];
+    return { xFor (ResonanceControl::anchors[(size_t) i]),
+             getHeight() * (0.32f - p.convertFrom0to1 (p.getValue()) * 0.016f) };
+}
+
+int SmoothView::hit (juce::Point<float> pos) const
+{
+    for (int i = 0; i < (int) focus.size(); ++i)
+        if (node (i).getDistanceFrom (pos) < 18.0f) return i;
+    return -1;
+}
+
+void SmoothView::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (hit (e.position) >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+void SmoothView::mouseDown (const juce::MouseEvent& e)
+{
+    grabbed = hit (e.position);
+    if (grabbed < 0) return;
+    auto& p = *focus[(size_t) grabbed];
+    start = p.convertFrom0to1 (p.getValue());
+    p.beginChangeGesture();
+}
+
+void SmoothView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (grabbed < 0) return;
+    setRealValue (*focus[(size_t) grabbed], start - e.getDistanceFromDragStartY() / (0.016f * getHeight()));
+    repaint();
+}
+
+void SmoothView::mouseUp (const juce::MouseEvent&)
+{
+    if (grabbed >= 0) focus[(size_t) grabbed]->endChangeGesture();
+    grabbed = -1;
+    repaint();
+}
+
+void SmoothView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int i = hit (e.position);
+    if (i < 0) return;
+    auto& p = *focus[(size_t) i];
+    p.beginChangeGesture();
+    setRealValue (p, 0);
+    p.endChangeGesture();
+    repaint();
+}
+
+void SmoothView::paint (Graphics& g)
+{
+    auto area = getLocalBounds().toFloat();
+    displayBackground (g, area);
+    roundedClip (g, area, 16);
+    const float h = area.getHeight(), w = area.getWidth(), split = h * 0.61f;
+    const auto blue = Colour (0xffa4caff);
+    const auto cuts = proc.liveCuts();
+    const float rate = (float) proc.getSampleRate();
+    const bool active = parameter (proc, "resEnabled").getValue() > 0.5f && parameter (proc, "resSoften").getValue() > 0;
+    spectrum.draw (g, area.withHeight (split));
+    g.setColour (ui::grid);
+    for (float f : { 50, 100, 200, 500, 1000, 2000, 5000, 10000 })
+        g.drawVerticalLine ((int) xFor (f), 0, h);
+    const float top = split + 44, step = (h - top - 20) / 14;
+    g.setFont (ui::mono (12));
+    for (int db : { 0, 3, 6, 9, 12 })
+    {
+        const float y = top + db * step;
+        g.setColour (ui::grid);
+        g.drawHorizontalLine ((int) y, 0, w);
+        g.setColour (ui::legend);
+        g.drawText (String (-db) + " dB", Rectangle<float> (10, y + 3, 56, 14), Justification::centredLeft);
+    }
+    ResonanceControl::Settings shape;
+    for (size_t i = 0; i < focus.size(); ++i)
+        shape.focus[i] = focus[i]->convertFrom0to1 (focus[i]->getValue());
+    juce::Path sensitivity, reduction;
+    for (int x = 0; x <= getWidth(); ++x)
+    {
+        const float hz = 20 * std::pow (1000.0f, x / w);
+        const float y = h * (0.32f - 0.016f * shape.sensitivityDb (hz));
+        const float db = (float) Equalizer::magnitudeDb (cuts, hz, rate > 0 ? rate : 48000);
+        if (x == 0) { sensitivity.startNewSubPath (0, y); reduction.startNewSubPath (0, top); }
+        else { sensitivity.lineTo ((float) x, y); reduction.lineTo ((float) x, top - db * step); }
+    }
+    g.setColour (ui::amber);
+    g.strokePath (sensitivity, juce::PathStrokeType (2.0f));
+    g.setColour (blue);
+    g.strokePath (reduction, juce::PathStrokeType (2.0f));
+    reduction.lineTo (w, top);
+    reduction.closeSubPath();
+    g.setColour (blue.withAlpha (0.32f));
+    g.fillPath (reduction);
+    for (int i = 0; i < (int) focus.size(); ++i)
+    {
+        const auto centre = node (i);
+        g.setColour (ui::screen);
+        g.fillEllipse (Rectangle<float> (24, 24).withCentre (centre));
+        g.setColour (ui::amber);
+        g.drawEllipse (Rectangle<float> (20, 20).withCentre (centre), 2);
+        g.fillEllipse (Rectangle<float> (7, 7).withCentre (centre));
+        g.setFont (ui::font (13, true));
+        const float db = shape.focus[(size_t) i];
+        if (i == grabbed || std::abs (db) >= 0.05f)
+            g.drawText ((db > 0 ? "+" : "") + ui::format (db, "dB"),
+                        Rectangle<float> (84, 18).withCentre (centre.translated (0, -25)), Justification::centred);
+        g.setColour (ui::legend);
+        g.drawText (ui::format (ResonanceControl::anchors[(size_t) i], "Hz"),
+                    Rectangle<float> (86, 20).withCentre ({ centre.x, split - 13 }), Justification::centred);
+    }
+    g.setFont (ui::font (14, true));
+    g.setColour (ui::amber);
+    g.drawText (ui::translate ("Fokus"), 15, 10, 160, 22, Justification::centredLeft);
+    g.setColour (ui::mint);
+    g.drawText (ui::translate ("●  Live-Ausgang"), getWidth()-180, 10, 164, 22, Justification::centredRight);
+    g.setColour (ui::line);
+    g.drawHorizontalLine ((int) split, 0, w);
+    g.setColour (blue);
+    g.drawText (ui::translate ("Dämpfung"), 15, (int) split+10, 160, 22, Justification::centredLeft);
+    String status = active ? ui::format (0, "dB") : ui::translate ("Aus");
+    if (active && cuts.on)
+    {
+        const auto& b = *std::min_element (cuts.bands.begin(), cuts.bands.end(),
+            [] (const EqBand& a, const EqBand& other) { return a.gainDb < other.gainDb; });
+        status = ui::format (b.freq, "Hz") + "    " + ui::format (b.gainDb, "dB");
+    }
+    g.drawText (status, getWidth()-260, (int) split+10, 244, 22, Justification::centredRight);
+}
+
 EqView::EqView (FilterlaborProcessor& p, const OutputSpectrum& fft) : spectrum (fft), proc (p)
 {
     for (int b = 0; b < Equalizer::numBands; ++b)
@@ -1540,6 +1685,20 @@ void EqView::paint (Graphics& g)
     g.fillPath (fill);
     g.setColour (ui::orange.withAlpha (active ? 1.0f : 0.4f));
     g.strokePath (curve, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    const auto cuts = proc.liveCuts();
+    if (cuts.on && std::any_of (cuts.bands.begin(), cuts.bands.end(),
+                                [] (const EqBand& b) { return b.gainDb <= -0.05f; }))
+    {
+        g.setColour (juce::Colour (0xffa4caff));
+        g.strokePath (curveOf (cuts), juce::PathStrokeType (2.0f));
+        const auto& deepest = *std::min_element (cuts.bands.begin(), cuts.bands.end(),
+            [] (const EqBand& a, const EqBand& b) { return a.gainDb < b.gainDb; });
+        g.setFont (ui::font (12.0f, true));
+        g.drawText (ui::translate ("Dämpfung") + "  " + ui::format (deepest.freq, "Hz")
+                    + "   " + String (deepest.gainDb, 1) + " dB",
+                    p.reduced (12, 8).removeFromTop (18), Justification::centredLeft);
+    }
+
 
     g.setColour (ui::legend);
     g.setFont (ui::font (12.0f));
@@ -1873,17 +2032,20 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const auto current = proc.userDronePreset();
         const int choice = proc.dronePresetChoice();
 
-        menu.addItem (1, ui::translate (factory[0]), true, current.isEmpty() && choice == 0);
-        // One submenu per group: the table is too long for a single list
+        juce::PopupMenu generators;
+        generators.addItem (1, ui::translate (factory[0]), true, current.isEmpty() && choice == 0);
+        generators.addSeparator();
         menu.addSectionHeader (ui::translate ("Werkspresets"));
         for (const auto& group : dronePresets::groups)
         {
             juce::PopupMenu inner;
             for (int i = group.first; i <= group.last && i < factory.size(); ++i)
-                inner.addItem (i + 1, factory[i], true, current.isEmpty() && choice == i);
-            menu.addSubMenu (ui::translate (group.name), inner, true, nullptr, current.isEmpty() && choice >= group.first && choice <= group.last);
+                inner.addItem (i + 1, ui::translate (factory[i]), true, current.isEmpty() && choice == i);
+            auto& parent = group.first == dronePresets::ambientFirst ? menu : generators;
+            parent.addSubMenu (ui::translate (group.name), inner, true, nullptr, current.isEmpty() && choice >= group.first && choice <= group.last);
         }
 
+        menu.addSubMenu ("Sound Generators", generators, true, nullptr, current.isEmpty() && choice < dronePresets::ambientFirst);
         menu.addSectionHeader (ui::translate ("Eigene Presets"));
         menuUserPresets = FilterlaborProcessor::userDronePresetNames();
         for (int i = 0; i < menuUserPresets.size(); ++i)
@@ -2107,7 +2269,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const auto names = FilterlaborProcessor::reverbPresetNames();
         const int match = proc.matchingReverbPreset();
         for (int i = 0; i < names.size(); ++i)
-            menu.addItem (i + 1, i == 0 ? ui::translate (names[i]) : names[i], true, i == match);
+            menu.addItem (i + 1, ui::translate (names[i]), true, i == match);
     };
     hallPresets.onChoose = [this] (int id)
     {
@@ -2264,14 +2426,44 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     // --- Equalizer ---
     addAndMakeVisible (eqView);
     eqOn = &pills ("eqOn", { "Aus", "An" });
-    eqOnly = { &eqView, eqOn, &eqPresets };
+    resSoften = &bar ("resSoften", "Resonanzdämpfung", "%", 144);
+    resThreshold = &bar ("resThreshold", "Schwelle", "dB", 88);
+    resSmooth = &bar ("resSmooth", "Glättung", "%", 84);
+    resSoften->setTooltip (ui::U ("0 % ist aus. Über 50 % stärkere Dämpfung bis 12 dB pro Spitze, auch bei ausgeschaltetem EQ."));
+    resThreshold->setTooltip (ui::U ("Abstand zum lokalen Spektrum. Kleinere Werte erfassen mehr Spitzen."));
+    resSmooth->setTooltip (ui::U ("Höhere Werte glätten die Erkennung über längere Zeit."));
+    eqOnly = { &eqView, eqOn, &eqPresets, resSoften, resThreshold, resSmooth };
+    addAndMakeVisible (smoothView);
+    addAndMakeVisible (focusReset);
+    focusReset.onClick = [this]
+    {
+        for (auto id : FilterlaborProcessor::focusIds)
+        {
+            auto& param = parameter (proc, id);
+            param.beginChangeGesture();
+            setRealValue (param, 0);
+            param.endChangeGesture();
+        }
+        smoothView.repaint();
+    };
+    smoothMode = &pills ("resMode", { "Soft", "Hard" });
+    smoothEnabled = &pills ("resEnabled", { "Aus", "An" });
+    smoothLimit = &bar ("resLimit", "Max. Cut", "dB", 82);
+    smoothOnly = { &smoothView, &focusReset, smoothMode, smoothLimit };
+    smoothDials = { &bar ("resSoften", "Soften", "%"), &bar ("resThreshold", "Schwelle", "dB"),
+                    &bar ("resDetail", "Detail", "%"), &bar ("resSmooth", "Glättung", "%"),
+                    &bar ("resAttack", "Attack", "s"), &bar ("resRelease", "Release", "s") };
+    for (auto* dial : smoothDials) { dial->useDial(); smoothOnly.push_back (dial); }
+    smoothDials[2]->setTooltip (ui::U ("Höhere Werte dämpfen schmalere Frequenzbereiche."));
+    smoothDials[3]->setTooltip (ui::U ("Höhere Werte glätten die Erkennung über längere Zeit."));
+    smoothMode->setTooltip (ui::U ("Soft reagiert auf lokale Spitzen. Hard berücksichtigt auch den Eingangspegel."));
 
     eqPresets.onBuildMenu = [this] (juce::PopupMenu& menu)
     {
         const auto names = FilterlaborProcessor::eqPresetNames();
         const int match = proc.matchingEqPreset();
         for (int i = 0; i < names.size(); ++i)
-            menu.addItem (i + 1, i == 0 ? ui::translate (names[i]) : names[i], true, i == match);
+            menu.addItem (i + 1, ui::translate (names[i]), true, i == match);
     };
     eqPresets.onChoose = [this] (int id)
     {
@@ -2335,13 +2527,13 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     fat->setTooltip (ui::U ("Komprimiert den Klang nach dem Filter und erhöht die Sättigung."));
     fatColor->setTooltip (ui::U ("Betont die Höhen vor der Sättigung. Wirkt erst, wenn Fett aufgedreht ist."));
     droneNoiseColor->setTooltip (ui::U ("Stellt die Mittenfrequenz des Rauschens ein. Wirkt nur bei aufgedrehtem Rauschen."));
-    droneAirLines->setTooltip (ui::U ("Pegel der hohen Töne. Ganz links folgt er der Luft."));
+    droneAirLines->setTooltip (ui::U ("Weich gefiltertes Stereorauschen zum Grundton. 0 % ist aus. Ganz links folgt Glanz der Luft."));
     droneFade->setTooltip (ui::U ("Ganz links folgt das Schwinden der Schwebung."));
     droneBinauralLevel->setTooltip (ui::U ("Pegel des Sinuspaars. Wirkt ab 0,5 Hz binauraler Schwebung."));
     revPitch->setTooltip (ui::U ("Das Intervall wirkt bei aufgedrehtem Shimmer und ausgeschaltetem Halten."));
     revMix->setTooltip (ui::U ("Hallanteil für Instrument, Drone und FX-Eingang. Fundklänge haben ihren eigenen Hallanteil."));
 
-    tab = juce::jlimit (0, 4, (int) proc.apvts.state.getProperty ("uiTab", 0));
+    tab = juce::jlimit (0, 5, (int) proc.apvts.state.getProperty ("uiTab", 0));
     tabs.select (tab);
     tabs.onChange = [this] (int t)
     {
@@ -2364,6 +2556,8 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     setSize (width, heightFor (width));
     updatePresetState();
     updateHallPreset();
+    if ((bool) proc.apvts.state.getProperty ("ambientView", proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone))
+        setAmbient (true);
     startTimerHz (30);
 }
 
@@ -2434,6 +2628,8 @@ void FilterlaborEditor::showTab (int newTab)
     for (auto* c : hallOnly)  c->setVisible (tab == 2);
     for (auto* c : foundOnly) c->setVisible (tab == 3);
     for (auto* c : eqOnly)    c->setVisible (tab == 4);
+    for (auto* c : smoothOnly) c->setVisible (tab == 5);
+    smoothEnabled->setVisible (tab == 5 || tab == 4);
     endPresetNaming (false);
     if (tab == 3)
     { foundNow.tick(); updateFoundState(); }
@@ -2482,7 +2678,8 @@ void FilterlaborEditor::timerCallback()
     spectrum.update (proc);
     response.repaint();
 
-    if (tab == 0)
+    if (tab == 5) smoothView.repaint();
+    else if (tab == 0)
     {
         circuit.updateMeters();
         if (++presetTick >= 6)
@@ -2664,7 +2861,7 @@ void FilterlaborEditor::updateEqState()
     if (const int match = proc.matchingEqPreset(); match != eqPresetShown)
     {
         eqPresetShown = match;
-        eqPresets.show (ui::U ("EQ · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? FilterlaborProcessor::eqPresetNames()[match] : ui::translate ("Eigene Kurve")), match > 0);
+        eqPresets.show (ui::U ("EQ · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? ui::translate (FilterlaborProcessor::eqPresetNames()[match]) : ui::translate ("Eigene Kurve")), match > 0);
     }
 
     // Only offer regulators that evaluate this type of filter.
@@ -2770,7 +2967,7 @@ void FilterlaborEditor::filesDropped (const juce::StringArray& files, int x, int
 void FilterlaborEditor::updateHallPreset()
 {
     const int match = proc.matchingReverbPreset();
-    hallPresets.show (ui::translate ("Hall · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? FilterlaborProcessor::reverbPresetNames()[match] : ui::translate ("Eigener Raum")), match > 0);
+    hallPresets.show (ui::translate ("Hall · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? ui::translate (FilterlaborProcessor::reverbPresetNames()[match]) : ui::translate ("Eigener Raum")), match > 0);
 }
 
 void FilterlaborEditor::updateBinauralState()
@@ -2801,8 +2998,8 @@ void FilterlaborEditor::updateBinauralState()
 void FilterlaborEditor::updatePresetState()
 {
     // Star = adjusted since loading
-    const bool isDefault = proc.userDronePreset().isEmpty() && proc.dronePresetChoice() == 0;
-    presets.show ((isDefault ? ui::translate ("Grundeinstellung") : proc.dronePresetName()) + (proc.dronePresetChanged() ? " *" : ""),
+    const auto userName = proc.userDronePreset();
+    presets.show ((userName.isEmpty() ? ui::translate (proc.dronePresetName()) : userName) + (proc.dronePresetChanged() ? " *" : ""),
                   proc.userDronePreset().isNotEmpty() || proc.dronePresetChoice() > 0);
 }
 
@@ -2906,19 +3103,21 @@ void FilterlaborEditor::layout()
     auto addPanel = [this] (Rectangle<int> r, const char* title) { panels.push_back ({ r, ui::U (title) }); return r; };
 
     // Heading
-    tabs.setBounds (186, 22, 268, 34);
-    playDrone.setBounds (458, 20, 80, 38);
-    playNote.setBounds (539, 20, 65, 38);
-    ambientButton.setBounds (606, 20, 80, 38);
-    const Rectangle<int> selection = tab == 0 ? Rectangle<int> (690, 22, 148, 34) : Rectangle<int> (690, 22, 332, 34);
+    tabs.setBounds (186, 22, 318, 34);
+    playDrone.setBounds (507, 20, 74, 38);
+    playNote.setBounds (582, 20, 61, 38);
+    ambientButton.setBounds (645, 20, 76, 38);
+    const Rectangle<int> selection = tab == 0 ? Rectangle<int> (725, 22, 132, 34) : Rectangle<int> (725, 22, 297, 34);
     presets.setBounds (selection);
     presetName.setBounds (selection);
     labPresets.setBounds (selection);
     hallPresets.setBounds (selection);
     eqPresets.setBounds (selection);
+    focusReset.setBounds (selection.withWidth (154));
+    smoothMode->setBounds (selection.withTrimmedLeft (158));
     foundOpen.setBounds (selection.withTrimmedLeft (146));
     labReset.setBounds (14, 786, 134, 38);
-    solver->setBounds (842, 22, 180, 34);
+    solver->setBounds (860, 22, 162, 34);
     languageButton.setBounds (1026, 20, 48, 38);
     solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
 
@@ -2927,10 +3126,10 @@ void FilterlaborEditor::layout()
     ensembleShown = tab == 1 && parameter (proc, "droneEnsemble").getValue() > 0.5f;
     const int responseH = tab == 4 ? 244 : tab == 1 ? 270 : 300;
     response.showSpectrum = tab != 4;
-    response.setVisible (tab != 3);
-    cutoffDial->setVisible (tab != 3);
-    resDial->setVisible (tab != 3);
-    if (tab != 3)
+    response.setVisible (tab != 3 && tab != 5);
+    cutoffDial->setVisible (tab != 3 && tab != 5);
+    resDial->setVisible (tab != 3 && tab != 5);
+    if (tab != 3 && tab != 5)
     {
         auto display = addPanel ({ leftX, tab == 4 ? bottom - responseH : top, leftW, responseH }, "").reduced (pad, 10);
         auto knobs = display.removeFromRight (114);
@@ -3072,10 +3271,29 @@ void FilterlaborEditor::layout()
         f.removeFromTop (12);
         foundTextArea = f;
     }
+    else if (tab == 5)
+    {
+        auto plot = addPanel ({ leftX, top, leftW, bottom - top }, "Smooth");
+        smoothView.setBounds (plot.reduced (pad, 0).withTrimmedTop (42).withTrimmedBottom (14));
+        auto params = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "Resonanzdämpfung");
+        smoothEnabled->setBounds (params.getRight() - pad - 110, top + 6, 110, 26);
+        auto body = params.reduced (pad, 0).withTrimmedTop (43).withTrimmedBottom (11);
+        smoothLimit->setBounds (body.removeFromBottom (31));
+        for (int i = 0; i < 6; ++i)
+            smoothDials[(size_t) i]->setBounds (body.getX() + i % 2 * body.getWidth() / 2,
+                body.getY() + i / 2 * body.getHeight() / 3, body.getWidth() / 2, body.getHeight() / 3 - 10);
+    }
     else if (tab == 4)
     {
-        eqView.setBounds (addPanel ({ leftX, top, leftW, bottom - responseH - gap - top }, "Equalizer")
-                              .reduced (pad, 0).withTrimmedTop (titleH + 3).withTrimmedBottom (12));
+        auto graph = addPanel ({ leftX, top, leftW, bottom - responseH - gap - top }, "Equalizer")
+                          .reduced (pad, 0).withTrimmedTop (titleH + 3).withTrimmedBottom (8);
+        auto controlsRow = graph.removeFromBottom (28);
+        resThreshold->setBounds (controlsRow.removeFromLeft (controlsRow.getWidth() / 2 - 12));
+        resSmooth->setBounds (controlsRow.withTrimmedLeft (24));
+        auto depthRow = graph.removeFromBottom (28);
+        smoothEnabled->setBounds (depthRow.removeFromRight (110));
+        resSoften->setBounds (depthRow.withTrimmedRight (15));
+        eqView.setBounds (graph.withTrimmedBottom (6));
         const auto eqPanel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "EQ-Bänder");
         eqOn->setBounds (eqPanel.getRight() - pad - 112, eqPanel.getY() + 6, 112, 26);
         auto q = eqPanel.reduced (pad, 0).withTrimmedTop (titleH + 8);
@@ -3374,6 +3592,14 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         }
     }
 
+    if (tab == 5)
+    {
+        g.setColour (ui::muted);
+        g.setFont (ui::font (13.0f));
+        g.drawText (ui::translate ("Punkte nach oben ziehen für mehr Dämpfung · Doppelklick für Reset"),
+                    smoothView.getBounds().translated (0, -42).withHeight (37).withTrimmedLeft (90),
+                    Justification::centredRight, true);
+    }
     if (tab == 4)
     {
         for (size_t i = 0; i < eqGain.size(); ++i)
@@ -3490,6 +3716,7 @@ void FilterlaborEditor::setAmbient (bool on)
         ambient->choosePreset = presets.onChoose;
     }
     ambientActive = on;
+    proc.apvts.state.setProperty ("ambientView", on, nullptr);
     if (on)
     {
         stopPreview();

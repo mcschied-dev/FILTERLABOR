@@ -154,6 +154,7 @@ void AmbientView::enter()
     if (selected < 0 && id.isNotEmpty())
         for (int i = 0; i < (int) scenes.size(); ++i)
             if (scenes[i].id == id) { select (i, false); break; }
+    lastPreset.clear();
     follow();
     showGallery (false);
     startTimerHz (30);
@@ -186,7 +187,7 @@ void AmbientView::follow()
     if (lastPreset == key) return;
     lastPreset = key;
     const int preset = proc.dronePresetChoice();
-    sound.setButtonText ((user.isEmpty() && preset == 0 ? ui::translate ("Grundeinstellung") : proc.dronePresetName()) + ui::U ("   ▾"));
+    sound.setButtonText ((user.isEmpty() ? ui::translate (proc.dronePresetName()) : user) + ui::U ("   ▾"));
     if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + builtIn)
         select (preset - firstPreset, false);
     else if (selected < 0) select (0, false);
@@ -408,7 +409,7 @@ void AmbientView::paint (Graphics& g)
             g.drawRoundedRectangle (r.reduced (0.75f), 12, active ? 2 : 1);
             g.setColour (active ? ui::orange : Colours::white);
             g.setFont (ui::font (16, true));
-            g.drawText (scenes[index].name, caption.reduced (3, 0), Justification::centredLeft, true);
+            g.drawText (index < builtIn ? ui::translate (scenes[index].name) : scenes[index].name, caption.reduced (3, 0), Justification::centredLeft, true);
         }
         g.setColour (Colours::white.withAlpha (0.72f));
         g.setFont (ui::font (14));
@@ -434,11 +435,11 @@ void AmbientView::paint (Graphics& g)
                 g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.18f));
                 g.setColour (ui::orange);
                 auto number = String (selected + 1).paddedLeft ('0', 2);
-                g.drawText ((selected < builtIn ? "AMBIENT OUT" : ui::translate ("GALERIE")) + ui::U ("   /   ") + number,
+                g.drawText ((selected < builtIn ? "AMBIENT DRONES" : ui::translate ("GALERIE")) + ui::U ("   /   ") + number,
                             pad + 3, y, w - pad * 2, 20, Justification::centredLeft);
                 g.setFont (ui::font (43, true).withExtraKerningFactor (-0.028f));
                 g.setColour (Colours::white);
-                g.drawText (scenes[selected].name, pad + 1, y + 20, w - pad * 2, 52, Justification::centredLeft, true);
+                g.drawText (selected < builtIn ? ui::translate (scenes[selected].name) : scenes[selected].name, pad + 1, y + 20, w - pad * 2, 52, Justification::centredLeft, true);
             }
         }
     }

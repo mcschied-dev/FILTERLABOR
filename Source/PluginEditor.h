@@ -331,6 +331,28 @@ private:
 };
 
 //==============================================================================
+/** Live spectrum, sensitivity handles and resonance reduction. */
+class SmoothView final : public juce::Component
+{
+public:
+    SmoothView (FilterlaborProcessor&, const OutputSpectrum&);
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    juce::Point<float> node (int i) const;
+private:
+    FilterlaborProcessor& proc;
+    const OutputSpectrum& spectrum;
+    std::array<juce::RangedAudioParameter*, 5> focus {};
+    int grabbed = -1;
+    float start = 0;
+    float xFor (float hz) const;
+    int hit (juce::Point<float>) const;
+};
+
 /**
     The equalizer as a curve: sum of the four bands, plus each band separately. The numbered points are the
     controls. Drag horizontally for frequency and vertically for gain where available. The mouse wheel
@@ -522,6 +544,11 @@ private:
     juce::Rectangle<int> soundContent;
     std::array<int, 3> mixerTokens {};
     EqView eqView;
+    SmoothView smoothView { proc, spectrum };
+    ChoicePills *smoothMode = nullptr, *smoothEnabled = nullptr;
+    std::array<ParamBar*, 6> smoothDials {};
+    ParamBar* smoothLimit = nullptr;
+    TextKnob focusReset { ui::U ("Fokus zurücksetzen") };
     juce::OwnedArray<CheckRow> foundRows;
     TabPills foundLicense { { "Nur CC0", "CC0 und BY", "Alle" } };
     ActionDrop foundTarget;
@@ -529,7 +556,7 @@ private:
     juce::String foundHint, foundStatus;
     juce::Rectangle<int> foundTextArea, foundNowCaption;
     void updateFoundState();
-    TabPills tabs { { "Lab", "Drone", "Hall", juce::String::fromUTF8 ("Kl\xc3\xa4nge"), "EQ" } };
+    TabPills tabs { { "Lab", "Drone", "Hall", juce::String::fromUTF8 ("Kl\xc3\xa4nge"), "EQ", "Smooth" } };
     TextKnob playDrone { ui::U ("▶  Drone") }, playNote { ui::U ("♪  Note") }, labReset { ui::U ("Lab zurücksetzen") };
     int noteKey = 0, noteTicks = 0;
     void stopPreview();
@@ -547,7 +574,7 @@ private:
     void beginPresetNaming();
     void endPresetNaming (bool save);
     int tab = 0;
-    std::vector<juce::Component*> labOnly, droneOnly, hallOnly, foundOnly, eqOnly;
+    std::vector<juce::Component*> labOnly, droneOnly, hallOnly, foundOnly, eqOnly, smoothOnly;
     juce::OwnedArray<juce::Component> controls;
     std::vector<Panel> panels;
     std::vector<std::pair<juce::Rectangle<int>, juce::String>> captions;
@@ -564,6 +591,7 @@ private:
     ParamBar *foundLevel, *foundDensity, *foundTone, *foundReverb;
 
     // Equalizers
+    ParamBar *resSoften = nullptr, *resThreshold = nullptr, *resSmooth = nullptr;
     ChoicePills* eqOn = nullptr;
     std::array<ChoiceDrop*, 4> eqType {};
     std::array<ParamBar*, 4> eqFreq {}, eqGain {}, eqQ {};
