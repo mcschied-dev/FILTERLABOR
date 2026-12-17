@@ -6,7 +6,9 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 **[Download Beta 1 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-v0.1.0-beta.1-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-beta.1)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
-![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
+**[▶ Watch the short Filterlabor demo on YouTube](https://www.youtube.com/watch?v=s_lSGWRPHGY)**
+
+[![Filterlabor short demo on YouTube](https://i.ytimg.com/vi/s_lSGWRPHGY/maxresdefault.jpg)](https://www.youtube.com/watch?v=s_lSGWRPHGY)
 
 **English / Deutsch** — The standalone instrument and both VST3s share a language switch. Factory preset and scene names follow the selected language.
 
@@ -92,6 +94,8 @@ Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it i
 This beta targets macOS 11 or later on Apple Silicon (arm64). Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
 
 ## Explore the instrument
+
+![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
 
 - **Lab** — Play the oscillators through a four-times oversampled voice with a nonlinear transistor ladder. Try changing the filter slope from 6 to 24 dB/octave, then listen to how drive and saturation interact with resonance.
 - **Drone** — Start with one of 215 factory presets across 16 groups. Choose a generator for each layer, from a swarm to a choir or singing bowl. Try a built-in fugue theme or import a MIDI file to guide the voices.
