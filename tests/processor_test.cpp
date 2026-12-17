@@ -731,6 +731,13 @@ int main()
             check (lib.setFavourite (star, false) && list (true).empty() && list (false).size() == 105,
                    "Favorit entfernen behaelt alle Dateien");
         }
+        const auto downloaded = dir.getChildFile ("fs123.ogg");
+        downloaded.replaceWithText ("test");
+        dir.getChildFile ("fs456.ogg").replaceWithText ("personal import");
+        dir.getChildFile ("quellen.json").replaceWithText (
+            R"([{"id":"123","file":"fs123.ogg"},{"id":"456","file":"test104.ogg"},{"id":"../7","file":"fs../7.ogg"}])");
+        check (FoundLibrary::downloads() == std::set<juce::File> { downloaded },
+               "Only verified Freesound files qualify for Empty All Downloads");
         FoundLibrary::folder().deleteRecursively();
         FoundLibrary::setFolder ({});
     }

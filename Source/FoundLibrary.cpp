@@ -418,7 +418,8 @@ public:
 
     ~Fetcher() override     { stopThread (12000); }
 
-    enum Task { batch, searchOnline, searchLocal, listen, saveHit };
+    enum Task { batch, searchOnline, searchLocal, listen, saveHit, clearDownloads };
+    std::set<juce::File> confirmed;
     Task task = batch;
     Hit selected;
     juce::String query;
@@ -427,7 +428,7 @@ public:
 
     void run() override
     {
-        const auto summary = task == batch ? work() : browserWork();
+        const auto summary = task == clearDownloads ? clear() : task == batch ? work() : browserWork();
         owner.setStatus (summary);
         if (task == batch || task == saveHit) owner.requestScan();
         if (task == batch) ++owner.localRevision;
@@ -435,6 +436,42 @@ public:
     }
 
 private:
+    juce::String clear()
+    {
+        std::set<juce::File> moved;
+        // Recheck the manifest after confirmation. Never include new downloads.
+        for (const auto& file : FoundLibrary::downloads())
+        {
+            if (threadShouldExit()) break;
+            if (confirmed.contains (file) && ! file.isSymbolicLink()
+                && ! file.getParentDirectory().isSymbolicLink() && file.moveToTrash())
+                moved.insert (file);
+        }
+        if (! moved.empty())
+        {
+            for (int c = 0; c < found::numCategories; ++c)
+            {
+                const auto dir = categoryFolder (c);
+                if (dir.isSymbolicLink()) continue;
+                auto meta = readMeta (dir);
+                const int before = meta.size();
+                meta.removeIf ([&] (const juce::var& m) {
+                    return moved.contains (dir.getChildFile (m["file"].toString()));
+                });
+                if (before == meta.size()) continue;
+                dir.getChildFile (metaName).replaceWithText (juce::JSON::toString (juce::var (meta)));
+                juce::Array<juce::var> keep;
+                for (auto name : favourites (dir))
+                    if (! moved.contains (dir.getChildFile (name))) keep.add (name);
+                if (favouriteList (dir).existsAsFile())
+                    favouriteList (dir).replaceWithText (juce::JSON::toString (juce::var (keep)));
+            }
+            writeCredits();
+            owner.forgetFiles (moved);
+        }
+        return ui::translate ("Im Papierkorb: ") + juce::String ((int) moved.size()) + " / " + juce::String ((int) confirmed.size());
+    }
+
     juce::String browserWork();
 
     struct Job
@@ -996,6 +1033,39 @@ bool FoundLibrary::setFavourite (const juce::File& file, bool enabled)
     return true;
 }
 
+std::set<juce::File> FoundLibrary::downloads()
+{
+    std::set<juce::File> files;
+    if (folder().isSymbolicLink()) return files;
+    for (int c = 0; c < found::numCategories; ++c)
+    {
+        const auto dir = categoryFolder (c);
+        if (dir.isSymbolicLink() || dir.getChildFile (metaName).isSymbolicLink()) continue;
+        for (const auto& item : readMeta (dir))
+        {
+            const auto id = item["id"].toString();
+            if (id.isEmpty() || ! id.containsOnly ("0123456789")) continue;
+            const auto file = dir.getChildFile ("fs" + id + ".ogg");
+            if (item["file"].toString() == file.getFileName() && file.existsAsFile() && ! file.isSymbolicLink())
+                files.insert (file);
+        }
+    }
+    return files;
+}
+
+bool FoundLibrary::emptyDownloads (std::set<juce::File> confirmed)
+{
+    if (confirmed.empty() || fetching.exchange (true)) return false;
+    preview.stop();
+    fetcher = std::make_unique<Fetcher> (*this, 0, 0, 0);
+    fetcher->task = Fetcher::clearDownloads;
+    fetcher->confirmed = std::move (confirmed);
+    setStatus (ui::translate ("Downloads werden verschoben …"));
+    if (fetcher->startThread (juce::Thread::Priority::low)) return true;
+    fetching.store (false);
+    return false;
+}
+
 bool FoundLibrary::trash (const juce::File& file)
 {
     if (busy() || ! isAudioFile (file) || ! file.existsAsFile()) return false;
@@ -1013,18 +1083,23 @@ bool FoundLibrary::trash (const juce::File& file)
         dir.getChildFile (metaName).replaceWithText (juce::JSON::toString (juce::var (meta)));
         Fetcher::writeCredits();
     }
+    forgetFiles ({ file });
+    setStatus (ui::translate ("In den Papierkorb verschoben."));
+    return true;
+}
+
+void FoundLibrary::forgetFiles (const std::set<juce::File>& moved)
+{
     const juce::ScopedLock lock (textLock);
     for (int i = 0; i < 3; ++i)
     {
-        if (choices[i].fixed.file == file) automatic (i, true);
-        else if (! choices[i].empty && choices[i].fixed.category < 0 && info (mixer.tokenNow[i].load()).file == file) automatic (i);
+        if (moved.contains (choices[i].fixed.file)) automatic (i, true);
+        else if (! choices[i].empty && choices[i].fixed.category < 0 && moved.contains (info (mixer.tokenNow[i].load()).file)) automatic (i);
     }
-    for (auto& h : hits) if (h.file == file) h.local = false;
+    for (auto& h : hits) if (moved.contains (h.file)) { h.local = false; h.favourite = false; }
     ++resultVersion;
     ++localRevision;
     requestScan();
-    statusText = ui::translate ("In den Papierkorb verschoben.");
-    return true;
 }
 
 void FoundLibrary::saveSlots (juce::XmlElement& xml) const

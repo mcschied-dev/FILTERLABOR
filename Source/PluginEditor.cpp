@@ -1444,7 +1444,7 @@ void SmoothView::paint (Graphics& g)
     }
     g.setFont (ui::font (14, true));
     g.setColour (ui::amber);
-    g.drawText (ui::translate ("Fokus"), 15, 10, 160, 22, Justification::centredLeft);
+    g.drawText (ui::translate ("Empfindlichkeit"), 15, 10, 240, 22, Justification::centredLeft);
     g.setColour (ui::mint);
     g.drawText (ui::translate ("●  Live-Ausgang"), getWidth()-180, 10, 164, 22, Justification::centredRight);
     g.setColour (ui::line);
@@ -1456,7 +1456,7 @@ void SmoothView::paint (Graphics& g)
     {
         const auto& b = *std::min_element (cuts.bands.begin(), cuts.bands.end(),
             [] (const EqBand& a, const EqBand& other) { return a.gainDb < other.gainDb; });
-        status = ui::format (b.freq, "Hz") + "    " + ui::format (b.gainDb, "dB");
+        if (b.gainDb < -0.005f) status = ui::format (b.freq, "Hz") + "    " + ui::format (b.gainDb, "dB");
     }
     g.drawText (status, getWidth()-260, (int) split+10, 244, 22, Justification::centredRight);
 }
@@ -2385,6 +2385,30 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         updateFoundState();
     };
     addAndMakeVisible (foundOpen);
+    addAndMakeVisible (foundEmpty);
+    foundEmpty.onClick = [this]
+    {
+        if (proc.foundLibrary.busy()) return;
+        const auto files = FoundLibrary::downloads();
+        if (files.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Filterlabor",
+                ui::translate ("Keine Freesound-Downloads vorhanden."), "OK", this);
+            return;
+        }
+        auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
+            .withTitle (ui::translate ("Alle Downloads leeren"))
+            .withMessage (String ((int) files.size()) + ui::translate (" Freesound-Downloads aus allen Ordnern in den Papierkorb verschieben? Auch Favoriten und fixierte Downloads sind betroffen. Anderen Projekten können diese Dateien fehlen. Eigene Importe bleiben erhalten."))
+            .withButton (ui::translate ("Abbrechen"), 0).withButton (ui::translate ("In den Papierkorb"), 1).withAssociatedComponent (this);
+        trashDialog = juce::AlertWindow::showScopedAsync (options,
+            [safe = Component::SafePointer<FilterlaborEditor> (this), files] (int result) {
+                if (! safe || result != 1) return;
+                if (! safe->proc.foundLibrary.emptyDownloads (files))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Filterlabor",
+                        ui::translate ("Datei fehlt, ist geschützt oder die Bibliothek ist gerade beschäftigt."), "OK", safe);
+                else safe->proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+            });
+    };
     foundLicense.select (juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)));
     foundLicense.onChange = [this] (int choice)
     {
@@ -2418,7 +2442,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         FoundLibrary::folder().revealToUser();
     };
 
-    foundOnly = { &foundNow, &foundLicense, &foundLoad, &foundTarget, &foundOpen, foundOn, foundLink, foundLevel, foundDensity, foundTone, foundReverb, &soundPages, &browser };
+    foundOnly = { &foundNow, &foundLicense, &foundLoad, &foundTarget, &foundOpen, &foundEmpty, foundOn, foundLink, foundLevel, foundDensity, foundTone, foundReverb, &soundPages, &browser };
     for (const auto& ch : sampleBars) for (auto* control : ch) foundOnly.push_back (control);
     for (auto* row : foundRows)
         foundOnly.push_back (row);
@@ -2846,6 +2870,7 @@ void FilterlaborEditor::updateFoundState()
     const auto status = lib.status();
     const int batchTarget = proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget);
     foundTarget.show (batchTarget > 0 ? ui::translate ("Bis ") + juce::String (batchTarget) : ui::translate ("Ohne Limit"), false);
+    foundEmpty.setEnabled (! lib.busy());
     foundLoad.setLabel (lib.busy() ? ui::translate ("Abbrechen") : ui::translate ("Zufallsauswahl laden"));
     if (hint != foundHint || status != foundStatus)
     {
@@ -3115,7 +3140,8 @@ void FilterlaborEditor::layout()
     eqPresets.setBounds (selection);
     focusReset.setBounds (selection.withWidth (154));
     smoothMode->setBounds (selection.withTrimmedLeft (158));
-    foundOpen.setBounds (selection.withTrimmedLeft (146));
+    foundEmpty.setBounds (selection.withWidth (174));
+    foundOpen.setBounds (selection.withTrimmedLeft (177));
     labReset.setBounds (14, 786, 134, 38);
     solver->setBounds (860, 22, 162, 34);
     languageButton.setBounds (1026, 20, 48, 38);

@@ -552,7 +552,7 @@ private:
     juce::OwnedArray<CheckRow> foundRows;
     TabPills foundLicense { { "Nur CC0", "CC0 und BY", "Alle" } };
     ActionDrop foundTarget;
-    TextKnob foundLoad { "Laden" }, foundOpen { "Ordner zeigen" };
+    TextKnob foundEmpty { "Alle Downloads leeren" }, foundLoad { "Laden" }, foundOpen { "Ordner zeigen" };
     juce::String foundHint, foundStatus;
     juce::Rectangle<int> foundTextArea, foundNowCaption;
     void updateFoundState();

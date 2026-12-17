@@ -16,6 +16,10 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 These changes are available when you [build from source](#build-from-source). The **Alpha 4** installer, ZIP and audio preview above still use the earlier sounds and interface.
 
+**[Listen to all 26 Ambient Drones (MP3, 5:12)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/main/docs/audio/ambient-drones.mp3)** · [Track list with timestamps](docs/audio/ambient-drones.txt)
+
+Each preset plays for 12 seconds. The clips use the instrument and its preset effects, with field recordings and Smooth off. They have short fades and matched RMS levels. **Blue Hour** starts at 3:36.
+
 ![Blue Hour in Ambient mode](docs/bilder/blue-hour-en.png)
 
 New instrument and standalone sessions open in Ambient mode with playback stopped. Open the sound menu and choose **Ambient Drones → Blue Hour**, then press **Start**. The 26 scene presets are first in the menu. **Sound Generators** contains the other 189 factory sounds in their original groups. **Studio** returns to the controls. FX opens in Studio. The project remembers your view.
@@ -28,9 +32,20 @@ The 26 Ambient Drones have gentler filter settings. **Sparkle** now adds a soft 
 
 ![Smooth in Filterlabor FX](docs/bilder/smooth-en.png)
 
-In **Studio → Smooth**, try **Soft** with **Soften** at 40%, **Threshold** at 16 dB and **Smoothness** at 65%. Raise Soften above 50% for persistent ringing. At 0% the processor bypasses resonance control. It works independently of the EQ.
+Open **Studio → Smooth** and raise **Soften** from 0% to enable processing. Start in **Soft** at 40% for gentle control. Smooth works even when EQ is off.
 
-**Soft** compares peaks with nearby frequencies. **Hard** also responds to input level. Lower Threshold to catch more peaks. Drag an orange point up to increase sensitivity or down to protect a region. The blue curve shows up to four linked stereo cuts, each limited to 12 dB or the selected maximum. **Detail** narrows the filters. **Smoothness** sets how long the detector remembers peaks. **Attack** and **Release** control how quickly the cuts engage and recover.
+**Reading the two graphs**
+
+- The mint trace shows the live output. The orange line sets **sensitivity**. Drag one of the five points up to lower the detection threshold around that frequency, or down to protect the region. Double-click to reset a point. Moving it up by 6 dB does not apply a 6 dB cut.
+- The blue graph shows **actual reduction**. A flat line means no cut. **Max. Cut** caps each of up to four stereo-linked cuts. It sets no minimum.
+
+**If the reduction looks small**, try 100% Soften, 6 dB Threshold and 20% Smoothness. Listen for several seconds, then compare On and Off. **Soft** looks for a peak above nearby frequencies. **Hard** also checks input level and may leave quiet peaks alone. **Detail** narrows the filters. **Smoothness** sets how long the detector remembers peaks. **Attack** and **Release** control how quickly the cuts engage and recover.
+
+Smooth looks for peaks between 180 Hz and about 9.5 kHz. A strong bass note or a broad chord may trigger very little. In one 12-second **Blue Hour** render with field recordings disabled, the flat curve produced no cut at full Soften and 6 dB Threshold. In Hard mode, raising the 230 Hz point by 6 dB gave a maximum cut of about 0.36 dB near 278 Hz. For a constant cut, use a bell in **EQ**.
+
+### Empty All Downloads
+
+In **Studio → Sounds**, choose **Empty All Downloads** next to **Show folder**. Check the count before confirming. This moves verified Freesound downloads from **all** categories to the macOS Trash, including favourites and pinned downloads. Personal imports stay in place. Other projects may depend on the files. Back up any recordings and credits you need first.
 
 ## Your first soundscape in Alpha 4
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <map>
 #include "FoundSounds.h"
@@ -66,6 +67,8 @@ public:
     void automatic (int slot, bool empty = false);
     void importFile (int slot, const juce::File&, int category);
     bool trash (const juce::File&);
+    static std::set<juce::File> downloads();
+    bool emptyDownloads (std::set<juce::File> confirmed);
     void saveSlots (juce::XmlElement&) const;
     void restoreSlots (const juce::XmlElement*);
     std::atomic<int> localRevision {};
@@ -90,6 +93,7 @@ public:
 
 private:
     class Feeder;
+    void forgetFiles (const std::set<juce::File>&);
     class Fetcher;
     friend class Feeder;
     friend class Fetcher;
