@@ -1,3 +1,4 @@
+#include <ctime>
 // Test of the air layer: c++ -O2 -std=c++20 tests/air_test.cpp -o air_test && ./air_test Levels are measured at three
 // sampling rates, position of the noise band, relationship of the channels, the high lines, the behavior at air 0,
 // when changing the root note and when the drone is silenced.
