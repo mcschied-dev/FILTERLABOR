@@ -1,5 +1,15 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "UiLanguage.h"
+
+namespace ui
+{
+    class TranslatedTooltip : public juce::SettableTooltipClient
+    {
+    public:
+        juce::String getTooltip() override { return ui::translate (SettableTooltipClient::getTooltip()); }
+    };
+}
 
 namespace ui
 {
@@ -18,7 +28,7 @@ namespace ui
 
 //==============================================================================
 /** Double-click resets, shift refines the movement. */
-class ParamBar final : public juce::Component, public juce::SettableTooltipClient
+class ParamBar final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     ParamBar (juce::RangedAudioParameter& p, juce::String labelText, juce::String unitText, int labelW = 108);
@@ -66,7 +76,7 @@ private:
 
 //==============================================================================
 /** Selection as a set of buttons for Choice parameters. */
-class ChoicePills final : public juce::Component, public juce::SettableTooltipClient
+class ChoicePills final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     bool showWaveform = false;
@@ -106,13 +116,14 @@ private:
 
 //==============================================================================
 /** Dropdown without parameters: the menu is built when unfolded, the text set from the outside. */
-class ActionDrop final : public juce::Component, public juce::SettableTooltipClient
+class ActionDrop final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     explicit ActionDrop (juce::Colour accentColour = ui::amber);
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    bool localiseLabel = true;
     void show (const juce::String& newText, bool isMarked);
 
     std::function<void (juce::PopupMenu&)> onBuildMenu;        // input with IDs from 1
@@ -127,7 +138,7 @@ private:
 
 //==============================================================================
 /** Simple button in the style of the interface. */
-class TextKnob final : public juce::Component, public juce::SettableTooltipClient
+class TextKnob final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     explicit TextKnob (juce::String labelText);
@@ -227,7 +238,7 @@ private:
     Each section of the envelope has a grip. A, D and R move horizontally and the holding level S
     perpendicularly.
 */
-class EnvelopeView final : public juce::Component, public juce::SettableTooltipClient
+class EnvelopeView final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     EnvelopeView (FilterlaborProcessor&, const char* prefix, juce::Colour);
@@ -249,7 +260,7 @@ private:
 
 //==============================================================================
 /** Circuit as a signal flow. levels glow after saturation, click selects the tap. */
-class CircuitView final : public juce::Component, public juce::SettableTooltipClient
+class CircuitView final : public juce::Component, public ui::TranslatedTooltip
 {
 public:
     explicit CircuitView (FilterlaborProcessor&);
@@ -322,7 +333,7 @@ private:
 //==============================================================================
 /**
     The equalizer as a curve: sum of the four bands, plus each band separately. The numbered points are the
-    controls: horizontally the frequency, perpendicularly the gain (for species with gain), the mouse wheel
+    controls. Drag horizontally for frequency and vertically for gain where available. The mouse wheel
     sets the Q, double click sets the gain to 0.
 */
 class EqView final : public juce::Component
@@ -483,6 +494,9 @@ private:
     CircuitView circuit;
     DroneLanes lanes;
     ReverbView reverbView;
+    void refreshLanguage();
+    ui::Language displayedLanguage = ui::Language::english;
+    TextKnob languageButton { "EN" };
     TextKnob ambientButton { "Ambient" };
     std::unique_ptr<AmbientView> ambient;
     bool ambientActive = false;

@@ -55,7 +55,7 @@ void AmbientView::Key::paintButton (Graphics& g, bool hover, bool down)
     g.drawRoundedRectangle (r, r.getHeight() / 2, 1);
     g.setColour (lit ? ui::ink : Colours::white);
     g.setFont (ui::font (getWidth() < 50 ? 23.0f : 15.0f, true));
-    g.drawText (getButtonText(), r.reduced (8, 0), Justification::centred, true);
+    g.drawText (ui::translate (getButtonText()), r.reduced (8, 0), Justification::centred, true);
 }
 
 AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
@@ -116,7 +116,7 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
     prev.onClick = [this] { pageTo (page - 1); };
     next.onClick = [this] { pageTo (page + 1); };
     add.onClick = [this] {
-        chooser = std::make_unique<FileChooser> ("Bilder importieren", File(), "*.png;*.jpg;*.jpeg");
+        chooser = std::make_unique<FileChooser> (ui::translate ("Bilder importieren"), File(), "*.png;*.jpg;*.jpeg");
         chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles
                               | FileBrowserComponent::canSelectMultipleItems, [this] (const FileChooser& c) {
             StringArray files;
@@ -185,7 +185,7 @@ void AmbientView::follow()
     if (lastPreset == key) return;
     lastPreset = key;
     const int preset = proc.dronePresetChoice();
-    sound.setButtonText (proc.dronePresetName() + ui::U ("   ▾"));
+    sound.setButtonText ((user.isEmpty() && preset == 0 ? ui::translate ("Grundeinstellung") : proc.dronePresetName()) + ui::U ("   ▾"));
     if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + count)
         select (preset - firstPreset, false);
     else if (selected < 0) select (0, false);
@@ -238,7 +238,7 @@ void AmbientView::readResults()
     {
         if (r.image.isNull())
         {
-            message = ui::U ("Bild konnte nicht geladen werden.");
+            message = ui::translate ("Bild konnte nicht geladen werden.");
             messageUntil = nowMs() + 4000;
             if (selected == r.index) selected = shown;
             repaint();
@@ -411,7 +411,7 @@ void AmbientView::paint (Graphics& g)
         }
         g.setColour (Colours::white.withAlpha (0.72f));
         g.setFont (ui::font (14));
-        g.drawText (ui::U ("JPEG oder PNG hier ablegen"), add.getRight() + 16, add.getY(), w / 3, 36, Justification::centredLeft);
+        g.drawText (ui::translate ("JPEG oder PNG hier ablegen"), add.getRight() + 16, add.getY(), w / 3, 36, Justification::centredLeft);
         g.drawText (String (page + 1) + " / " + String (((int) scenes.size() + count - 1) / count),
                     prev.getX() - 98, add.getY(), 82, 36, Justification::centredRight);
         g.setColour (Colours::white.withAlpha (0.12f));
@@ -433,7 +433,7 @@ void AmbientView::paint (Graphics& g)
                 g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.18f));
                 g.setColour (ui::orange);
                 auto number = String (selected + 1).paddedLeft ('0', 2);
-                g.drawText ((selected < count ? "AMBIENT OUT" : "GALERIE") + ui::U ("   /   ") + number,
+                g.drawText ((selected < count ? "AMBIENT OUT" : ui::translate ("GALERIE")) + ui::U ("   /   ") + number,
                             pad + 3, y, w - pad * 2, 20, Justification::centredLeft);
                 g.setFont (ui::font (43, true).withExtraKerningFactor (-0.028f));
                 g.setColour (Colours::white);
@@ -445,7 +445,7 @@ void AmbientView::paint (Graphics& g)
     {
         g.setColour (Colours::white);
         g.setFont (ui::font (14, true));
-        g.drawText ("Pegel", volume.getX() - 64, volume.getY(), 58, 44, Justification::centredRight);
+        g.drawText (ui::translate ("Pegel"), volume.getX() - 64, volume.getY(), 58, 44, Justification::centredRight);
         g.setFont (ui::mono (13.5f));
         g.drawText (ui::format ((float) volume.getValue(), "dB"), volume.getRight(), volume.getY(), 80, 44, Justification::centredRight);
     }
@@ -456,7 +456,7 @@ void AmbientView::paint (Graphics& g)
         g.fillRoundedRectangle (box.toFloat(), 22);
         g.setColour (Colours::white);
         g.setFont (ui::font (16, true));
-        g.drawText (drag ? ui::U ("Bild zur Galerie hinzufügen") : message, box, Justification::centred);
+        g.drawText (drag ? ui::translate ("Bild zur Galerie hinzufügen") : message, box, Justification::centred);
     }
 }
 

@@ -24,14 +24,14 @@ String ui::format (float value, const String& unit)
         return String (juce::roundToInt (value * 100.0f)) + " %";
 
     if (unit == "Hz" && std::abs (value) >= 1000.0f)
-        return String (value / 1000.0f, 2).replaceCharacter ('.', ',') + " kHz";
+        return String (value / 1000.0f, 2).replaceCharacter ('.', ui::language() == ui::Language::english ? '.' : ',') + " kHz";
 
     const float a = std::abs (value);
     if (unit == "s" && a < 1.0f)
         return String (juce::roundToInt (value * 1000.0f)) + " ms";
 
     const int decimals = unit == "st" ? 0 : (a < 10.0f ? 2 : (a < 100.0f ? 1 : 0));
-    const String number = decimals == 0 ? String (juce::roundToInt (value)) : String (value, decimals).replaceCharacter ('.', ',');
+    const String number = decimals == 0 ? String (juce::roundToInt (value)) : String (value, decimals).replaceCharacter ('.', ui::language() == ui::Language::english ? '.' : ',');
     return number + (unit.isEmpty() ? String() : " " + unit);
 }
 
@@ -194,8 +194,8 @@ void ParamBar::paintDial (Graphics& g)
 
     g.setColour (dragging || isMouseOver() ? ui::orangeText : ui::text);
     g.setFont (ui::font (large ? 15.5f : 13.0f, true));
-    g.drawText (label, area.withHeight (17), Justification::centred);
-    g.drawText (textFor ? textFor (value) : ui::format (value, unit),
+    g.drawText (ui::translate (label), area.withHeight (17), Justification::centred);
+    g.drawText (ui::translate (textFor ? textFor (value) : ui::format (value, unit)),
                 area.withTop (area.getBottom() - 17), Justification::centred);
 }
 
@@ -210,7 +210,7 @@ void ParamBar::paint (Graphics& g)
     const auto t = track();
     g.setColour (ui::text);
     g.setFont (ui::font (13.5f));
-    g.drawText (labelFor ? labelFor (value) : label, r.withWidth ((float) labelWidth), Justification::centredLeft, true);
+    g.drawText (ui::translate (labelFor ? labelFor (value) : label), r.withWidth ((float) labelWidth), Justification::centredLeft, true);
 
     const float n = param.convertTo0to1 (value);
     const float thumbX = t.getX() + n * t.getWidth();
@@ -231,7 +231,7 @@ void ParamBar::paint (Graphics& g)
     raised (g, thumb, d * 0.5f, 3.3f);
     g.setColour (dragging ? ui::orangeText : ui::text);
     g.setFont (ui::font (13.0f, true));
-    g.drawText (textFor ? textFor (value) : ui::format (value, unit), r.removeFromRight ((float) valueWidth - 3.0f), Justification::centredRight, false);
+    g.drawText (ui::translate (textFor ? textFor (value) : ui::format (value, unit)), r.removeFromRight ((float) valueWidth - 3.0f), Justification::centredRight, false);
 }
 
 void ParamBar::setFromX (float x)
@@ -354,10 +354,10 @@ void ChoicePills::paint (Graphics& g)
                 symbol.cubicTo (x + 4, y - 13, x + 8, y + 13, x + 12, y);
             }
             g.strokePath (symbol, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.drawText (items[i], c.withTrimmedLeft (18), Justification::centred, false);
+            g.drawText (ui::translate (items[i]), c.withTrimmedLeft (18), Justification::centred, false);
         }
         else
-            g.drawText (items[i], c, Justification::centred, false);
+            g.drawText (ui::translate (items[i]), c, Justification::centred, false);
     }
 }
 
@@ -440,14 +440,14 @@ ChoiceDrop::ChoiceDrop (juce::RangedAudioParameter& p, juce::StringArray names, 
 
 void ChoiceDrop::paint (Graphics& g)
 {
-    paintDropBox (g, getLocalBounds().toFloat(), items[juce::jlimit (0, items.size() - 1, index)], index > 0, colour);
+    paintDropBox (g, getLocalBounds().toFloat(), ui::translate (items[juce::jlimit (0, items.size() - 1, index)]), index > 0, colour);
 }
 
 void ChoiceDrop::mouseDown (const juce::MouseEvent&)
 {
     juce::PopupMenu menu;
     for (int i = 0; i < items.size(); ++i)
-        menu.addItem (i + 1, items[i], true, i == index);
+        menu.addItem (i + 1, ui::translate (items[i]), true, i == index);
     openDropMenu (*this, menuLook, std::move (menu), [this] (int id) { attach.setValueAsCompleteGesture ((float) (id - 1)); });
 }
 
@@ -489,7 +489,7 @@ void ActionDrop::show (const String& newText, bool isMarked)
 
 void ActionDrop::paint (Graphics& g)
 {
-    paintDropBox (g, getLocalBounds().toFloat(), text, marked, colour);
+    paintDropBox (g, getLocalBounds().toFloat(), localiseLabel ? ui::translate (text) : text, marked, colour);
 }
 
 void ActionDrop::mouseDown (const juce::MouseEvent&)
@@ -515,7 +515,7 @@ void TextKnob::paint (Graphics& g)
     else raised (g, r.reduced (3, 4), radius, 2.9f);
     g.setColour (down ? ui::orangeText : ui::text);
     g.setFont (ui::font (13.0f, true));
-    g.drawText (label, r, Justification::centred, false);
+    g.drawText (ui::translate (label), r, Justification::centred, false);
 }
 
 void TextKnob::mouseDown (const juce::MouseEvent&)
@@ -549,7 +549,7 @@ void TabPills::paint (Graphics& g)
         const auto c = Rectangle<float> ((float) i * w, 0.0f, w, (float) getHeight()).reduced (2.5f, 3);
         if (i == selected) illuminated (g, c);
         g.setColour (i == selected ? ui::ink : ui::text);
-        g.drawText (items[i], c, Justification::centred, false);
+        g.drawText (ui::translate (items[i]), c, Justification::centred, false);
     }
 }
 
@@ -720,10 +720,10 @@ void ResponseView::paint (Graphics& g)
     auto head = getLocalBounds().toFloat().withHeight (26.0f);
     g.setColour (ui::text);
     g.setFont (ui::font (17.0f, true));
-    g.drawText (showSpectrum ? "Frequenzgang" : ui::U ("Filter A · Frequenzgang"), head, Justification::centredLeft, false);
+    g.drawText (showSpectrum ? ui::translate ("Frequenzgang") : ui::translate ("Filter A · Frequenzgang"), head, Justification::centredLeft, false);
     g.setColour (ui::muted);
     g.setFont (ui::font (13.0f));
-    g.drawText (ui::U ("Gipfel ziehen · horizontal Cutoff, vertikal Resonanz"), head, Justification::centredRight, false);
+    g.drawText (ui::translate ("Gipfel ziehen · horizontal Cutoff, vertikal Resonanz"), head, Justification::centredRight, false);
 
     displayBackground (g, p);
     g.saveState();
@@ -1008,10 +1008,10 @@ void CircuitView::paint (Graphics& g)
     auto head = getLocalBounds().toFloat().withHeight (26.0f);
     g.setColour (ui::text);
     g.setFont (ui::font (17.0f, true));
-    g.drawText ("Schaltung", head, Justification::centredLeft, false);
+    g.drawText (ui::translate ("Schaltung"), head, Justification::centredLeft, false);
     g.setColour (ui::muted);
     g.setFont (ui::font (13.0f));
-    g.drawText (ui::U ("Stufe anklicken, um den Abgriff zu wählen"),
+    g.drawText (ui::translate ("Stufe anklicken, um den Abgriff zu wählen"),
                 head.withTrimmedLeft (102.0f), Justification::centredLeft, false);
 
     // Compounds
@@ -1035,7 +1035,7 @@ void CircuitView::paint (Graphics& g)
     g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre ({ tapX, midY }));
     g.fillEllipse (Rectangle<float> (8.0f, 8.0f).withCentre ({ retX, midY }));
 
-    const auto chipText = ui::U ("Rückkopplung ") + ui::format (res, "%");
+    const auto chipText = ui::translate ("Rückkopplung ") + ui::format (res, "%");
     auto chip = Rectangle<float> (150.0f, 26.0f).withCentre ({ 0.5f * (tapX + retX), railY });
     g.setColour (Colour (0xffffe0ca));
     g.fillRoundedRectangle (chip, 13.0f);
@@ -1055,7 +1055,7 @@ void CircuitView::paint (Graphics& g)
         g.setFont (ui::font (12.5f));
         g.drawText (sub, r.withTrimmedTop (22), Justification::centred, false);
     };
-    box (l.in, "IN", proc.isEffect() ? (inShownDb > -80 ? String (inShownDb) + " dB" : String ("still")) : String());
+    box (l.in, "IN", proc.isEffect() ? (inShownDb > -80 ? String (inShownDb) + " dB" : ui::translate ("still")) : String());
     box (l.drive, "Drive", ui::format (drive, "dB"));
     box (l.out, "OUT");
 
@@ -1073,15 +1073,15 @@ void CircuitView::paint (Graphics& g)
         auto inner = r.reduced (5, 6);
         g.setColour (ui::text);
         g.setFont (ui::font (14.0f, true));
-        g.drawText ("Stufe " + String (i + 1), inner.removeFromTop (17), Justification::centred, false);
+        g.drawText (ui::translate ("Stufe ") + String (i + 1), inner.removeFromTop (17), Justification::centred, false);
         g.setColour (tap ? ui::orangeText : ui::muted);
         g.setFont (ui::font (12.5f, tap));
-        g.drawText (String (6 * (i + 1)) + " dB" + (tap ? " Abgriff" : ""), inner.removeFromTop (17), Justification::centred, false);
+        g.drawText (String (6 * (i + 1)) + " dB" + (tap ? ui::translate (" Abgriff") : ""), inner.removeFromTop (17), Justification::centred, false);
         inner.removeFromTop (5);
         meter (g, inner.removeFromTop (7).reduced (6, 0), sat);
         g.setColour (ui::muted);
         g.setFont (ui::font (11.5f));
-        g.drawText (ui::U ("Sättigung ") + String (juce::roundToInt (100 * sat)) + " %",
+        g.drawText (ui::translate ("Sättigung ") + String (juce::roundToInt (100 * sat)) + " %",
                     inner, Justification::centredBottom, false);
     }
 }
@@ -1162,7 +1162,7 @@ void DroneLanes::paint (Graphics& g)
         g.setColour (lead == i ? ui::orangeText : ui::text);
         g.setFont (ui::font (13.0f, true));
         const auto top = r.withHeight (28.0f);
-        g.drawText (names[i], top.withWidth (60.0f), Justification::centredLeft, false);
+        g.drawText (ui::translate (names[i]), top.withWidth (60.0f), Justification::centredLeft, false);
 
         const int st = shown[(size_t) i];
         g.setColour (ui::muted);
@@ -1291,18 +1291,18 @@ void ReverbView::paint (Graphics& g)
     g.setColour (active ? ui::legend : ui::legend.withAlpha (0.82f));
     g.setFont (ui::mono (12.0f));
     static const char* intervals[] = { "+12", "+7", "+19", "-12" };
-    String info = shown.freeze ? String ("Halten: der Hall steht") : "Nachhallzeit " + ui::format (shown.decay, "s");
+    String info = shown.freeze ? ui::translate ("Halten: der Hall steht") : ui::translate ("Nachhallzeit ") + ui::format (shown.decay, "s");
     if (shown.shimmer > 0.0f && ! shown.freeze)
         info << "   Shimmer " << intervals[juce::jlimit (0, 3, shown.pitch)] << " st, " << ui::format (shown.shimmer, "%");
     if (! active)
-        info = ui::U ("Hall-Mix aus · unten rechts aufdrehen oder oben ein Preset wählen");
+        info = ui::translate ("Hall-Mix aus · unten rechts aufdrehen oder oben ein Preset wählen");
     g.drawText (info, p.reduced (10.0f, 6.0f).withHeight (16.0f), Justification::centredRight, false);
     g.restoreState();
 
     // reverb level
     g.setColour (ui::muted);
     g.setFont (ui::font (11.0f));
-    g.drawText ("Pegel des Halls", meterRow.removeFromLeft (100.0f), Justification::centredLeft, false);
+    g.drawText (ui::translate ("Pegel des Halls"), meterRow.removeFromLeft (100.0f), Justification::centredLeft, false);
     const auto barArea = meterRow.withSizeKeepingCentre (meterRow.getWidth(), 6.0f);
     const float db = juce::Decibels::gainToDecibels (level, -60.0f);
     meter (g, barArea, (db + 60.0f) / 60.0f);
@@ -1571,14 +1571,14 @@ void EqView::paint (Graphics& g)
     {
         const auto& b = shown.bands[(size_t) band];
         const int type = juce::jlimit (0, (int) Equalizer::numTypes - 1, b.type);
-        info << "Band " << (band + 1) << ": " << eqTypeNames[type] << "   " << ui::format (b.freq, "Hz");
+        info << "Band " << (band + 1) << ": " << ui::translate (eqTypeNames[type]) << "   " << ui::format (b.freq, "Hz");
         if (Equalizer::hasGain (type))
             info << "   " << (b.gainDb > 0.0f ? "+" : "") << ui::format (b.gainDb, "dB");
         info << "   Q " << ui::format (b.q, "");
     }
     else if (! active)
     {
-        info = "EQ ist aus";
+        info = ui::translate ("EQ ist aus");
     }
     g.setColour (active || band >= 0 ? ui::legend : ui::legend.withAlpha (0.82f));
     g.setFont (ui::mono (12.0f));
@@ -1616,16 +1616,16 @@ void CheckRow::paint (Graphics& g)
     const auto countArea = textArea.removeFromRight (files >= 0 ? 72.0f : 46.0f);
     g.setColour (on ? ui::text : ui::muted);
     g.setFont (ui::font (12.5f, true));
-    g.drawText (label, textArea.withHeight (textArea.getHeight() * 0.5f + 1.0f), Justification::bottomLeft, false);
+    g.drawText (ui::translate (label), textArea.withHeight (textArea.getHeight() * 0.5f + 1.0f), Justification::bottomLeft, false);
     g.setColour (ui::muted.withAlpha (on ? 1.0f : 0.6f));
     g.setFont (ui::font (11.0f));
-    g.drawText (detail, textArea.withTrimmedTop (textArea.getHeight() * 0.5f + 1.0f), Justification::topLeft, true);
+    g.drawText (ui::translate (detail), textArea.withTrimmedTop (textArea.getHeight() * 0.5f + 1.0f), Justification::topLeft, true);
 
     // Number of files in the folder of this category
     g.setFont (ui::mono (11.0f));
     g.setColour (count > 0 ? (on ? ui::tealText : ui::muted) : ui::muted.withAlpha (0.6f));
     const auto summary = files >= 0 ? String (count) + " / " + String (files)
-                                    : count > 0 ? String (count) : String ("leer");
+                                    : count > 0 ? String (count) : ui::translate ("leer");
     g.drawFittedText (summary, countArea.toNearestInt(), Justification::centredRight, 1);
 }
 
@@ -1701,7 +1701,7 @@ void FoundNow::paint (Graphics& g)
         {
             g.setColour (ui::muted.withAlpha (0.6f));
             g.setFont (ui::font (11.5f));
-            g.drawText ("Spur " + String (i + 1) + ui::U ("   ·   Audiodatei hier ablegen"), r.reduced (12.0f, 0.0f), Justification::centredLeft, false);
+            g.drawText (ui::translate ("Spur ") + String (i + 1) + ui::translate ("   ·   Audiodatei hier ablegen"), r.reduced (12.0f, 0.0f), Justification::centredLeft, false);
             continue;
         }
 
@@ -1714,9 +1714,9 @@ void FoundNow::paint (Graphics& g)
         g.setColour (ui::tealText);
         g.setFont (ui::font (11.0f, true));
         g.drawText (String (i + 1) + "    " + topf, textArea.removeFromLeft (136.0f), Justification::centredLeft, true);
-        String credit = line.info.author;
+        String credit = line.info.author == "eigene Datei" ? ui::translate ("eigene Datei") : line.info.author;
         if (line.info.license.isNotEmpty())
-            credit << ", " << line.info.license;
+            credit << ", " << ui::translate (line.info.license);
         g.setColour (ui::muted);
         g.setFont (ui::font (11.0f));
         g.drawText (credit, textArea.removeFromRight (125.0f), Justification::centredRight, true);
@@ -1799,13 +1799,25 @@ int matchingLabPreset (FilterlaborProcessor& proc)
 void FilterlaborEditor::updateLabPreset()
 {
     const int i = matchingLabPreset (proc);
-    labPresets.show (i >= 0 ? ui::U (labNames[i]) : "Eigener Klang", i > 0);
+    labPresets.show (i >= 0 ? ui::translate (labNames[i]) : ui::translate ("Eigener Klang"), i > 0);
 }
 
 FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     : AudioProcessorEditor (p), proc (p), response (p, spectrum), circuit (p), lanes (p), reverbView (p), foundNow (p), eqView (p, spectrum),
       filterEnvelope (p, "f", ui::orange), ampEnvelope (p, "a", ui::mint)
 {
+    ui::loadLanguage();
+    addAndMakeVisible (languageButton);
+    languageButton.onClick = [this]
+    {
+        const auto next = ui::language() == ui::Language::english ? ui::Language::german : ui::Language::english;
+        const bool saved = ui::saveLanguage (next);
+        refreshLanguage();
+        if (! saved)
+            languageButton.setTooltip (next == ui::Language::english ? "Language could not be saved."
+                                                                     : "Sprache konnte nicht gespeichert werden.");
+    };
+    presets.localiseLabel = false;
     addAndMakeVisible (ambientButton);
     ambientButton.setTooltip (ui::U ("Ambient-Modus mit Galerie und Vollbild öffnen"));
     ambientButton.onClick = [this] { setAmbient (true); };
@@ -1831,7 +1843,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     {
         const int match = matchingLabPreset (proc);
         for (int i = 0; i < (int) std::size (labNames); ++i)
-            menu.addItem (i + 1, ui::U (labNames[i]), true, i == match);
+            menu.addItem (i + 1, ui::translate (labNames[i]), true, i == match);
     };
     labPresets.onChoose = [this] (int id)
     {
@@ -1861,29 +1873,29 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const auto current = proc.userDronePreset();
         const int choice = proc.dronePresetChoice();
 
-        menu.addItem (1, factory[0], true, current.isEmpty() && choice == 0);
+        menu.addItem (1, ui::translate (factory[0]), true, current.isEmpty() && choice == 0);
         // One submenu per group: the table is too long for a single list
-        menu.addSectionHeader ("Werkspresets");
+        menu.addSectionHeader (ui::translate ("Werkspresets"));
         for (const auto& group : dronePresets::groups)
         {
             juce::PopupMenu inner;
             for (int i = group.first; i <= group.last && i < factory.size(); ++i)
                 inner.addItem (i + 1, factory[i], true, current.isEmpty() && choice == i);
-            menu.addSubMenu (ui::U (group.name), inner, true, nullptr, current.isEmpty() && choice >= group.first && choice <= group.last);
+            menu.addSubMenu (ui::translate (group.name), inner, true, nullptr, current.isEmpty() && choice >= group.first && choice <= group.last);
         }
 
-        menu.addSectionHeader ("Eigene Presets");
+        menu.addSectionHeader (ui::translate ("Eigene Presets"));
         menuUserPresets = FilterlaborProcessor::userDronePresetNames();
         for (int i = 0; i < menuUserPresets.size(); ++i)
             menu.addItem (firstUserId + i, menuUserPresets[i], true, menuUserPresets[i] == current);
         if (menuUserPresets.isEmpty())
-            menu.addItem (firstUserId - 1, ui::U ("noch keine, anlegen mit \"Speichern\""), false, false);
+            menu.addItem (firstUserId - 1, ui::translate ("noch keine, anlegen mit \"Speichern\""), false, false);
 
         menuDeleteName = current;
         if (current.isNotEmpty())
         {
             menu.addSeparator();
-            menu.addItem (deleteId, ui::U ("Löschen (in den Papierkorb): ") + current);
+            menu.addItem (deleteId, ui::translate ("Löschen (in den Papierkorb): ") + current);
         }
     };
     presets.onChoose = [this] (int id)
@@ -1917,7 +1929,6 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     presetName.setFont (ui::font (12.5f, true));
     presetName.setIndents (10, 6);
     presetName.setInputRestrictions (48);
-    presetName.setTextToShowWhenEmpty ("Name des Presets", ui::muted);
     presetName.setColour (juce::TextEditor::backgroundColourId, ui::ground);
     presetName.setColour (juce::TextEditor::textColourId, ui::text);
     presetName.setColour (juce::TextEditor::highlightColourId, ui::cyan.withAlpha (0.35f));
@@ -2022,7 +2033,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     midiLoad.onClick = [this]
     {
         static juce::File lastFolder = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
-        midiChooser = std::make_unique<juce::FileChooser> (ui::U ("MIDI-Datei für die eigene Fuge wählen"), lastFolder, "*.mid;*.midi");
+        midiChooser = std::make_unique<juce::FileChooser> (ui::translate ("MIDI-Datei für die eigene Fuge wählen"), lastFolder, "*.mid;*.midi");
         midiChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this] (const juce::FileChooser& chooser)
                                   {
@@ -2096,7 +2107,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const auto names = FilterlaborProcessor::reverbPresetNames();
         const int match = proc.matchingReverbPreset();
         for (int i = 0; i < names.size(); ++i)
-            menu.addItem (i + 1, names[i], true, i == match);
+            menu.addItem (i + 1, i == 0 ? ui::translate (names[i]) : names[i], true, i == match);
     };
     hallPresets.onChoose = [this] (int id)
     {
@@ -2165,13 +2176,13 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
             const bool fixed = state.fixed.category >= 0;
             menuToken = proc.foundMixer.tokenNow[i].load();
             menuSound = fixed ? state.fixed : proc.foundLibrary.info (menuToken);
-            menu.addItem (1, fixed ? ui::U ("Fixierung lösen") : "Fixieren", ! state.empty && menuSound.category >= 0);
-            menu.addItem (2, ui::U ("Ersetzen aus Bibliothek …"));
-            menu.addItem (3, ui::U ("Datei importieren …"));
-            menu.addItem (4, state.empty ? "Zufall aktivieren" : ui::U ("Weiter zum nächsten Klang"));
-            menu.addItem (5, "Von Spur entfernen", ! state.empty);
+            menu.addItem (1, fixed ? ui::translate ("Fixierung lösen") : ui::translate ("Fixieren"), ! state.empty && menuSound.category >= 0);
+            menu.addItem (2, ui::translate ("Ersetzen aus Bibliothek …"));
+            menu.addItem (3, ui::translate ("Datei importieren …"));
+            menu.addItem (4, state.empty ? ui::translate ("Zufall aktivieren") : ui::translate ("Weiter zum nächsten Klang"));
+            menu.addItem (5, ui::translate ("Von Spur entfernen"), ! state.empty);
             menu.addSeparator();
-            menu.addItem (6, ui::U ("Aus Bibliothek löschen …"), ! state.empty && menuSound.category >= 0);
+            menu.addItem (6, ui::translate ("Aus Bibliothek löschen …"), ! state.empty && menuSound.category >= 0);
         };
         foundNow.actions[i].onChoose = [this, i] (int id) {
             auto& lib = proc.foundLibrary;
@@ -2185,7 +2196,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
             }
             else if (id == 3)
             {
-                sampleChooser = std::make_unique<juce::FileChooser> ("Aufnahme importieren", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+                sampleChooser = std::make_unique<juce::FileChooser> (ui::translate ("Aufnahme importieren"), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
                 sampleChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                     [this, i] (const juce::FileChooser& f) { if (f.getResult().existsAsFile()) importSound (i, f.getResult()); });
             }
@@ -2202,9 +2213,9 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     foundTarget.setTooltip (ui::U ("Ziel pro Ordner für Zufallsdownloads. Einzelne Aufnahmen kannst du immer laden."));
     foundTarget.onBuildMenu = [this] (juce::PopupMenu& m) {
         const int current = proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget);
-        m.addSectionHeader (ui::U ("Zufallsauswahl je Ordner"));
+        m.addSectionHeader (ui::translate ("Zufallsauswahl je Ordner"));
         for (int n : { 50, 100, 250, 500, 0 })
-            m.addItem (n + 1, n ? "Bis " + juce::String (n) : "Ohne Limit", true, n == current);
+            m.addItem (n + 1, n ? ui::translate ("Bis ") + juce::String (n) : ui::translate ("Ohne Limit"), true, n == current);
     };
     foundTarget.onChoose = [this] (int id) {
         proc.apvts.state.setProperty ("foundBatchTarget", id - 1, nullptr);
@@ -2260,7 +2271,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const auto names = FilterlaborProcessor::eqPresetNames();
         const int match = proc.matchingEqPreset();
         for (int i = 0; i < names.size(); ++i)
-            menu.addItem (i + 1, names[i], true, i == match);
+            menu.addItem (i + 1, i == 0 ? ui::translate (names[i]) : names[i], true, i == match);
     };
     eqPresets.onChoose = [this] (int id)
     {
@@ -2340,6 +2351,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
 
     juce::Component::addAndMakeVisible (canvas);
     canvas.setBounds (0, 0, designW, designH);
+    refreshLanguage();
     showTab (tab);
 
     // Retractable at the bottom right corner and through the host, with fixed aspect ratio.
@@ -2436,8 +2448,26 @@ void FilterlaborEditor::showTab (int newTab)
     repaint();
 }
 
+void FilterlaborEditor::refreshLanguage()
+{
+    displayedLanguage = ui::language();
+    const bool english = displayedLanguage == ui::Language::english;
+    languageButton.setLabel (english ? "EN" : "DE");
+    languageButton.setTooltip (english ? "Language: English / Deutsch" : "Sprache: Deutsch / English");
+    presetName.setTextToShowWhenEmpty (ui::translate ("Name des Presets"), ui::muted);
+    browser.refreshLanguage();
+    if (tab == 0) updateLabPreset();
+    if (tab == 1) updatePresetState();
+    if (tab == 2) updateHallPreset();
+    if (tab == 3) updateFoundState();
+    if (tab == 4) { eqPresetShown = -2; updateEqState(); }
+    repaint();
+    if (ambient) ambient->repaint();
+}
+
 void FilterlaborEditor::timerCallback()
 {
+    if (displayedLanguage != ui::language()) refreshLanguage();
     if (proc.foundLibrary.importReady.exchange (false)) enableSamples();
     if (ambientActive) return;
     if (noteTicks == 1) stopPreview();
@@ -2599,27 +2629,27 @@ void FilterlaborEditor::updateFoundState()
         fixed += command.load() > 0;
         empty += command.load() == -1;
     }
-    if (empty == 3) hint = ui::U ("Alle Spuren leer. Ziehe eine Datei auf eine Spur.");
+    if (empty == 3) hint = ui::translate ("Alle Spuren leer. Ziehe eine Datei auf eine Spur.");
     else if (fixed > 0)
-        hint = ! on ? ui::U ("Fundklänge sind aus.") : linked && parameter (proc, "droneOn").getValue() < 0.5f
-            ? ui::U ("Starte die Drone für die fixierten Aufnahmen.") : String (fixed) + ui::U (" von 3 Spuren fixiert");
+        hint = ! on ? ui::translate ("Fundklänge sind aus.") : linked && parameter (proc, "droneOn").getValue() < 0.5f
+            ? ui::translate ("Starte die Drone für die fixierten Aufnahmen.") : String (fixed) + ui::translate (" von 3 Spuren fixiert");
     else if (total == 0)
-        hint = ui::U ("Noch keine Klänge im Ordner. Quellen auswählen und Klänge laden.");
+        hint = ui::translate ("Noch keine Klänge im Ordner. Quellen auswählen und Klänge laden.");
     else if (checked == 0)
-        hint = ui::U ("Keine Quelle ausgewählt.");
+        hint = ui::translate ("Keine Quelle ausgewählt.");
     else if (usable == 0)
-        hint = ui::U ("Die gewählten Quellen sind leer. Bitte Klänge laden.");
+        hint = ui::translate ("Die gewählten Quellen sind leer. Bitte Klänge laden.");
     else if (! on)
-        hint = ui::U ("Fundklänge sind aus. ") + String (usable) + ui::U (" Klänge liegen bereit.");
+        hint = ui::translate ("Fundklänge sind aus. ") + String (usable) + ui::translate (" Klänge liegen bereit.");
     else if (linked && parameter (proc, "droneOn").getValue() < 0.5f)
-        hint = ui::U ("Starte die Drone, um die Aufnahmen zu hören.");
+        hint = ui::translate ("Starte die Drone, um die Aufnahmen zu hören.");
     else
-        hint = String (usable) + (linked ? ui::U (" CC0-Aufnahmen · mit Drone gekoppelt") : ui::U (" Aufnahmen ausgewählt · freie Wiedergabe"));
+        hint = String (usable) + (linked ? ui::translate (" CC0-Aufnahmen · mit Drone gekoppelt") : ui::translate (" Aufnahmen ausgewählt · freie Wiedergabe"));
 
     const auto status = lib.status();
     const int batchTarget = proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget);
-    foundTarget.show (batchTarget > 0 ? "Bis " + juce::String (batchTarget) : "Ohne Limit", false);
-    foundLoad.setLabel (lib.busy() ? "Abbrechen" : ui::U ("Zufallsauswahl laden"));
+    foundTarget.show (batchTarget > 0 ? ui::translate ("Bis ") + juce::String (batchTarget) : ui::translate ("Ohne Limit"), false);
+    foundLoad.setLabel (lib.busy() ? ui::translate ("Abbrechen") : ui::translate ("Zufallsauswahl laden"));
     if (hint != foundHint || status != foundStatus)
     {
         foundHint = hint;
@@ -2634,7 +2664,7 @@ void FilterlaborEditor::updateEqState()
     if (const int match = proc.matchingEqPreset(); match != eqPresetShown)
     {
         eqPresetShown = match;
-        eqPresets.show (ui::U ("EQ · ") + (match >= 0 ? FilterlaborProcessor::eqPresetNames()[match] : String ("Eigene Kurve")), match > 0);
+        eqPresets.show (ui::U ("EQ · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? FilterlaborProcessor::eqPresetNames()[match] : ui::translate ("Eigene Kurve")), match > 0);
     }
 
     // Only offer regulators that evaluate this type of filter.
@@ -2740,7 +2770,7 @@ void FilterlaborEditor::filesDropped (const juce::StringArray& files, int x, int
 void FilterlaborEditor::updateHallPreset()
 {
     const int match = proc.matchingReverbPreset();
-    hallPresets.show (ui::U ("Hall · ") + (match >= 0 ? FilterlaborProcessor::reverbPresetNames()[match] : String ("Eigener Raum")), match > 0);
+    hallPresets.show (ui::translate ("Hall · ") + (match == 0 ? ui::translate ("Grundeinstellung") : match > 0 ? FilterlaborProcessor::reverbPresetNames()[match] : ui::translate ("Eigener Raum")), match > 0);
 }
 
 void FilterlaborEditor::updateBinauralState()
@@ -2771,7 +2801,8 @@ void FilterlaborEditor::updateBinauralState()
 void FilterlaborEditor::updatePresetState()
 {
     // Star = adjusted since loading
-    presets.show (proc.dronePresetName() + (proc.dronePresetChanged() ? " *" : ""),
+    const bool isDefault = proc.userDronePreset().isEmpty() && proc.dronePresetChoice() == 0;
+    presets.show ((isDefault ? ui::translate ("Grundeinstellung") : proc.dronePresetName()) + (proc.dronePresetChanged() ? " *" : ""),
                   proc.userDronePreset().isNotEmpty() || proc.dronePresetChoice() > 0);
 }
 
@@ -2782,13 +2813,13 @@ void FilterlaborEditor::beginPresetNaming()
     presetName.setColour (juce::TextEditor::outlineColourId, ui::cyan);
     presetName.setColour (juce::TextEditor::focusedOutlineColourId, ui::cyan);
     const auto current = proc.userDronePreset();
-    presetName.setText (current.isNotEmpty() ? current : String ("Mein Drone"), false);
+    presetName.setText (current.isNotEmpty() ? current : ui::translate ("Mein Drone"), false);
     presets.setVisible (false);
     presetName.setVisible (true);
     presetName.grabKeyboardFocus();
     presetName.selectAll();
     presetSave.setLabel ("OK");
-    presetReset.setLabel ("Abbruch");
+    presetReset.setLabel (ui::translate ("Abbruch"));
 }
 
 void FilterlaborEditor::endPresetNaming (bool save)
@@ -2802,7 +2833,7 @@ void FilterlaborEditor::endPresetNaming (bool save)
         // an own preset may not be called like a factory preset, otherwise the name is double in the list
         auto name = FilterlaborProcessor::legalDronePresetName (presetName.getText());
         if (FilterlaborProcessor::dronePresetNames().contains (name))
-            name << " (eigen)";
+            name << ui::translate (" (eigen)");
         if (! proc.saveUserDronePreset (name))
         {
             // empty name or file could not be written: field remains open, red border
@@ -2875,11 +2906,11 @@ void FilterlaborEditor::layout()
     auto addPanel = [this] (Rectangle<int> r, const char* title) { panels.push_back ({ r, ui::U (title) }); return r; };
 
     // Heading
-    tabs.setBounds (186, 22, 288, 34);
-    playDrone.setBounds (484, 20, 84, 38);
-    playNote.setBounds (569, 20, 70, 38);
-    ambientButton.setBounds (642, 20, 86, 38);
-    const Rectangle<int> selection = tab == 0 ? Rectangle<int> (734, 22, 148, 34) : Rectangle<int> (734, 22, 336, 34);
+    tabs.setBounds (186, 22, 268, 34);
+    playDrone.setBounds (458, 20, 80, 38);
+    playNote.setBounds (539, 20, 65, 38);
+    ambientButton.setBounds (606, 20, 80, 38);
+    const Rectangle<int> selection = tab == 0 ? Rectangle<int> (690, 22, 148, 34) : Rectangle<int> (690, 22, 332, 34);
     presets.setBounds (selection);
     presetName.setBounds (selection);
     labPresets.setBounds (selection);
@@ -2887,7 +2918,8 @@ void FilterlaborEditor::layout()
     eqPresets.setBounds (selection);
     foundOpen.setBounds (selection.withTrimmedLeft (146));
     labReset.setBounds (14, 786, 134, 38);
-    solver->setBounds (890, 22, 180, 34);
+    solver->setBounds (842, 22, 180, 34);
+    languageButton.setBounds (1026, 20, 48, 38);
     solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
 
     // In the case of sound sources, the frequency response makes room for the ongoing recordings.
@@ -3194,7 +3226,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         g.setColour (ui::muted);
         g.setFont (ui::font (13.5f));
         if (tab == 0 && ! solver->isVisible())
-            g.drawText (ui::U ("Linear · 1 Durchlauf"), solver->getBounds(), Justification::centred, false);
+            g.drawText (ui::translate ("Linear · 1 Durchlauf"), solver->getBounds(), Justification::centred, false);
     }
 
     for (const auto& p : panels)
@@ -3205,7 +3237,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         {
             g.setColour (ui::text);
             g.setFont (ui::font (17.0f, true).withExtraKerningFactor (-0.02f));
-            g.drawText (p.title, p.area.reduced (14, 0).withHeight (35), Justification::centredLeft, false);
+            g.drawText (ui::translate (p.title), p.area.reduced (14, 0).withHeight (35), Justification::centredLeft, false);
         }
     }
 
@@ -3213,7 +3245,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
     {
         g.setColour (ui::muted);
         g.setFont (ui::font (13.0f));
-        g.drawText (ui::U ("Noten spielen mit A S D F G H J K      ·      Umschalt für Feineinstellung      ·      Doppelklick für Standardwert"),
+        g.drawText (ui::translate ("Noten spielen mit A S D F G H J K      ·      Umschalt für Feineinstellung      ·      Doppelklick für Standardwert"),
                     Rectangle<int> (160, 786, 885, 38), Justification::centredLeft);
     }
 
@@ -3222,7 +3254,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         g.setColour (guardHold > 0 ? ui::orangeText : ui::muted);
         g.setFont (ui::font (12.0f));
         const String peakText = outShown > 0.001f ? ui::format (juce::Decibels::gainToDecibels (outShown), "dB") : ui::U ("–∞ dB");
-        g.drawText ((guardHold > 0 ? "Schutz " : "Spitze ") + peakText, outMeterArea, Justification::centredRight, false);
+        g.drawText ((guardHold > 0 ? ui::translate ("Schutz ") : ui::translate ("Spitze ")) + peakText, outMeterArea, Justification::centredRight, false);
     }
 
     // Indication of how severely the Fat stage is just limited
@@ -3231,22 +3263,22 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         const auto barArea = m.removeFromRight (50.0f).withSizeKeepingCentre (50.0f, 6.0f);
         g.setColour (ui::muted);
         g.setFont (ui::font (11.0f));
-        g.drawText ("Begrenzer", m.withTrimmedRight (8.0f), Justification::centredRight, false);
+        g.drawText (ui::translate ("Begrenzer"), m.withTrimmedRight (8.0f), Justification::centredRight, false);
         meter (g, barArea, fatShown);
     }
 
     g.setColour (ui::muted);
     g.setFont (ui::font (12.5f));
     for (const auto& c : captions)
-        g.drawText (c.second, c.first, Justification::centredLeft, false);
+        g.drawText (ui::translate (c.second), c.first, Justification::centredLeft, false);
 
     if (tab == 3)
     {
         g.setColour (ui::muted);
         g.setFont (ui::font (12.5f));
         const bool linked = parameter (proc, "foundLink").getValue() > 0.5f;
-        const auto note = soundPage == 0 ? (linked ? "CC0-Auswahl / Dateien" : "Dateien pro Quelle")
-                        : soundPage == 1 ? "15 s Vorschau" : "Pro Spur und Aufnahme";
+        const auto note = soundPage == 0 ? (linked ? ui::translate ("CC0-Auswahl / Dateien") : ui::translate ("Dateien pro Quelle"))
+                        : soundPage == 1 ? ui::translate ("15 s Vorschau") : ui::translate ("Pro Spur und Aufnahme");
         g.drawText (note, foundNowCaption, Justification::centredRight, true);
         if (soundPage == 2)
             for (int i = 0; i < 3; ++i)
@@ -3259,7 +3291,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
                 const auto info = choice.fixed.category >= 0 ? choice.fixed : proc.foundLibrary.info (token);
                 g.setColour (ui::tealText);
                 g.setFont (ui::font (14.0f, true));
-                auto name = "Spur " + String (i + 1);
+                auto name = ui::translate ("Spur ") + String (i + 1);
                 int category = info.category;
                 const auto mask = found::channelMask (proc.foundCategoryMask(), linked, i);
                 if (choice.empty) category = -1;
@@ -3277,10 +3309,10 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         if (foundStatus.isNotEmpty())
             g.drawFittedText (foundStatus, t.removeFromTop (42), Justification::topLeft, 3);
         g.setColour (ui::muted);
-        auto help = soundPage == 0 ? "Die Haken bestimmen, aus welchen Ordnern Filterlabor die Aufnahmen wählt. Die Zufallsauswahl lädt bis zu drei neue OGG-Dateien je Quelle."
-                  : soundPage == 1 ? "Laden speichert die Freesound-Vorschau als OGG. Wähle danach unter Spur, wo sie spielen soll. Manuell fixierte Dateien spielen unabhängig von der CC0-Auswahl."
-                  : "Low Cut senkt den Bass ab, High Cut die Höhen. Hall schickt die Spur in den gemeinsamen Hall.\n\nZufall variiert Pegel, Höhen und Hall bei jedem neuen Ausschnitt. Die Regler bleiben auf ihrer Spur.";
-        g.drawFittedText (ui::U (help), t, Justification::topLeft, 12, 1.0f);
+        auto help = soundPage == 0 ? ui::translate ("Die Haken bestimmen, aus welchen Ordnern Filterlabor die Aufnahmen wählt. Die Zufallsauswahl lädt bis zu drei neue OGG-Dateien je Quelle.")
+                  : soundPage == 1 ? ui::translate ("Laden speichert die Freesound-Vorschau als OGG. Wähle danach unter Spur, wo sie spielen soll. Manuell fixierte Dateien spielen unabhängig von der CC0-Auswahl.")
+                  : ui::translate ("Low Cut senkt den Bass ab, High Cut die Höhen. Hall schickt die Spur in den gemeinsamen Hall.\n\nZufall variiert Pegel, Höhen und Hall bei jedem neuen Ausschnitt. Die Regler bleiben auf ihrer Spur.");
+        g.drawFittedText (help, t, Justification::topLeft, 12, 1.0f);
     }
 
     // above the layers: explanation, or in binaural beat the two frequencies
@@ -3290,8 +3322,8 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         {
             const double carrier = DroneEngine::binauralCarrierHz (binauralRootShown);
             g.setColour (ui::tealText);
-            auto hertz = [] (double f) { return String (f, 1).replaceCharacter ('.', ',') + " Hz"; };
-            g.drawText (ui::U ("Kopfhörer · L ") + hertz (carrier - 0.5 * binauralShown)
+            auto hertz = [] (double f) { return String (f, 1).replaceCharacter ('.', ui::language() == ui::Language::english ? '.' : ',') + " Hz"; };
+            g.drawText (ui::translate ("Kopfhörer · L ") + hertz (carrier - 0.5 * binauralShown)
                             + "   R " + hertz (carrier + 0.5 * binauralShown)
                             + ui::U ("   ·   ") + ui::format (binauralShown, "Hz") + " (" + DroneEngine::binauralBand (binauralShown) + ")",
                         laneCaptionArea, Justification::centredLeft, false);
@@ -3299,23 +3331,23 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         }
         else if (ensembleShown)
         {
-            g.drawText (fugueShown > 0 ? ui::U ("Fuge gibt die Töne vor · Orange zeigt die führende Stimme")
-                                       : ui::U ("Orange zeigt die stärkste der drei oberen Stimmen"),
+            g.drawText (fugueShown > 0 ? ui::translate ("Fuge gibt die Töne vor · Orange zeigt die führende Stimme")
+                                       : ui::translate ("Orange zeigt die stärkste der drei oberen Stimmen"),
                         laneCaptionArea, Justification::centredLeft, false);
         }
         else if (thinShown >= 0.0f)
         {
-            g.drawText (thinShown > 0.0f ? ui::U ("Entflechten: senkt reibende Teiltöne gerade um bis zu ") + ui::format (thinShown, "dB") + " ab."
-                                         : ui::U ("Entflechten: gerade reibt nichts, was sich absenken ließe."),
+            g.drawText (thinShown > 0.0f ? ui::translate ("Entflechten: senkt reibende Teiltöne gerade um bis zu ") + ui::format (thinShown, "dB") + ui::translate (" ab.")
+                                         : ui::translate ("Entflechten: gerade reibt nichts, was sich absenken ließe."),
                         laneCaptionArea, Justification::centredLeft, false);
         }
         else
         {
-            g.drawText (ui::U ("Pegel, Tongenerator und Verlauf je Schicht"), laneCaptionArea, Justification::centredLeft, false);
+            g.drawText (ui::translate ("Pegel, Tongenerator und Verlauf je Schicht"), laneCaptionArea, Justification::centredLeft, false);
         }
     }
 
-    // which tone of the fugue theme is currently running, after loading a MIDI file the message about
+    // Show the current fugue note or a temporary MIDI import message.
     if (tab == 1)
     {
         const bool own = fugueShown == bach::userChoice;
@@ -3331,13 +3363,13 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         {
             g.setColour (ui::orangeText);
             g.setFont (ui::font (11.5f));
-            g.drawText (ui::U ("keine MIDI-Datei geladen: \"MIDI ...\" drücken"), fugueInfoArea, Justification::centredRight, true);
+            g.drawText (ui::translate ("keine MIDI-Datei geladen: \"MIDI ...\" drücken"), fugueInfoArea, Justification::centredRight, true);
         }
         else if (count > 0)
         {
             g.setColour (fugueNoteShown > 0 ? ui::tealText : ui::muted);
             g.setFont (ui::mono (11.5f));
-            g.drawText (fugueNoteShown > 0 ? "Ton " + String (fugueNoteShown) + " von " + String (count) : ui::U ("Drone starten"),
+            g.drawText (fugueNoteShown > 0 ? ui::translate ("Ton ") + String (fugueNoteShown) + ui::translate (" von ") + String (count) : ui::translate ("Drone starten"),
                         fugueInfoArea, Justification::centredRight, false);
         }
     }
@@ -3350,25 +3382,25 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
                 g.setColour (ui::muted);
                 g.setFont (ui::font (12.5f));
                 const int type = eqTypeShown[i];
-                const char* hint = type == Equalizer::off ? "Filtertyp wählen, um das Band zu aktivieren"
-                                 : type == Equalizer::notch ? "Q bestimmt die Breite der Kerbe"
-                                 : type == Equalizer::bandPass ? "Q bestimmt die Breite des Durchlassbands"
-                                 : "Flankensteilheit · 12 dB pro Oktave";
-                g.drawText (ui::U (hint), eqGain[i]->getBounds(), Justification::centredLeft);
+                const auto hint = type == Equalizer::off ? ui::translate ("Filtertyp wählen, um das Band zu aktivieren")
+                                 : type == Equalizer::notch ? ui::translate ("Q bestimmt die Breite der Kerbe")
+                                 : type == Equalizer::bandPass ? ui::translate ("Q bestimmt die Breite des Durchlassbands")
+                                 : ui::translate ("Flankensteilheit · 12 dB pro Oktave");
+                g.drawText (hint, eqGain[i]->getBounds(), Justification::centredLeft);
             }
         auto key = eqView.getBounds().translated (0, -37).withHeight (37).withTrimmedLeft (102);
         g.setFont (ui::font (12.5f));
         g.setColour (ui::muted);
-        g.drawText (ui::U ("Punkte ziehen für Frequenz und Gain · Mausrad für Q"), key, Justification::centredLeft);
+        g.drawText (ui::translate ("Punkte ziehen für Frequenz und Gain · Mausrad für Q"), key, Justification::centredLeft);
         g.setFont (ui::font (12.5f, true));
         const auto outputKey = key.removeFromRight (126);
         g.setColour (ui::orangeText);
-        g.drawText (ui::U ("●  EQ-Kurve"), key, Justification::centredRight);
+        g.drawText (ui::translate ("●  EQ-Kurve"), key, Justification::centredRight);
         g.setColour (ui::tealText);
-        g.drawText (ui::U ("●  Live-Ausgang"), outputKey, Justification::centredRight);
+        g.drawText (ui::translate ("●  Live-Ausgang"), outputKey, Justification::centredRight);
         g.setColour (ui::muted);
         g.setFont (ui::font (11.5f));
-        g.drawFittedText (ui::U ("Der EQ wirkt nach dem Hall. Das Spektrum zeigt den Ausgang nach Gain und Schutz."),
+        g.drawFittedText (ui::translate ("Der EQ wirkt nach dem Hall. Das Spektrum zeigt den Ausgang nach Gain und Schutz."),
                           eqTextArea, Justification::topLeft, 3, 1.0f);
     }
 }
@@ -3430,15 +3462,15 @@ void FilterlaborEditor::importSound (int slot, const juce::File& file)
 void FilterlaborEditor::confirmTrash (const juce::File& file)
 {
     auto options = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon)
-        .withTitle (ui::U ("Aus Bibliothek löschen?"))
-        .withMessage (file.getFileName() + ui::U (" in den Papierkorb verschieben? Auch andere Projekte können diese Aufnahme verwenden."))
-        .withButton ("Abbrechen", 0).withButton ("In den Papierkorb", 1).withAssociatedComponent (this);
+        .withTitle (ui::translate ("Aus Bibliothek löschen?"))
+        .withMessage ((ui::language() == ui::Language::english ? String ("Move ") : String()) + file.getFileName() + ui::translate (" in den Papierkorb verschieben? Auch andere Projekte können diese Aufnahme verwenden."))
+        .withButton (ui::translate ("Abbrechen"), 0).withButton (ui::translate ("In den Papierkorb"), 1).withAssociatedComponent (this);
     trashDialog = juce::AlertWindow::showScopedAsync (options,
         [safe = juce::Component::SafePointer<FilterlaborEditor> (this), file] (int result) {
             if (! safe || result != 1) return;
             if (! safe->proc.foundLibrary.trash (file))
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Filterlabor",
-                    ui::U ("Datei fehlt, ist geschützt oder die Bibliothek ist gerade beschäftigt."), "OK", safe);
+                    ui::translate ("Datei fehlt, ist geschützt oder die Bibliothek ist gerade beschäftigt."), "OK", safe);
             safe->proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
             safe->canvas.repaint();
         });

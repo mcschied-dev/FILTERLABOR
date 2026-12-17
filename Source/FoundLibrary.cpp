@@ -1,3 +1,4 @@
+#include "UiLanguage.h"
 #include "FoundLibrary.h"
 #include <set>
 
@@ -245,11 +246,11 @@ private:
         for (int c = 0; c < found::numCategories; ++c)
             if (job.file.getParentDirectory() == categoryFolder (c)) job.category = c;
         const auto dir = categoryFolder (job.category);
-        if (! dir.createDirectory().wasOk()) { owner.setStatus ("Importordner fehlt."); return; }
+        if (! dir.createDirectory().wasOk()) { owner.setStatus (ui::translate ("Importordner fehlt.")); return; }
         std::unique_ptr<found::Sample> test (decode ({ job.file, {}, {}, {} }, job.category, true));
         if (! test)
         {
-            owner.setStatus (U ("Import fehlgeschlagen. Prüfe Format und Länge (mindestens 1 s)."));
+            owner.setStatus (ui::translate ("Import fehlgeschlagen. Prüfe Format und Länge (mindestens 1 s)."));
             return;
         }
         test.reset();
@@ -260,7 +261,7 @@ private:
             file = dir.getNonexistentChildFile (file.getFileNameWithoutExtension(), file.getFileExtension());
             juce::TemporaryFile temp (file);
             if (! job.file.copyFileTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
-            { owner.setStatus ("Kopieren fehlgeschlagen."); return; }
+            { owner.setStatus (ui::translate ("Kopieren fehlgeschlagen.")); return; }
         }
         Info info { file.getFileNameWithoutExtension(), "Eigene Datei", {}, job.category, file };
         if (! copy)
@@ -274,7 +275,7 @@ private:
         {
             owner.assign (slot, info);
             owner.importReady.store (true);
-            owner.setStatus ("Importiert in " + juce::String (found::categories[job.category].label));
+            owner.setStatus (ui::translate ("Importiert in ") + juce::String (found::categories[job.category].label));
         }
     }
 
@@ -305,7 +306,7 @@ private:
             else
             {
                 failed[slot] = command;
-                owner.setStatus (U ("Datei fehlt oder ist unlesbar: ") + info.file.getFileName());
+                owner.setStatus (ui::translate ("Datei fehlt oder ist unlesbar: ") + info.file.getFileName());
             }
             return;
         }
@@ -447,7 +448,7 @@ private:
     {
         const auto key = FoundLibrary::keyFile().loadFileAsString().trim();
         if (key.isEmpty())
-            return U ("Kein Schlüssel: die Datei ") + FoundLibrary::keyFile().getFileName() + " fehlt im Ordner Filterlabor.";
+            return ui::translate ("Kein Schlüssel: die Datei ") + FoundLibrary::keyFile().getFileName() + ui::translate (" fehlt im Ordner Filterlabor.");
 
         // --- 1. search for each category and select what should be loaded ---
         std::vector<Job> jobs;
@@ -461,7 +462,7 @@ private:
             const auto& cat = found::categories[(size_t) c];
             const auto dir = FoundLibrary::categoryFolder (c);
             if (! dir.createDirectory().wasOk())
-                return "Der Ordner " + dir.getFullPathName() + U (" lässt sich nicht anlegen.");
+                return ui::translate ("Der Ordner ") + dir.getFullPathName() + ui::translate (" lässt sich nicht anlegen.");
 
             int have = 0;
             for (const auto& f : dir.findChildFiles (juce::File::findFiles, false))
@@ -470,11 +471,11 @@ private:
             const int wanted = batchSize (have, perCategory, batchTarget);
             if (wanted == 0)
             {
-                notes.add (juce::String (cat.label) + ": Zufallsziel erreicht (" + juce::String (have) + ")");
+                notes.add (juce::String (cat.label) + ui::translate (": Zufallsziel erreicht (") + juce::String (have) + ")");
                 continue;
             }
 
-            owner.setStatus (juce::String ("Suche: ") + cat.label);
+            owner.setStatus (ui::translate ("Suche: ") + cat.label);
             int status = 0;
             auto result = search (key, cat.query, 1, status);
             if (const auto problem = problemText (status, result); problem.isNotEmpty())
@@ -495,7 +496,7 @@ private:
                 hits = *list;
             if (hits.isEmpty())
             {
-                notes.add (juce::String (cat.label) + ": keine Treffer mit dieser Lizenz");
+                notes.add (juce::String (cat.label) + ui::translate (": keine Treffer mit dieser Lizenz"));
                 continue;
             }
 
@@ -520,7 +521,7 @@ private:
                 ++chosen;
             }
             if (chosen == 0)
-                notes.add (juce::String (cat.label) + ": nichts Neues gefunden");
+                notes.add (juce::String (cat.label) + ui::translate (": nichts Neues gefunden"));
         }
 
         // --- 2. load, four files at once: freesound.org throttles each connection to around 90 kB/s ---
@@ -557,13 +558,13 @@ private:
                     perTopf[(size_t) job.category].fetch_add (1);
                     owner.requestScan();
                 }
-                owner.setStatus (U ("Lädt: ") + juce::String (done.fetch_add (1) + 1) + " von " + juce::String (total) + " fertig");
+                owner.setStatus (ui::translate ("Lädt: ") + juce::String (done.fetch_add (1) + 1) + ui::translate (" von ") + juce::String (total) + ui::translate (" fertig"));
             }
         };
 
         if (total > 0 && ! threadShouldExit())
         {
-            owner.setStatus (U ("Lädt: 0 von ") + juce::String (total) + " fertig");
+            owner.setStatus (ui::translate ("Lädt: 0 von ") + juce::String (total) + ui::translate (" fertig"));
             juce::ThreadPool pool (juce::jmin (4, total));
             for (int i = 0; i < juce::jmin (4, total); ++i)
                 pool.addJob ([&worker] { worker(); });
@@ -578,11 +579,11 @@ private:
             if (n.load() > 0)
                 ++categoriesDone;
 
-        juce::String text = threadShouldExit() ? juce::String ("Abgebrochen. ") : juce::String ("Fertig. ");
-        text << added.load() << (added.load() == 1 ? U (" neuer Klang") : U (" neue Klänge")) << " in " << categoriesDone
-             << (categoriesDone == 1 ? U (" Topf.") : U (" Töpfen."));
+        juce::String text = threadShouldExit() ? ui::translate ("Abgebrochen. ") : ui::translate ("Fertig. ");
+        text << added.load() << (added.load() == 1 ? ui::translate (" neuer Klang") : ui::translate (" neue Klänge")) << " in " << categoriesDone
+             << (categoriesDone == 1 ? ui::translate (" Topf.") : ui::translate (" Töpfen."));
         if (added.load() < total && ! threadShouldExit())
-            text << " " << (total - added.load()) << " fehlgeschlagen.";
+            text << " " << (total - added.load()) << ui::translate (" fehlgeschlagen.");
         if (! notes.isEmpty())
             text << " " << notes.joinIntoString (", ") << ".";
         return text;
@@ -622,12 +623,12 @@ private:
         if (status == 200 && result.isObject())
             return {};
         if (status == 401 || status == 403)
-            return U ("Freesound nimmt den Schlüssel nicht an (HTTP ") + juce::String (status) + ").";
+            return ui::translate ("Freesound nimmt den Schlüssel nicht an (HTTP ") + juce::String (status) + ").";
         if (status == 429)
-            return U ("Freesound meldet: Limit erreicht (60 Anfragen je Minute, 2000 je Tag). Später noch einmal versuchen.");
+            return ui::translate ("Freesound meldet: Limit erreicht (60 Anfragen je Minute, 2000 je Tag). Später noch einmal versuchen.");
         if (status == 0)
-            return "Keine Verbindung zu freesound.org.";
-        return "Freesound antwortet mit HTTP " + juce::String (status) + ".";
+            return ui::translate ("Keine Verbindung zu freesound.org.");
+        return ui::translate ("Freesound antwortet mit HTTP ") + juce::String (status) + ".";
     }
 
     bool download (const juce::String& address, const juce::File& target)
@@ -739,12 +740,12 @@ bool FoundLibrary::fetch (unsigned mask, int license, int perCategory, int targe
     fetcher.reset();                                    // Clean up the previous worker once it has finished.
     if ((mask & 0xfffu) == 0u)
     {
-        setStatus ("Kein Topf angehakt.");
+        setStatus (ui::translate ("Kein Topf angehakt."));
         fetching.store (false);
         return false;
     }
 
-    setStatus ("Verbinde mit freesound.org");
+    setStatus (ui::translate ("Verbinde mit freesound.org"));
     fetcher = std::make_unique<Fetcher> (*this, mask, license, juce::jlimit (1, 10, perCategory));
     fetcher->batchTarget = target;
     fetcher->startThread (juce::Thread::Priority::low);
@@ -791,7 +792,7 @@ bool FoundLibrary::browse (int category, const juce::String& query, int license,
         hits.clear();
         ++resultVersion;
     }
-    setStatus (online ? "Suche auf Freesound ..." : "Lese Bibliothek ...");
+    setStatus (online ? ui::translate ("Suche auf Freesound ...") : ui::translate ("Lese Bibliothek ..."));
     fetcher = std::make_unique<Fetcher> (*this, 0, license, 0);
     fetcher->task = online ? Fetcher::searchOnline : Fetcher::searchLocal;
     fetcher->category = category;
@@ -809,12 +810,12 @@ bool FoundLibrary::selectHit (int index, bool save, int license)
     if (! hit.local && license != anyLicense && hit.info.license != "CC0"
         && (license != cc0AndAttribution || ! hit.info.license.startsWith ("CC BY ")))
     {
-        setStatus (U ("Lizenzwahl geändert. Bitte suche erneut."));
+        setStatus (ui::translate ("Lizenzwahl geändert. Bitte suche erneut."));
         fetching.store (false);
         return false;
     }
     if (! save) preview.stop();
-    setStatus (save ? "Speichere Aufnahme ..." : U ("Lade Hörprobe ..."));
+    setStatus (save ? ui::translate ("Speichere Aufnahme ...") : ui::translate ("Lade Hörprobe ..."));
     fetcher = std::make_unique<Fetcher> (*this, 0, license, 0);
     fetcher->task = save ? Fetcher::saveHit : Fetcher::listen;
     fetcher->ticket = preview.ticket();
@@ -853,7 +854,7 @@ juce::String FoundLibrary::Fetcher::browserWork()
         else
         {
             const auto key = keyFile().loadFileAsString().trim();
-            if (key.isEmpty()) return U ("Zum Suchen fehlt freesound.key im Filterlabor-Ordner.");
+            if (key.isEmpty()) return ui::translate ("Zum Suchen fehlt freesound.key im Filterlabor-Ordner.");
             int status = 0;
             const auto data = search (key, query.isEmpty() ? juce::String (found::categories[category].query) : query, 1, status);
             if (auto error = problemText (status, data); error.isNotEmpty()) return error;
@@ -871,41 +872,41 @@ juce::String FoundLibrary::Fetcher::browserWork()
                                       file, hit, local, local && favourites (file.getParentDirectory()).contains (file.getFileName()) });
                 }
         }
-        if (threadShouldExit()) return "Abgebrochen.";
+        if (threadShouldExit()) return ui::translate ("Abgebrochen.");
         const juce::ScopedLock lock (owner.textLock);
         owner.hits = std::move (list);
         ++owner.resultVersion;
-        return juce::String ((int) owner.hits.size()) + (task == searchOnline ? " Treffer auf Freesound." : " lokale Aufnahmen.");
+        return juce::String ((int) owner.hits.size()) + (task == searchOnline ? ui::translate (" Treffer auf Freesound.") : ui::translate (" lokale Aufnahmen."));
     }
 
     auto file = selected.file;
     const auto dir = file.getParentDirectory();
     if (task == saveHit)
     {
-        if (file.existsAsFile()) return "Bereits gespeichert.";
-        if (! dir.createDirectory().wasOk()) return "Zielordner nicht erreichbar.";
+        if (file.existsAsFile()) return ui::translate ("Bereits gespeichert.");
+        if (! dir.createDirectory().wasOk()) return ui::translate ("Zielordner nicht erreichbar.");
         if (savedSounds().contains (selected.meta["id"].toString()))
-            return U ("Bereits gespeichert. Bitte Suche aktualisieren.");
+            return ui::translate ("Bereits gespeichert. Bitte Suche aktualisieren.");
     }
 
     juce::TemporaryFile temp (".ogg");
     if (! file.existsAsFile())
     {
         const auto url = selected.meta["previews"]["preview-hq-ogg"].toString();
-        if (selected.local || ! url.startsWith ("https://")) return "Aufnahme fehlt.";
-        if (! download (url, temp.getFile())) return threadShouldExit() ? "Abgebrochen." : "OGG konnte nicht geladen werden.";
+        if (selected.local || ! url.startsWith ("https://")) return ui::translate ("Aufnahme fehlt.");
+        if (! download (url, temp.getFile())) return threadShouldExit() ? ui::translate ("Abgebrochen.") : ui::translate ("OGG konnte nicht geladen werden.");
         file = temp.getFile();
     }
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (! reader || reader->lengthInSamples <= 0 || reader->sampleRate < 8000 || reader->sampleRate > 192000)
-        return "Kein lesbares Audio.";
-    if (threadShouldExit()) return "Abgebrochen.";
+        return ui::translate ("Kein lesbares Audio.");
+    if (threadShouldExit()) return ui::translate ("Abgebrochen.");
     if (task == saveHit)
     {
         reader.reset();
-        if (selected.file.existsAsFile() || ! file.copyFileTo (selected.file)) return "Speichern fehlgeschlagen.";
+        if (selected.file.existsAsFile() || ! file.copyFileTo (selected.file)) return ui::translate ("Speichern fehlgeschlagen.");
         auto meta = readMeta (dir);
         auto* entry = new juce::DynamicObject();
         for (auto key : { "id", "name", "username", "license", "url", "duration" }) entry->setProperty (key, selected.meta[key]);
@@ -915,29 +916,29 @@ juce::String FoundLibrary::Fetcher::browserWork()
         if (! dir.getChildFile (metaName).replaceWithText (juce::JSON::toString (juce::var (meta))))
         {
             selected.file.deleteFile();
-            return "Quellennachweis konnte nicht gespeichert werden.";
+            return ui::translate ("Quellennachweis konnte nicht gespeichert werden.");
         }
         writeCredits();
         const juce::ScopedLock lock (owner.textLock);
         for (auto& h : owner.hits) if (h.file == selected.file) h.local = true;
         ++owner.resultVersion;
-        return juce::String ("Gespeichert in ") + found::categories[selected.info.category].label + ".";
+        return ui::translate ("Gespeichert in ") + found::categories[selected.info.category].label + ".";
     }
 
     const int n = (int) std::min (reader->lengthInSamples, (juce::int64) (15.0 * reader->sampleRate));
     const int channels = reader->numChannels > 1 ? 2 : 1;
     juce::AudioBuffer<float> data (channels, n);
-    if (! reader->read (&data, 0, n, 0, true, channels == 2)) return "Lesefehler.";
+    if (! reader->read (&data, 0, n, 0, true, channels == 2)) return ui::translate ("Lesefehler.");
     const float peak = data.getMagnitude (0, n);
-    if (! std::isfinite (peak) || peak < 0.00001f) return "Die Aufnahme beginnt mit Stille.";
+    if (! std::isfinite (peak) || peak < 0.00001f) return ui::translate ("Die Aufnahme beginnt mit Stille.");
     auto sample = std::make_unique<found::Sample>();
     sample->sampleRate = reader->sampleRate;
     sample->gain = std::min (0.32f / peak, 0.075f / std::max (0.0025f, data.getRMSLevel (0, 0, n)));
     sample->left.assign (data.getReadPointer (0), data.getReadPointer (0) + n);
     if (channels == 2) sample->right.assign (data.getReadPointer (1), data.getReadPointer (1) + n);
-    if (ticket != owner.preview.ticket() || threadShouldExit()) return "Vorschau beendet.";
+    if (ticket != owner.preview.ticket() || threadShouldExit()) return ui::translate ("Vorschau beendet.");
     owner.preview.offer (std::move (sample), ticket);
-    return U ("Hörprobe · ") + selected.info.name;
+    return ui::translate ("Hörprobe · ") + selected.info.name;
 }
 
 FoundLibrary::Selection FoundLibrary::selection (int slot) const
@@ -969,7 +970,7 @@ void FoundLibrary::importFile (int slot, const juce::File& file, int category)
     if (! isAudioFile (file)) return;
     const juce::ScopedLock lock (textLock);
     imports[slot] = { file, category, imports[slot].serial + 1 };
-    statusText = U ("Import läuft …");
+    statusText = ui::translate ("Import läuft …");
 }
 
 bool FoundLibrary::setFavourite (const juce::File& file, bool enabled)
@@ -985,7 +986,7 @@ bool FoundLibrary::setFavourite (const juce::File& file, bool enabled)
     for (const auto& name : stars) names.add (name);
     if (! favouriteList (dir).replaceWithText (juce::JSON::toString (juce::var (names))))
     {
-        setStatus ("Favoriten konnten nicht gespeichert werden.");
+        setStatus (ui::translate ("Favoriten konnten nicht gespeichert werden."));
         return false;
     }
     const juce::ScopedLock lock (textLock);
@@ -1022,7 +1023,7 @@ bool FoundLibrary::trash (const juce::File& file)
     ++resultVersion;
     ++localRevision;
     requestScan();
-    statusText = "In den Papierkorb verschoben.";
+    statusText = ui::translate ("In den Papierkorb verschoben.");
     return true;
 }
 

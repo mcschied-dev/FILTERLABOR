@@ -5,6 +5,11 @@
 class SampleBrowser final : public juce::Component
 {
 public:
+    void refreshLanguage()
+    {
+        query.setTextToShowWhenEmpty (ui::translate ("Suchbegriff oder Kategorie verwenden"), ui::muted);
+    }
+
     explicit SampleBrowser (FilterlaborProcessor& processor) : proc (processor), library (proc.foundLibrary)
     {
         addAndMakeVisible (category);
@@ -13,7 +18,7 @@ public:
         addAndMakeVisible (search);
         addAndMakeVisible (back);
         addAndMakeVisible (forward);
-        query.setTextToShowWhenEmpty (ui::U ("Suchbegriff oder Kategorie verwenden"), ui::muted);
+
         query.setColour (juce::TextEditor::backgroundColourId, ui::ground);
         query.setColour (juce::TextEditor::textColourId, ui::text);
         query.setColour (juce::TextEditor::outlineColourId, ui::line);
@@ -51,11 +56,11 @@ public:
                 if (index >= hits.size()) return;
                 chosen = hits[index];
                 for (int i = 0; i < 3; ++i)
-                    m.addItem (i + 1, "Auf Spur " + juce::String (i + 1) + " fixieren", true, target == i);
+                    m.addItem (i + 1, ui::translate ("Auf Spur ") + juce::String (i + 1) + ui::translate (" fixieren"), true, target == i);
                 m.addSeparator();
-                m.addItem (5, chosen.favourite ? "Aus Favoriten entfernen" : "Als Favorit markieren");
+                m.addItem (5, chosen.favourite ? ui::translate ("Aus Favoriten entfernen") : ui::translate ("Als Favorit markieren"));
                 m.addSeparator();
-                m.addItem (4, ui::U ("Aus Bibliothek löschen …"));
+                m.addItem (4, ui::translate ("Aus Bibliothek löschen …"));
             };
             action.onChoose = [this] (int id) {
                 if (! chosen.file.existsAsFile()) return;
@@ -162,13 +167,13 @@ public:
     {
         g.setColour (ui::muted);
         g.setFont (ui::font (12.0f));
-        g.drawText (target >= 0 ? "Spur " + juce::String (target + 1) + " ersetzen" : online ? ui::U ("Zielordner für Downloads") : ui::U ("Lokaler Ordner"),
+        g.drawText (target >= 0 ? ui::translate ("Spur ") + juce::String (target + 1) + ui::translate (" ersetzen") : online ? ui::translate ("Zielordner für Downloads") : ui::translate ("Lokaler Ordner"),
                     510, 0, getWidth() - 510, 34, juce::Justification::centredRight);
         if (hits.empty())
         {
-            auto text = waiting ? ui::U ("Suche läuft …") : online && ! searched ? ui::U ("Suchbegriff eingeben oder direkt nach der gewählten Kategorie suchen.")
-                      : favouritesOnly ? ui::U ("Keine Favoriten gefunden. Unter Lokal → Spur kannst du Aufnahmen markieren.")
-                      : ui::U ("Keine Treffer. Prüfe die Kategorie und den Suchbegriff.");
+            auto text = waiting ? ui::translate ("Suche läuft …") : online && ! searched ? ui::translate ("Suchbegriff eingeben oder direkt nach der gewählten Kategorie suchen.")
+                      : favouritesOnly ? ui::translate ("Keine Favoriten gefunden. Unter Lokal → Spur kannst du Aufnahmen markieren.")
+                      : ui::translate ("Keine Treffer. Prüfe die Kategorie und den Suchbegriff.");
             g.drawFittedText (text, getLocalBounds().reduced (40, 100), juce::Justification::centred, 2);
             return;
         }
@@ -184,9 +189,9 @@ public:
             g.setColour (ui::text);
             g.setFont (ui::font (14.0f, true));
             g.drawText ((hit.favourite ? ui::U ("★  ") : juce::String()) + hit.info.name, textArea.removeFromTop (24), juce::Justification::centredLeft, true);
-            auto info = hit.info.author;
+            auto info = hit.info.author == "eigene Datei" ? ui::translate ("eigene Datei") : hit.info.author;
             if (online && hit.local) info = ui::U (found::categories[hit.info.category].label) + ui::U ("   ·   ") + info;
-            if (hit.info.license.isNotEmpty()) info += ui::U ("   ·   ") + hit.info.license;
+            if (hit.info.license.isNotEmpty()) info += ui::U ("   ·   ") + ui::translate (hit.info.license);
             if ((double) hit.meta["duration"] > 0.0) info += ui::U ("   ·   ") + juce::String (juce::roundToInt ((double) hit.meta["duration"])) + " s";
             g.setColour (ui::muted);
             g.setFont (ui::font (12.0f));
@@ -194,7 +199,7 @@ public:
 
         }
         g.drawText (juce::String (page * pageSize + 1) + ui::U (" – ") + juce::String (std::min ((int) hits.size(), (page + 1) * pageSize))
-                    + " von " + juce::String ((int) hits.size()), getLocalBounds().removeFromBottom (36), juce::Justification::centred);
+                    + ui::translate (" von ") + juce::String ((int) hits.size()), getLocalBounds().removeFromBottom (36), juce::Justification::centred);
     }
 
 private:

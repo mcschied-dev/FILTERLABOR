@@ -658,7 +658,7 @@ int main()
                 bytes += f.getSize();
             }
             const auto credits = FoundLibrary::creditsFile().loadFileAsString();
-            check (started && ! second && ! lib.busy() && oggs == 6 && lib.status().startsWith ("Fertig"),
+            check (started && ! second && ! lib.busy() && oggs == 6 && lib.status().startsWith ("Done."),
                    "Freesound: 3 Toepfe, je 2 Klaenge mit CC0 geladen (" + juce::String (oggs) + " Dateien, " + juce::String (bytes / 1024) + " kB), ein zweiter Lauf waehrenddessen wird abgelehnt");
             check (credits.contains ("freesound.org/people/") && credits.contains ("Lizenz CC0") && ! credits.contains ("Lizenz CC BY"),
                    "Quellen.txt nennt Urheber, Lizenz und Adresse (" + juce::String (juce::StringArray::fromLines (credits).size()) + " Zeilen)");
@@ -683,11 +683,11 @@ int main()
             FoundLibrary::setKeyFile (badKey);
             lib.fetch (1u << 5, FoundLibrary::onlyCc0, 1);
             waitDone();
-            check (lib.status().contains ("nimmt den Schl") && lib.count (5) == 0, "falscher Schluessel: \"" + lib.status() + "\"");
+            check (lib.status().contains ("rejected the API key") && lib.count (5) == 0, "falscher Schluessel: \"" + lib.status() + "\"");
             FoundLibrary::setKeyFile (temp.getChildFile ("gibt-es-nicht.key"));
             lib.fetch (1u << 5, FoundLibrary::onlyCc0, 1);
             waitDone();
-            check (lib.status().startsWith ("Kein Schl"), "fehlender Schluessel: \"" + lib.status() + "\"");
+            check (lib.status().startsWith ("Missing API key"), "fehlender Schluessel: \"" + lib.status() + "\"");
             FoundLibrary::setKeyFile ({});
         }
         temp.deleteRecursively();
@@ -825,7 +825,7 @@ int main()
             }
             juce::String whyEmpty;
             const bool emptyOk = a.proc.loadMidiFugue (silent, whyEmpty);
-            check (! brokenOk && ! missingOk && ! emptyOk && why.isNotEmpty() && whyMissing.isNotEmpty() && whyEmpty.startsWith ("Keine Noten")
+            check (! brokenOk && ! missingOk && ! emptyOk && why.isNotEmpty() && whyMissing.isNotEmpty() && whyEmpty.startsWith ("No notes in")
                        && a.proc.midiFugueInfo().notes == 16,
                    "unlesbare, fehlende und leere Datei werden abgelehnt (\"" + why + "\", \"" + whyEmpty + "\"), die bisherige Fuge bleibt");
 
@@ -974,7 +974,7 @@ int main()
         const double rate = 48000.0;
         auto dbOf = [] (double v) { return juce::Decibels::gainToDecibels (v, -200.0); };
 
-        // renders blocks and collects links, optionally via processBlockBypassed
+        // Renders blocks and collects the left channel, optionally via processBlockBypassed
         auto run = [] (FilterlaborProcessor& proc, int block, int blocks, bool bypassed, const juce::MidiBuffer& first,
                        std::vector<float>& left, const std::function<float (long, int)>& input = {}, long* position = nullptr)
         {

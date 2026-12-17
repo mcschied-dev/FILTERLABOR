@@ -1,3 +1,4 @@
+#include "UiLanguage.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -1189,7 +1190,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         juce::FileInputStream in (file);
         if (! in.openedOk() || in.getTotalLength() > 16 * 1024 * 1024 || ! midi.readFrom (in))
         {
-            message = juce::String::fromUTF8 ("Keine lesbare MIDI-Datei: ") + file.getFileName();
+            message = ui::translate ("Keine lesbare MIDI-Datei: ") + file.getFileName();
             return false;
         }
     }
@@ -1231,7 +1232,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
     auto* fugue = bach::fromNotes (std::move (notes), shown.toStdString());
     if (fugue == nullptr)
     {
-        message = juce::String::fromUTF8 ("Keine Noten in ") + file.getFileName();
+        message = ui::translate ("Keine Noten in ") + file.getFileName();
         return false;
     }
     if (seconds <= 0.0)
@@ -1261,8 +1262,10 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
     set ("droneFugue", (float) bach::userChoice);
     set ("droneFugueCycle", juce::jlimit (8.0f, 600.0f, (float) seconds));
 
-    message = info.key + ", " + juce::String (info.notes) + juce::String::fromUTF8 (" Töne, ") + juce::String (info.chords) + " Akkorde"
-            + (info.truncated ? juce::String::fromUTF8 (" (zu lang, am Ende gekürzt)") : juce::String());
+    const auto displayKey = ui::language() == ui::Language::english
+        ? info.key.replace ("-Dur", " major").replace ("-Moll", " minor") : info.key;
+    message = displayKey + ", " + juce::String (info.notes) + ui::translate (" Töne, ") + juce::String (info.chords) + ui::translate (" Akkorde")
+            + (info.truncated ? ui::translate (" (zu lang, am Ende gekürzt)") : juce::String());
     return true;
 }
 

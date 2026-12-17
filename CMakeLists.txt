@@ -142,7 +142,11 @@ target_include_directories(regler PRIVATE Source)
 
 # All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test)
+set_source_files_properties(Source/UiLanguage.cpp PROPERTIES
+    COMPILE_DEFINITIONS "FILTERLABOR_UI_PREVIEW=$<STREQUAL:$<TARGET_PROPERTY:NAME>,ui_preview>")
+add_test(NAME language_test COMMAND ui_preview)
+set_tests_properties(language_test PROPERTIES ENVIRONMENT "FL_LANGUAGE_TEST=1")
+add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test ui_preview)
 foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
@@ -172,6 +176,6 @@ juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData
     Assets/Ambient/nachtschicht.png
     Assets/Ambient/morgennebel.png)
 foreach(target Filterlabor FilterlaborFX processor_test ui_preview)
-    target_sources(${target} PRIVATE Source/AmbientView.cpp)
+    target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp)
     target_link_libraries(${target} PRIVATE AmbientImages)
 endforeach()

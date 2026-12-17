@@ -2,7 +2,7 @@
 
 Filterlabor is a synthesizer, a stereo effect and a playground for slowly changing ambient music. Play a note and listen to a nonlinear ladder filter, or let five voices drift around a shared harmony for an hour. Three tracks of field recordings can bring in rain, radio static or the sound of a room.
 
-**Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural-Pegel** to blend them into the drone. Values below 0.5 Hz switch the pair off.
+**Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural level** (Binaural-Pegel) to blend them into the drone. Values below 0.5 Hz switch the pair off.
 
 **[Download Alpha 2 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
@@ -10,22 +10,22 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 ## Your first soundscape
 
-1. Open **Filterlabor.app** and start with the output low. The interface is currently in German.
+1. Open **Filterlabor.app** and start with the output low. Source builds start in English. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions. The Alpha 2 downloads still use the German interface.
 2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.
-3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Dichte** for more overlap or increase **Wechsel** for slower changes. **Halten** holds the harmony while pitch and tone keep moving.
+3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Density** (Dichte) for more overlap or increase **Transition** (Wechsel) for slower changes. **Hold** (Halten) holds the harmony while pitch and tone keep moving.
 4. Open **Ambient** for the matching landscape. Double-click the picture for full screen, press **Esc** to leave full screen and choose **Studio** to return to the controls.
 
 ![Treibende Küste in Ambient mode](docs/bilder/ambient.png)
 
 ## Ambient gallery
 
-Alpha 2 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Galerie** and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
+Alpha 2 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
 
 ![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie.png)
 
-- **Bewegung** toggles motion in the single-image view. Look for rain on the windows in *Regenposten*, flickering monitors in *Signalraum* and slowly pulsing beacons in *Antennenfeld*. The camera stays still and the project remembers the switch.
-- **Bild halten** keeps the same scene when changing presets.
-- **Diashow** changes scenes every minute with eight-second crossfades.
+- **Motion** (Bewegung) toggles motion in the single-image view. Look for rain on the windows in *Regenposten*, flickering monitors in *Signalraum* and slowly pulsing beacons in *Antennenfeld*. The camera stays still and the project remembers the switch.
+- **Hold image** (Bild halten) keeps the same scene when changing presets.
+- **Slideshow** (Diashow) changes scenes every minute with eight-second crossfades.
 - Drop a JPEG or PNG onto the view to add a personal image. Imported pictures stay still.
 
 The built-in scenes use original AI-generated stills. Filterlabor draws lighting and weather effects locally while you listen. No image service or account is required.
@@ -61,15 +61,15 @@ This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Appl
 
 - **Lab** — Play the oscillators through a four-times oversampled voice with a nonlinear transistor ladder. Try changing the filter slope from 6 to 24 dB/octave, then listen to how drive and saturation interact with resonance.
 - **Drone** — Start with one of 195 factory presets in 16 groups. Choose a generator for each layer, from a swarm to a choir or singing bowl. Try a built-in fugue theme or import a MIDI file to guide the voices.
-- **Klänge** — Blend three recordings with the synth. Each track has level, low cut, high cut, reverb send and random variation.
-- **Hall** — Shape the space with reverb, shimmer and freeze.
+- **Sounds** (Klänge) — Blend three recordings with the synth. Each track has level, low cut, high cut, reverb send and random variation.
+- **Reverb** (Hall) — Shape the space with reverb, shimmer and freeze.
 - **EQ** — Watch the live spectrum as you adjust four bands.
 
 ![Lab filter controls](docs/bilder/lab-studio.png)
 
 ## Add field recordings
 
-Drag up to three audio files from Finder onto the tracks in **Klänge**. The first file goes to the target track. Use the track menu to pin, replace or clear a recording. Clearing a track leaves the library copy available. Back up your library when moving a session to another machine.
+Drag up to three audio files from Finder onto the tracks in **Sounds** (Klänge). The first file goes to the target track. Use the track menu to pin, replace or clear a recording. Clearing a track leaves the library copy available. Back up your library when moving a session to another machine.
 
 ![Field recording mixer](docs/bilder/klang-mixer.png)
 
@@ -79,7 +79,7 @@ The download contains no field recordings. To use the optional online browser, p
 ~/Library/Application Support/Filterlabor/freesound.key
 ```
 
-In **Klänge → Browser**, choose a category, search with **Suchen**, preview with **Vorhören** and save with **Laden**. The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
+In **Sounds → Browser** (Klänge → Browser), choose a category, search with **Search** (Suchen), preview with **Preview** (Vorhören) and save with **Download** (Laden). The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
 
 Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. Alpha 2 adds the following library controls.
 

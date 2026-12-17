@@ -139,6 +139,29 @@ int main (int argc, char** argv)
     render (80, ! droneTab);
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
     auto* e = dynamic_cast<FilterlaborEditor*> (ed.get());
+    if (std::getenv ("FL_LANGUAGE_TEST"))
+    {
+        if (ui::language() != ui::Language::english || ui::translate ("Klänge") != "Sounds"
+            || ui::format (1240, "Hz") != "1.24 kHz" || ! e->playNote.getTooltip().startsWith ("Play")) return 1;
+
+        for (int page = 0; page < 5; ++page)
+        {
+            e->showTab (page);
+            const auto before = proc.apvts.copyState();
+            e->languageButton.onClick();
+            ui::loadLanguage();
+            if (ui::language() != ui::Language::german || ui::translate ("Hall") != "Hall"
+                || ui::format (1240, "Hz") != "1,24 kHz" || ! e->playNote.getTooltip().startsWith ("Spielt")) return 2;
+            if (page == 1 && ! e->presets.text.startsWith ("Grundeinstellung")) return 3;
+            e->languageButton.onClick();
+            ui::loadLanguage();
+            if (ui::language() != ui::Language::english || e->tab != page
+                || ! before.isEquivalentTo (proc.apvts.copyState())) return 4;
+            if (page == 1 && ! e->presets.text.startsWith ("Default")) return 5;
+        }
+        return 0;
+    }
+    if (std::getenv ("FL_GERMAN")) e->languageButton.onClick();
     if (const char* midiPath = std::getenv ("FL_MIDI"))
     {
         // own fugue as via the button "MIDI ...": the same path that the file selection takes at the end
