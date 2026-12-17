@@ -10,16 +10,16 @@ struct ReverbParams
     float mix = 0.0f;               // 0 = off (signal passes unchanged), 1 = reverb only
     int   mode = 1;                 // Reverb: Mode
     float decay = 6.0f;             // Reverberation time in seconds (down 60 dB at low and medium frequencies)
-    float size = 1.0f;              // Size: factor on all maturities
+    float size = 1.0f;              // Scale all delay times
     float preDelayMs = 20.0f;
     float diffusion = 0.7f;         // How much the input is blurred
-    float dampHz = 6000.0f;         // Higher altitudes above it will disappear faster
-    float lowCutHz = 80.0f;         // Depths below it fade faster
-    float mod = 0.3f;               // Movement of the runtimes (takes the metallic to the reverb)
+    float dampHz = 6000.0f;         // High frequencies above this cutoff decay faster
+    float lowCutHz = 80.0f;         // Low frequencies below this cutoff decay faster
+    float mod = 0.3f;               // Modulate delay times to reduce metallic ringing
     float width = 1.0f;             // Stereo width of the reverb
-    float shimmer = 0.0f;           // Proportion of feedback that returns offset in tonne marriage
+    float shimmer = 0.0f;           // Pitch-shifted fraction of the feedback
     int   pitch = 0;                // Reverb: Pitch
-    bool  freeze = false;           // Hold: the reverb stops, new input no longer comes in
+    bool  freeze = false;           // Freeze the tail and block new input
 };
 
 /**
@@ -94,7 +94,7 @@ public:
     static constexpr float maxDiffusion = 0.85f;        // Maximum input all-pass coefficient
 
     /**
-        Reverberation time at a frequency resulting from amplification and damping per revolution (means over
+        Reverberation time at a frequency resulting from amplification and damping per round trip (means over
         the lines).
     */
     static double decayAt (const ReverbParams& p, double hz, double sampleRate) noexcept
@@ -108,8 +108,8 @@ public:
         const double b = 1.0 - std::exp (-6.283185307179586 * (double) clampF (p.lowCutHz, 5.0f, 2000.0f) / sampleRate);
         const double w = 6.283185307179586 * hz / sampleRate;
         auto denominator = [w] (double c) { return std::sqrt (1.0 + (1.0 - c) * (1.0 - c) - 2.0 * (1.0 - c) * std::cos (w)); };
-        const double low  = a / denominator (a);                                               // Low-pass filter of the altitude damping
-        const double high = (1.0 - b) * 2.0 * std::fabs (std::sin (0.5 * w)) / denominator (b);    // High-pass filter of the depth attenuation
+        const double low  = a / denominator (a);                                               // Low-pass filter of the high-frequency damping
+        const double high = (1.0 - b) * 2.0 * std::fabs (std::sin (0.5 * w)) / denominator (b);    // High-pass filter of the low-frequency damping
 
         double sum = 0.0;
         for (int i = 0; i < numLines; ++i)
@@ -177,7 +177,7 @@ public:
         const float  shiftA = (float) (1.0 - std::exp (-6.283185307179586 * 7000.0 / sr));
         const double preTarget = (double) clampF (p.preDelayMs, 0.0f, 300.0f) * 0.001 * sr;
 
-        // amplification per revolution for the reverberation time, and the input level which keeps the reverberation
+        // amplification per round trip for the reverberation time, and the input level which keeps the reverberation
         // approximately the same at each reverberation time (otherwise a long reverberation would be louder and
         // louder with standing pitches)
         double targetLen[numLines];
@@ -185,7 +185,7 @@ public:
         double meanSq = 0.0;
         for (int i = 0; i < numLines; ++i)
         {
-            // entire samples: without modulation, nothing is lost when reading out (broken runtimes cost heights)
+            // entire samples: without modulation, nothing is lost when reading out (fractional delays attenuate treble)
             targetLen[i] = std::floor (baseMs()[i] * 0.001 * sr * sizeScale + 0.5);
             const double tau = targetLen[i] * (1.0 + m.loopAllpass) / sr;
             const double g = std::pow (10.0, -3.0 * tau / t60);
@@ -246,7 +246,7 @@ public:
             const float wet = mixNow > extraNow ? mixNow : extraNow;
             const float feedMain = wet > 0.0f ? mixNow / wet : 0.0f, feedExtra = wet > 0.0f ? extraNow / wet : 0.0f;
 
-            // Predeployment and diffusion of the input
+            // Pre-delay and diffusion of the input
             float in[2];
             for (int c = 0; c < 2; ++c)
             {
@@ -268,7 +268,7 @@ public:
 
                 d[i] = line[i].read (len[i] + modNow * (1.0 + lfoRe[i]));
 
-                lp[i] += dampA * (d[i] - lp[i]);                         // High altitudes
+                lp[i] += dampA * (d[i] - lp[i]);                         // High frequencies
                 lowState[i] += lowB * (lp[i] - lowState[i]);             // Depth
                 const float shaped = (lp[i] - lowState[i]) * gain[i];
                 x[i] = shaped + hold * (d[i] - shaped);                  // Holding: undamped and without loss
@@ -300,7 +300,7 @@ public:
             }
             else
             {
-                // Shimmer aus: his memory runs empty so that nothing old comes back when switched on
+                // Drain the shifter while disabled to avoid replaying stale audio.
                 for (int c = 0; c < 2; ++c)
                 {
                     shifter[c].buffer.write (0.0f);
@@ -308,14 +308,14 @@ public:
                 }
             }
 
-            // back to the lines, to the input: straight lines on the left, odd right
+            // back to the lines, to the input: even lines on the left, odd right
             for (int i = 0; i < numLines; ++i)
             {
                 float v = x[i] + in[i & 1] * 0.5f;
                 if (m.loopAllpass > 0.0)
                     v = loopAp[i].allpass (v, len[i] * m.loopAllpass, 0.55f);
                 else
-                    loopAp[i].write (0.0f);                                 // And then the idols (they will be used only) run empty.
+                    loopAp[i].write (0.0f);                                 // Flush the inactive loop all-pass.
                 v = v > 8.0f ? 8.0f : (v < -8.0f ? -8.0f : v);           // Emergency brake, never reached in service
                 line[i].write (v);
             }
@@ -371,7 +371,7 @@ private:
         return ms;
     }
 
-    /** From 19 kHz, it is off: a single-pole low-pass filter also removes altitudes. */
+    /** From 19 kHz, it is off: a single-pole low-pass filter also attenuates treble. */
     static double dampCoefficient (float hz, double sampleRate) noexcept
     {
         return hz >= 19000.0f ? 1.0 : 1.0 - std::exp (-6.283185307179586 * (double) clampF (hz, 200.0f, 19000.0f) / sampleRate);
@@ -381,7 +381,7 @@ private:
     static int   clampInt (int v, int lo, int hi) noexcept       { return v < lo ? lo : (v > hi ? hi : v); }
     static size_t sizeFor (double samples)                       { size_t n = 64; while ((double) n < samples + 8.0) n <<= 1; return n; }
 
-    /** Ring buffer with broken deformation (Hermite) and an all-pass on it. */
+    /** Ring buffer with fractional delay (Hermite interpolation) and an all-pass on it. */
     struct Delay
     {
         void resize (size_t n)      { data.assign (n, 0.0f); mask = n - 1; pos = 0; }
@@ -391,7 +391,7 @@ private:
             pos = (pos + 1) & mask;
             data[pos] = v;
         }
-        /** Value of pre-delay samples (at least 1, broken allowed). */
+        /** Value of pre-delay samples (at least 1, fractional values allowed). */
         float read (double delay) const noexcept
         {
             delay = delay < 1.0 ? 1.0 : (delay > (double) mask - 4.0 ? (double) mask - 4.0 : delay);

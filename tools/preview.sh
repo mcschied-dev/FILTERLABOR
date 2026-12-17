@@ -6,14 +6,14 @@
 #   hall [n] selects a reverb preset (default 7). eq [n] loads the EQ for drone preset n. midi [file] uses a MIDI file
 #   or a C major example. fx supplies a 110 Hz sawtooth input.
 #   tools/preview.sh klaenge downloads sounds from freesound.org.
-#                                  Requires network access and an API key. Uses a temporary folder.
+#   Requires network access and an API key. Uses a temporary folder.
 #   tools/preview.sh tab <n> displays tab 0 through 4 without interaction.
-#                                  Tab 3 reads the local sample folder without network access.
+#   Tab 3 reads the local sample folder without network access.
 #   tools/preview.sh maus runs the instrument and FX mouse tests.
 #
 # The images are then in build/preview (other location: environment variable FL_OUT).
-# Run bash build.sh once to fetch JUCE and configure build/. Example size override: FL_SIZE=825 tools/preview.sh
-# drone
+# Run bash build.sh once to fetch JUCE and configure build/. Example size override:
+# FL_SIZE=825 tools/preview.sh drone
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -228,7 +228,7 @@ int main()
         check (d.intervalNow[0].load() == -12 && d.intervalNow[2].load() == 7, "Bach: unter der Melodie haelt die Stimmung den Bordun");
     }
 
-    // Bach: the second tone of the theme (Quinte, at root tone D das a with 220 Hz) really comes from the output
+    // Verify the second note of the Bach subject at the output (a fifth above D, A at 220 Hz).
     {
         DroneParams q = p; q.fugue = 1; q.fugueMode = bach::melodyOnly; q.fugueCycle = 36.0f;      // One unit per second
         q.wave = 3; q.beat = 0.0f; q.driftCents = 0.0f; q.move = 0.0f; q.noise = 0.0f; q.filterMoveOct = 0.0f;
@@ -1077,7 +1077,7 @@ int main()
             };
             run (2.0, true, inputOnly, 0.0);
             q.on = true;  run (8.0, true, running, 0.0);
-            q.on = false; run (6.0, true, fadedOut, 4.5);           // 4 s hide, then only the input
+            q.on = false; run (6.0, true, fadedOut, 4.5);           // 4 s fade-out, then only the input
             q.on = true;  run (6.0, false, running, 0.0);
             q.on = false; run (4.5, false, silent, 4.3);            // Whole, without input: early return
             run (0.1, false, silent, 0.0);

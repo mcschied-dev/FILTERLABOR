@@ -345,7 +345,7 @@ namespace bach
             Harmony chosen = previous;
             if (sum > 0.0)
             {
-                // Bass: the pitch marriage, which is the longest down in this quarter
+                // Bass note held longest at the bottom of the chord during this beat
                 int bassCount[12] = {};
                 for (int u = b * unitsPerBeat; u < std::min (total, (b + 1) * unitsPerBeat); ++u)
                     if (low[(size_t) u] < 128)

@@ -298,7 +298,7 @@ private:
     }
 
     /**
-        Once per block: return finished sounds, pick up new ones, hide the early ones that are no longer
+        Once per block: return finished sounds, pick up new ones, fade out clips that are no longer
         allowed.
     */
     void startAndStop (Slot& s, const MixParams& p, unsigned mask, int command) noexcept
@@ -356,7 +356,7 @@ private:
             const double length = (double) next->left.size();
             if (length < 64.0 || ! matches (next) || ! permitted (next))
             {
-                s.finished = true;                          // too short or now voted out: return immediately,
+                s.finished = true;                          // too short or deselected: return immediately,
                 s.skipped = true;                           // and take the next one without a break
                 return;
             }

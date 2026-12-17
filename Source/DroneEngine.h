@@ -849,7 +849,7 @@ private:
         sc.detune = clamp (p.detune, 0.0f, 1.0f);
         sc.fading = p.fading < 0.0f ? -1.0f : clamp (p.fading, 0.0f, 3.0f);
         sc.thinCoeff = thinCoeff;
-        // only as long as the drone sounds (including hide): if the effect input alone runs, the layers are silent
+        // only as long as the drone sounds (including fade-out): if the effect input alone runs, the layers are silent
         const float thinAmount = sounding ? clamp (p.thin, 0.0f, 1.0f) : 0.0f;
         const int lift = p.lift < 0 ? 0 : (p.lift > 2 ? 2 : p.lift);
 
