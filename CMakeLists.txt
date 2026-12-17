@@ -21,6 +21,8 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Filterlabor
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Icon/Filterlabor.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Icon/Filterlabor-128.png"
     COMPANY_NAME "Filterlabor"
     BUNDLE_ID "com.filterlabor.synth"
     PRODUCT_NAME "Filterlabor"

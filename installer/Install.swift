@@ -19,8 +19,8 @@ struct Problem: LocalizedError {
 }
 
 struct Installation {
-    static let release = "Filterlabor-v0.1.0-alpha.3-macOS-arm64"
-    static let digest = "e62dcc1a8282dc78f4e6141964a8d593324f38f9042ccad5dc518c8f9c23f78d"
+    static let release = "Filterlabor-v0.1.0-alpha.4-macOS-arm64"
+    static let digest = "41a5e3bc0a696513a853d63e64a35dced39e1ad38324812f8716d378d20f75b6"
     let home: URL
     let archive: URL
     let parts: [Part]
@@ -77,7 +77,7 @@ struct Installation {
         guard hash.map({ String(format: "%02x", $0) }).joined() == Self.digest else {
             throw Problem(tr("Die Prüfsumme stimmt nicht. Bitte lade die DMG erneut.", "Checksum mismatch. Please download the disk image again."))
         }
-        progress(0.21, tr("Entpacke Alpha 3 …", "Extracting Alpha 3 …"))
+        progress(0.21, tr("Entpacke Alpha 4 …", "Extracting Alpha 4 …"))
         try run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path])
         let source = work.appendingPathComponent(Self.release)
         let backup = support.appendingPathComponent("Backups/" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + "-" + UUID().uuidString.prefix(6))

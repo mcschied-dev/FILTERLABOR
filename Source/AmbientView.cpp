@@ -5,7 +5,7 @@
 using namespace juce;
 namespace
 {
-constexpr int count = 6, firstPreset = 190;
+constexpr int count = 6, firstPreset = dronePresets::ambientFirst;
 constexpr const char* extraScenes[] {
     "Regenposten",
     "Salzmeer",
@@ -30,6 +30,7 @@ constexpr const char* extraScenes[] {
 };
 constexpr int builtIn = count + (int) std::size (extraScenes);
 static_assert (builtIn == AmbientData::namedResourceListSize);
+static_assert (firstPreset + builtIn - 1 == dronePresets::count);
 constexpr double fadeMs = 8000, slideMs = 60000;
 double nowMs() { return Time::getMillisecondCounterHiRes(); }
 bool picture (const File& f) { return f.hasFileExtension ("jpg;jpeg;png"); }
@@ -186,7 +187,7 @@ void AmbientView::follow()
     lastPreset = key;
     const int preset = proc.dronePresetChoice();
     sound.setButtonText ((user.isEmpty() && preset == 0 ? ui::translate ("Grundeinstellung") : proc.dronePresetName()) + ui::U ("   ▾"));
-    if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + count)
+    if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + builtIn)
         select (preset - firstPreset, false);
     else if (selected < 0) select (0, false);
 }
@@ -433,7 +434,7 @@ void AmbientView::paint (Graphics& g)
                 g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.18f));
                 g.setColour (ui::orange);
                 auto number = String (selected + 1).paddedLeft ('0', 2);
-                g.drawText ((selected < count ? "AMBIENT OUT" : ui::translate ("GALERIE")) + ui::U ("   /   ") + number,
+                g.drawText ((selected < builtIn ? "AMBIENT OUT" : ui::translate ("GALERIE")) + ui::U ("   /   ") + number,
                             pad + 3, y, w - pad * 2, 20, Justification::centredLeft);
                 g.setFont (ui::font (43, true).withExtraKerningFactor (-0.028f));
                 g.setColour (Colours::white);

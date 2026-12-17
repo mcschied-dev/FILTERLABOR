@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+ <linearGradient id="case" x1="0.15" y1="0" x2=".8" y2="1">
+ <stop stop-color="#ffffff"/><stop offset=".45" stop-color="#eef4f1"/><stop offset="1" stop-color="#c8d6d2"/>
+ </linearGradient>
+ <linearGradient id="rim" x1="0" y1="0" x2="0.4" y2="1">
+ <stop stop-color="#ffffff"/><stop offset=".55" stop-color="#e4ece8"/><stop offset="1" stop-color="#abbcb7"/>
+ </linearGradient>
+ <linearGradient id="dial" x1="0" y1="0" x2=".25" y2="1">
+ <stop stop-color="#c8d8d3"/><stop offset="1" stop-color="#fafffc"/>
+ </linearGradient>
+ <linearGradient id="fire" x1=".1" y1=".9" x2=".85" y2=".1">
+ <stop stop-color="#ff5216"/><stop offset=".5" stop-color="#ff7937"/><stop offset="1" stop-color="#ff9147"/>
+ </linearGradient>
+ <linearGradient id="aqua" x1=".1" y1="0" x2=".6" y2="1">
+ <stop stop-color="#198e86"/><stop offset=".5" stop-color="#086e68"/><stop offset="1" stop-color="#084542"/>
+ </linearGradient>
+ <filter id="blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="13"/></filter>
+ <path id="base" d="M512 100H360Q222 100 161 161T100 360V664Q100 802 161 863T360 924H664Q802 924 863 863T924 664V360Q924 222 863 161T664 100Z"/>
+ <path id="arc" d="M322 738A296 296 0 1 1 775 376"/>
+ <path id="wave" d="M344 493V557M428 409V633M512 345V697M596 449V593M680 474V568"/>
+</defs>
+<use href="#base" y="13" fill="#061418" opacity=".34" filter="url(#blur)"/>
+<use href="#base" fill="url(#case)" stroke="url(#rim)" stroke-width="8"/>
+<circle cx="512" cy="512" r="301" fill="url(#dial)" stroke="#b6c8c3" stroke-width="64"/>
+<path d="M702 738A296 296 0 0 0 806 486" fill="none" stroke="#d1dfdb" stroke-width="54" stroke-linecap="round"/>
+<g fill="none" stroke-linecap="round">
+ <use href="#arc" stroke="#ff701d" stroke-width="67" opacity=".33" filter="url(#blur)"/>
+ <use href="#arc" stroke="url(#fire)" stroke-width="60"/>
+ <use href="#wave" stroke="#56736b" opacity=".4" stroke-width="62" transform="translate(0 10)" filter="url(#blur)"/>
+ <use href="#wave" stroke="url(#aqua)" stroke-width="55"/>
+</g>
+<circle cx="775" cy="376" r="46" fill="#ff8643"/>
+<circle cx="775" cy="376" r="25" fill="#ffefd0"/>
+</svg>

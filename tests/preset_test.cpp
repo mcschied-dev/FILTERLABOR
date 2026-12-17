@@ -129,6 +129,9 @@ int main()
                // Fade and shine: a value in the range or exactly the value for "follows"
                && (p.fade == drone::follows || within (p.fade, 0.0f, 3.0f))
                && (p.airLines == drone::follows || within (p.airLines, 0.0f, 1.0f));
+        if (i + 1 >= dronePresets::ambientFirst)
+            ok = ok && p.ensemble.enabled && ! p.ensemble.hold && std::popcount (p.soundscape.mask) == 3
+                 && (p.soundscape.mask >> found::numCategories) == 0;
         if (p.binauralHz > 0.0f && p.eq != 0) binauralPure = false;
         for (float l : p.layer) ok = ok && within (l, 0.0f, 1.0f);
         for (int s : p.src) ok = ok && s >= 0 && s < drone::numSources;

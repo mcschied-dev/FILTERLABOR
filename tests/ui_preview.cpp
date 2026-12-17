@@ -44,6 +44,27 @@ int main (int argc, char** argv)
     juce::TemporaryFile ambientTmp;
     if (std::getenv ("FL_AMBIENT_TEST"))
         FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
+    // Export factory patches as portable user presets for earlier builds.
+    if (const char* path = std::getenv ("FL_EXPORT_AMBIENT"))
+    {
+        const juce::File folder (path);
+        if (folder.exists() || ! folder.createDirectory().wasOk()) return 6;
+        FilterlaborProcessor::setUserDronePresetFolder (folder);
+        FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
+        FilterlaborProcessor writer, reader;
+        for (int i = 196; i <= dronePresets::count; ++i)
+        {
+            writer.applyDronePreset (i, false);
+            auto name = "AO " + juce::String (i) + " - " + writer.dronePresetName();
+            if (! writer.saveUserDronePreset (name) || ! reader.applyUserDronePreset (name, false)
+                || reader.dronePresetChanged()) return 7;
+            for (auto* param : writer.getParameters())
+                if (auto* identified = dynamic_cast<juce::AudioProcessorParameterWithID*> (param))
+                    if (std::abs (param->getValue() - reader.apvts.getParameter (identified->paramID)->getValue()) > 1.0e-5f)
+                        return 8;
+        }
+        return 0;
+    }
     const bool fx = std::getenv ("FL_FX") != nullptr;       // Effect version: a sawtooth runs into it as a external audio
     FilterlaborProcessor proc (fx);
     proc.setRateAndBufferSizeDetails (48000.0, 512);
@@ -757,6 +778,16 @@ int main (int argc, char** argv)
             expect (ambient.selected == 2, "Fixierung bei Presetwechsel");
             ambient.lock.onClick();
             expect (wait ([&] { return ambient.shown == 5; }), "Bild folgt dem Klang");
+            bool paired = true;
+            for (int preset = 196; preset <= dronePresets::count; ++preset)
+            {
+                proc.applyDronePreset (preset, false);
+                ambient.timerCallback();
+                paired &= ambient.selected == preset - dronePresets::ambientFirst;
+            }
+            expect (paired && wait ([&] { return ambient.shown == 25; }), "20 new Ambient Out pairings");
+            proc.applyDronePreset (195, false);
+            expect (wait ([&] { return ambient.shown == 5; }), "Original scene after new presets");
             ambient.slideshow.onClick();
             ambient.selectedAt -= 61000;
             ambient.timerCallback();

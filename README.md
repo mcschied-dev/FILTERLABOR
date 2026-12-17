@@ -4,15 +4,17 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 **Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural level** (Binaural-Pegel) to blend them into the drone. Values below 0.5 Hz switch the pair off.
 
-**[Download Alpha 3 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.3)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+**[Download Alpha 4 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.4)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+
+**[Listen to Ambient Out Vol. 2 (MP3, 4:03)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-Ambient-Out-Vol-2.mp3)** — All 20 new presets in order, from Regenposten to Morgennebel am See. The DMG and ZIP include the preview and track list. The presets are built in.
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
 
-**English / Deutsch** — Alpha 3 adds a language switch to the standalone instrument and both VST3s. Preset and scene names keep their original spelling.
+**English / Deutsch** — The standalone instrument and both VST3s share a language switch. Preset and scene names keep their original spelling.
 
 ## Your first soundscape
 
-1. Open **Filterlabor.app** and start with the output low. Alpha 3 starts in English by default. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions.
+1. Open **Filterlabor.app** and start with the output low. Alpha 4 starts in English by default. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions.
 2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.
 3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Density** (Dichte) for more overlap or increase **Transition** (Wechsel) for slower changes. **Hold** (Halten) holds the harmony while pitch and tone keep moving.
 4. Open **Ambient** for the matching landscape. Double-click the picture for full screen, press **Esc** to leave full screen and choose **Studio** to return to the controls.
@@ -21,7 +23,9 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 ## Ambient gallery
 
-Alpha 3 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
+**Ambient Out Vol. 2** — The bank now contains 215 factory presets. All 26 Ambient Out presets recall their own gallery scene when Hold image is off. Try the muted pulse of **Nachtzug**, the beating tones of **Signalraum** or the slow choir of **Morgennebel am See**. All 20 additions work without samples.
+
+Alpha 4 includes **26 offline scenes**. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
 
 ![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie-en.png)
 
@@ -34,9 +38,9 @@ The built-in scenes use original AI-generated stills. Filterlabor draws lighting
 
 ## Install on macOS
 
-**[Download the Alpha 3 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.zip)
+**[Download the Alpha 4 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.zip)
 
-The DMG and ZIP contain the same Alpha 3 builds. If you already installed Alpha 3 from the ZIP, you can skip this installer.
+The DMG and ZIP contain the same Alpha 4 builds. If you already installed Alpha 4 from the ZIP, you can skip this installer.
 
 1. Quit Filterlabor and your DAW. Open the DMG and double-click **Filterlabor Installer**.
 2. Select the standalone app, the VST3 instrument, the VST3 effect or any combination. Leave the optional quarantine checkbox unchecked for normal macOS checks.
@@ -62,7 +66,7 @@ This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Appl
 ## Explore the instrument
 
 - **Lab** — Play the oscillators through a four-times oversampled voice with a nonlinear transistor ladder. Try changing the filter slope from 6 to 24 dB/octave, then listen to how drive and saturation interact with resonance.
-- **Drone** — Start with one of 195 factory presets in 16 groups. Choose a generator for each layer, from a swarm to a choir or singing bowl. Try a built-in fugue theme or import a MIDI file to guide the voices.
+- **Drone** — Start with one of 215 factory presets across 16 groups. Choose a generator for each layer, from a swarm to a choir or singing bowl. Try a built-in fugue theme or import a MIDI file to guide the voices.
 - **Sounds** (Klänge) — Blend three recordings with the synth. Each track has level, low cut, high cut, reverb send and random variation.
 - **Reverb** (Hall) — Shape the space with reverb, shimmer and freeze.
 - **EQ** — Watch the live spectrum as you adjust four bands.
