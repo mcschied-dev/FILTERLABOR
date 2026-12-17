@@ -1,11 +1,11 @@
-# Building the Alpha 4 installer
+# Building the Beta 1 installer
 
-This native SwiftUI installer packages the exact [Alpha 4 ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.4). The build and the installer both verify its SHA-256 digest.
+This native SwiftUI installer packages the exact [Beta 1 ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-beta.1). The build and the installer both verify its SHA-256 digest.
 
 On an Apple Silicon Mac with Xcode, download the original ZIP to `build/release/`. From the repository root, run the following commands. The extracted Notices folder supplies the third-party acknowledgements on the disk image.
 
 ```sh
-base=Filterlabor-v0.1.0-alpha.4-macOS-arm64
+base=Filterlabor-v0.1.0-beta.1-macOS-arm64
 ditto -x -k "build/release/$base.zip" build/release
 zsh installer/build.zsh
 swiftc -target arm64-apple-macos11.0 installer/Install.swift installer/Test.swift -o build/installer/test

@@ -4,19 +4,15 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 **Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural level** (Binaural-Pegel) to blend them into the drone. Values below 0.5 Hz switch the pair off.
 
-**[Download Alpha 4 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.4)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
-
-**[Listen to Ambient Out Vol. 2 (MP3, 4:03)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-Ambient-Out-Vol-2.mp3)** — All 20 new presets in order, from Regenposten to Morgennebel am See. The DMG and ZIP include the preview and track list. The presets are built in.
+**[Download Beta 1 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-v0.1.0-beta.1-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-beta.1)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
 
-**English / Deutsch** — The standalone instrument and both VST3s share a language switch. In Alpha 4, preset and scene names keep their original spelling.
+**English / Deutsch** — The standalone instrument and both VST3s share a language switch. Factory preset and scene names follow the selected language.
 
-## On main · Ambient Drones and Smooth
+## Beta 1 · Ambient Drones and Smooth
 
-These changes are available when you [build from source](#build-from-source). The **Alpha 4** installer, ZIP and audio preview above still use the earlier sounds and interface.
-
-**[Listen to all 26 Ambient Drones (MP3, 5:12)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/main/docs/audio/ambient-drones.mp3)** · [Track list with timestamps](docs/audio/ambient-drones.txt)
+**[Listen to all 26 Ambient Drones (MP3, 5:12)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-Ambient-Drones.mp3)** · [Track list with timestamps](docs/audio/ambient-drones.txt) · [26 individual clips (ZIP)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-Ambient-Drones-26-clips.zip)
 
 Each preset plays for 12 seconds. The clips use the instrument and its preset effects, with field recordings and Smooth off. They have short fades and matched RMS levels. **Blue Hour** starts at 3:36.
 
@@ -47,24 +43,21 @@ Smooth looks for peaks between 180 Hz and about 9.5 kHz. A strong bass note or a
 
 In **Studio → Sounds**, choose **Empty All Downloads** next to **Show folder**. Check the count before confirming. This moves verified Freesound downloads from **all** categories to the macOS Trash, including favourites and pinned downloads. Personal imports stay in place. Other projects may depend on the files. Back up any recordings and credits you need first.
 
-## Your first soundscape in Alpha 4
+## Your first soundscape in Beta 1
 
-1. Open **Filterlabor.app** and start with the output low. Alpha 4 starts in English by default. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions.
-2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.
-3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Density** (Dichte) for more overlap or increase **Transition** (Wechsel) for slower changes. **Hold** (Halten) holds the harmony while pitch and tone keep moving.
-4. Open **Ambient** for the matching landscape. Double-click the picture for full screen, press **Esc** to leave full screen and choose **Studio** to return to the controls.
+1. Open **Filterlabor.app** and start with the output low. Choose **Ambient Drones → Drifting Coast** from the sound menu, then press **Start**. No MIDI keyboard or account is required.
+2. Double-click the landscape for full screen. Press **Esc** to leave full screen and choose **Studio** to return to the controls. Click **EN** to switch to German or **DE** to switch back.
+3. In **Drone → Ensemble**, raise **Density** for more overlap or increase **Transition** for slower changes. **Hold** keeps the harmony steady while pitch and tone keep moving.
 
-![Treibende Küste in Ambient mode](docs/bilder/ambient-en.png)
+![Drifting Coast in Ambient mode](docs/bilder/ambient-en.png)
 
 ## Ambient gallery
 
-**Ambient Out Vol. 2** — The bank now contains 215 factory presets. All 26 Ambient Out presets recall their own gallery scene when Hold image is off. Try the muted pulse of **Nachtzug**, the beating tones of **Signalraum** or the slow choir of **Morgennebel am See**. All 20 additions work without samples.
+Each of the 26 Ambient Drones recalls a matching offline scene when **Hold image** is off. Try the muted pulse of **Night Train**, the beating tones of **Signal Room** or the slow choir of **Morning Mist on the Lake**. All work without samples. Open **Ambient → Gallery** to change the scene while the music plays.
 
-Alpha 4 includes **26 offline scenes**. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
+![The second gallery page with Rain Outpost, Salt Sea, Night Train, Basalt, Algae Lab and Observatory](docs/bilder/ambient-galerie-en.png)
 
-![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie-en.png)
-
-- **Motion** (Bewegung) toggles motion in the single-image view. Look for rain on the windows in *Regenposten*, flickering monitors in *Signalraum* and slowly pulsing beacons in *Antennenfeld*. The camera stays still and the project remembers the switch.
+- **Motion** (Bewegung) toggles motion in the single-image view. Look for rain on the windows in *Rain Outpost*, flickering monitors in *Signal Room* and slowly pulsing beacons in *Antenna Array*. The camera stays still and the project remembers the switch.
 - **Hold image** (Bild halten) keeps the same scene when changing presets.
 - **Slideshow** (Diashow) changes scenes every minute with eight-second crossfades.
 - Drop a JPEG or PNG onto the view to add a personal image. Imported pictures stay still.
@@ -73,9 +66,9 @@ The built-in scenes use original AI-generated stills. Filterlabor draws lighting
 
 ## Install on macOS
 
-**[Download the Alpha 4 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.4/Filterlabor-v0.1.0-alpha.4-macOS-arm64.zip)
+**[Download the Beta 1 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-v0.1.0-beta.1-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-v0.1.0-beta.1-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-beta.1/Filterlabor-v0.1.0-beta.1-macOS-arm64.zip)
 
-The DMG and ZIP contain the same Alpha 4 builds. If you already installed Alpha 4 from the ZIP, you can skip this installer.
+The DMG and ZIP contain the same Beta 1 builds, MP3 preview and track list. Choose either installation method.
 
 1. Quit Filterlabor and your DAW. Open the DMG and double-click **Filterlabor Installer**.
 2. Select the standalone app, the VST3 instrument, the VST3 effect or any combination. Leave the optional quarantine checkbox unchecked for normal macOS checks.
@@ -96,7 +89,7 @@ For manual installation, extract the ZIP and copy the bundles to the same locati
 
 Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it if needed, then rescan VST3 plug-ins in your host.
 
-This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
+This beta targets macOS 11 or later on Apple Silicon (arm64). Use a native Apple Silicon host. Compatibility across DAWs and older macOS versions has not been verified. Back up important sessions before testing.
 
 ## Explore the instrument
 
@@ -105,6 +98,7 @@ This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Appl
 - **Sounds** (Klänge) — Blend three recordings with the synth. Each track has level, low cut, high cut, reverb send and random variation.
 - **Reverb** (Hall) — Shape the space with reverb, shimmer and freeze.
 - **EQ** — Watch the live spectrum as you adjust four bands.
+- **Smooth** — Reduce narrow peaks dynamically and watch the actual cuts in the blue graph.
 
 ![Lab filter controls](docs/bilder/lab-studio-en.png)
 
