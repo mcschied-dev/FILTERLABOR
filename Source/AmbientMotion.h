@@ -4,6 +4,7 @@
 // drawCover hält Fenster und Leuchten auch bei anderem Seitenverhältnis am Ort.
 namespace ambientMotion
 {
+inline constexpr juce::uint32 gold = 0xffffb565, aqua = 0xff81eaff, red = 0xffff4832, white = 0xffecfaff;
 inline void draw (juce::Graphics& g, const juce::Image& image, juce::Rectangle<int> area,
                   int scene, double t, float opacity)
 {
@@ -19,7 +20,6 @@ inline void draw (juce::Graphics& g, const juce::Image& image, juce::Rectangle<i
     };
     const float slow = 0.65f * wave (0.063, scene) + 0.35f * wave (0.109, 1.4);
     const float flutter = 0.55f * wave (0.57) + 0.3f * wave (1.29) + 0.15f * wave (3.17);
-    constexpr uint32 gold = 0xffffb565, aqua = 0xff81eaff, red = 0xffff4832, white = 0xffecfaff;
     auto glow = [&] (float x, float y, float rx, float ry, uint32 colour, float level) {
         Graphics::ScopedSaveState local (g);
         g.addTransform (AffineTransform::scale (rx, ry).translated (x, y));
