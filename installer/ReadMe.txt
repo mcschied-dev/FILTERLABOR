@@ -1,4 +1,4 @@
-FILTERLABOR   /   Alpha 2   /   macOS Apple Silicon
+FILTERLABOR   /   Alpha 3   /   macOS Apple Silicon
 
 DE
 Beende Filterlabor und deine DAW. Öffne „Filterlabor Installer“ per Doppelklick.
@@ -16,7 +16,7 @@ EN
 Quit Filterlabor and your DAW. Double-click Filterlabor Installer.
 Select your components and click Install. Eject the disk image and rescan VST3s.
 
-The installer and Alpha 2 are ad hoc signed and not notarized by Apple.
+The installer and Alpha 3 are ad hoc signed and not notarized by Apple.
 If macOS blocks launch, check the source and checksum first. Only if you trust
 the source, use Open Anyway in System Settings > Privacy & Security if available.
 The optional quarantine removal applies only to newly installed copies.
@@ -26,5 +26,5 @@ Standalone     ~/Applications/Filterlabor.app
 VST3           ~/Library/Audio/Plug-Ins/VST3/
 Backups        ~/Library/Application Support/Filterlabor/Backups/
 
-https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2
+https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.3
 https://support.apple.com/102445

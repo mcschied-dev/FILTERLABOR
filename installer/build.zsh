@@ -2,7 +2,7 @@
 set -eu
 cd "${0:A:h:h}"
 out="$PWD/build/installer"
-base=Filterlabor-v0.1.0-alpha.2-macOS-arm64
+base=Filterlabor-v0.1.0-alpha.3-macOS-arm64
 payload="$PWD/build/release/$base.zip"
 [[ "$(shasum -a 256 "$payload" |cut -d' ' -f1)" == "$(awk -F'"' '/static let digest =/ {print $2}' installer/Install.swift)" ]]
 mkdir -p "$out"/{cache,Setup.iconset}
@@ -24,7 +24,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Setup</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>de</string><string>en</string></array>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
@@ -37,7 +37,7 @@ ditto "build/release/$base/Notices" "$folder/Notices"
 codesign --force --sign - --timestamp=none "$folder/Filterlabor Installer.app"
 codesign --verify --deep --strict "$folder/Filterlabor Installer.app"
 cd "$out"
-hdiutil create -ov -quiet -volname 'Filterlabor Alpha 2' -fs HFS+ -srcfolder "$folder" -format UDZO "$base.dmg"
+hdiutil create -ov -quiet -volname 'Filterlabor Alpha 3' -fs HFS+ -srcfolder "$folder" -format UDZO "$base.dmg"
 hdiutil verify -quiet "$base.dmg"
 shasum -a 256 "$base.dmg" >"$base.dmg.sha256"
 cat "$base.dmg.sha256"

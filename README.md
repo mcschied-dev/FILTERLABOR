@@ -4,24 +4,26 @@ Filterlabor is a synthesizer, a stereo effect and a playground for slowly changi
 
 **Drones support optional binaural beats.** On stereo headphones, open **Drone → MIDI & FX**. Set **Binaural** to the frequency difference between the left and right sine tones (0.5–40 Hz). Use **Binaural level** (Binaural-Pegel) to blend them into the drone. Values below 0.5 Hz switch the pair off.
 
-**[Download Alpha 2 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.2)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
+**[Download Alpha 3 for Apple Silicon (DMG)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg) · [All downloads](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v0.1.0-alpha.3)** · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
-![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble.png)
+![Five voices and their changing levels in the Ensemble view](docs/bilder/ensemble-en.png)
+
+**English / Deutsch** — Alpha 3 adds a language switch to the standalone instrument and both VST3s. Preset and scene names keep their original spelling.
 
 ## Your first soundscape
 
-1. Open **Filterlabor.app** and start with the output low. Source builds start in English. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions. The Alpha 2 downloads still use the German interface.
+1. Open **Filterlabor.app** and start with the output low. Alpha 3 starts in English by default. Click **EN** at the top right to switch to German, or **DE** to switch back. The choice is saved locally, independently of presets and DAW sessions.
 2. In **Drone → Preset → Ambient Out**, select **Treibende Küste**. Press **▶ Drone** to start. No MIDI keyboard or account is required.
 3. Listen as the upper voices change over a steady foundation. In **Ensemble**, raise **Density** (Dichte) for more overlap or increase **Transition** (Wechsel) for slower changes. **Hold** (Halten) holds the harmony while pitch and tone keep moving.
 4. Open **Ambient** for the matching landscape. Double-click the picture for full screen, press **Esc** to leave full screen and choose **Studio** to return to the controls.
 
-![Treibende Küste in Ambient mode](docs/bilder/ambient.png)
+![Treibende Küste in Ambient mode](docs/bilder/ambient-en.png)
 
 ## Ambient gallery
 
-Alpha 2 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
+Alpha 3 includes **26 offline scenes**. The first six match the Ambient Out presets. Open **Ambient → Gallery** (Ambient → Galerie) and go to page two for the first of 20 new landscapes and interiors. Selecting an image leaves the music playing.
 
-![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie.png)
+![The second gallery page with Regenposten, Salzmeer, Nachtzug, Basalt, Algenlabor and Sternwarte](docs/bilder/ambient-galerie-en.png)
 
 - **Motion** (Bewegung) toggles motion in the single-image view. Look for rain on the windows in *Regenposten*, flickering monitors in *Signalraum* and slowly pulsing beacons in *Antennenfeld*. The camera stays still and the project remembers the switch.
 - **Hold image** (Bild halten) keeps the same scene when changing presets.
@@ -32,9 +34,9 @@ The built-in scenes use original AI-generated stills. Filterlabor draws lighting
 
 ## Install on macOS
 
-**[Download the Alpha 2 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.2/Filterlabor-v0.1.0-alpha.2-macOS-arm64.zip)
+**[Download the Alpha 3 installer for Apple Silicon](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg)** · [SHA-256](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.dmg.sha256) · [Manual ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v0.1.0-alpha.3/Filterlabor-v0.1.0-alpha.3-macOS-arm64.zip)
 
-The DMG and ZIP contain the same Alpha 2 builds. If you already installed Alpha 2 from the ZIP, you can skip this installer.
+The DMG and ZIP contain the same Alpha 3 builds. If you already installed Alpha 3 from the ZIP, you can skip this installer.
 
 1. Quit Filterlabor and your DAW. Open the DMG and double-click **Filterlabor Installer**.
 2. Select the standalone app, the VST3 instrument, the VST3 effect or any combination. Leave the optional quarantine checkbox unchecked for normal macOS checks.
@@ -65,13 +67,13 @@ This alpha targets macOS 11 or later on Apple Silicon (arm64). Use a native Appl
 - **Reverb** (Hall) — Shape the space with reverb, shimmer and freeze.
 - **EQ** — Watch the live spectrum as you adjust four bands.
 
-![Lab filter controls](docs/bilder/lab-studio.png)
+![Lab filter controls](docs/bilder/lab-studio-en.png)
 
 ## Add field recordings
 
 Drag up to three audio files from Finder onto the tracks in **Sounds** (Klänge). The first file goes to the target track. Use the track menu to pin, replace or clear a recording. Clearing a track leaves the library copy available. Back up your library when moving a session to another machine.
 
-![Field recording mixer](docs/bilder/klang-mixer.png)
+![Field recording mixer](docs/bilder/klang-mixer-en.png)
 
 The download contains no field recordings. To use the optional online browser, put your own [Freesound API key](https://freesound.org/apiv2/apply/) in the following plain-text file and keep it private.
 
@@ -81,15 +83,15 @@ The download contains no field recordings. To use the optional online browser, p
 
 In **Sounds → Browser** (Klänge → Browser), choose a category, search with **Search** (Suchen), preview with **Preview** (Vorhören) and save with **Download** (Laden). The browser saves high-quality OGG previews. The default search uses CC0. Check the recording license and Freesound API terms for your use.
 
-Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. Alpha 2 adds the following library controls.
+Recordings live in `~/Library/Application Support/Filterlabor/Fundklaenge/` by default. Download credits are recorded in `Quellen.txt`. The library includes the following controls.
 
 - **Manual downloads and imports** have no file-count limit. A Freesound search returns up to 40 matches at a time. Filterlabor recognizes saved Freesound IDs across folders and reuses the existing recording.
-- **Quellen → Zufallsauswahl laden** adds up to three new recordings per selected folder per click. The menu next to it sets a per-project target of 50, 100 (default), 250, 500 or **Ohne Limit**. The target counts all audio files in each folder. Lowering it leaves existing recordings intact.
-- **Browser → Lokal → Spur → Als Favorit markieren** adds a star. Choose **Favoriten** to see starred recordings in the current folder. With **Mit Drone** enabled, starred CC0 recordings take priority for random playback in that folder. The two counts show eligible recordings and total files.
+- **Sources → Download random sounds** adds up to three new recordings per selected folder per click. The menu next to it sets a per-project target of 50, 100 (default), 250, 500 or **Unlimited**. The target counts all audio files in each folder. Lowering it leaves existing recordings intact.
+- **Browser → Local → Track → Add to favourites** adds a star. Choose **Favourites** to see starred recordings in the current folder. With **With drone** enabled, starred CC0 recordings take priority for random playback in that folder. The two counts show eligible recordings and total files.
 
-![Library targets and per-folder counts](docs/bilder/quellen.png)
+![Library targets and per-folder counts](docs/bilder/quellen-en.png)
 
-![Sample browser with local, Freesound and favorites tabs](docs/bilder/klang-browser.png)
+![Sample browser with local, Freesound and favorites tabs](docs/bilder/klang-browser-en.png)
 
 ## Build from source
 
