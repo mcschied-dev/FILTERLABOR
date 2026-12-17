@@ -2830,7 +2830,7 @@ void FilterlaborEditor::endPresetNaming (bool save)
     namingPreset = false;
     if (save)
     {
-        // an own preset may not be called like a factory preset, otherwise the name is double in the list
+        // Keep user preset names distinct from factory presets.
         auto name = FilterlaborProcessor::legalDronePresetName (presetName.getText());
         if (FilterlaborProcessor::dronePresetNames().contains (name))
             name << ui::translate (" (eigen)");

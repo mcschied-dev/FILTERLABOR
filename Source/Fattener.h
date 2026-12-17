@@ -2,13 +2,11 @@
 #include <cmath>
 
 /**
-    "Fat": saturation level behind the filter, two controls. Fat 0..1: first gentle compression, then
-    increasingly distortion, and then it becomes louder. Chain: compressor (threshold decreases, ratio
-    increases) -> reinforcement -> soft limiter. Color 0..1: raises the heights before saturation, thereby
-    creating more overtones there. If fat =0, the signal passes through unchanged (then also unlimited). From
-    fat 5%, the output of this stage remains below ceiling. The down-clocking and the control gain can then go
-    over again, the protection at the output is taken over by the processor. Pure C++ without JUCE, runs in
-    the oversampled clock (see tests/fattener_test.cpp).
+    Fat drives the oversampled post-filter saturation stage. Increasing it lowers the compressor threshold,
+    raises the ratio and adds gain before a soft limiter. Colour boosts treble before saturation to produce
+    more high harmonics. At zero Fat the signal bypasses the stage unchanged. At 5% or higher the stage
+    stays below ceiling, but downsampling and output gain can still raise peaks. The processor handles
+    final output protection. See tests/fattener_test.cpp.
 */
 class Fattener
 {

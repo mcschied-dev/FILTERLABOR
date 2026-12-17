@@ -165,7 +165,7 @@ private:
     juce::AudioBuffer<float> foundScratch;                    // the found sounds of a sub-block, in front of the reverb
     long foundHallSamples = 0;                                // As long as their reverb portion continues after hiding
     const bool effect;                                        // Effect mount with stereo input
-    AirLayer air;                                             // "Air" of the drone, at the beat of the host in front of the reverb
+    AirLayer air;                                             // Drone air layer at the host sample rate before reverb
     juce::AudioBuffer<float> inputScratch;                    // the high-clocked input of a subblock,
     Equalizer equalizer;
     EqParams eqParams;

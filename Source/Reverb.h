@@ -23,9 +23,10 @@ struct ReverbParams
 };
 
 /**
-    Algorithmic stereo reverb (tests/reverb_test.cpp). Pre-delay and four all-pass diffusers per channel feed
-    eight delay lines coupled by a Hadamard matrix. Per-line gain and frequency-dependent damping set decay
-    time. Modulation, shimmer and freeze operate within the feedback network.
+    Stereo reverb (tests/reverb_test.cpp). Pre-delay and four all-pass diffusers per channel feed eight
+    slowly modulated delay lines coupled by a Hadamard matrix. Per-line gain and high- and low-frequency
+    damping set the decay. Shimmer shifts part of the feedback using two crossfaded delay taps. Each pass
+    moves that signal up an octave, fifth or twelfth, or down an octave, until damping absorbs it.
 */
 class Reverb
 {

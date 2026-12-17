@@ -10,15 +10,20 @@
 #include "BachFugues.h"
 
 /**
-    Convert MIDI notes into a bach::Fugue using the same structure as the built-in subjects. The processor
-    reads the file. At each onset select the highest sounding note, holding across short rests until the next
-    onset. Chord analysis uses the simultaneous notes.
+    Convert MIDI notes to the same bach::Fugue representation used by the built-in subjects. The processor
+    reads the file. At each onset, follow the highest sounding voice. A short rest extends the preceding
+    note. After two beats without an onset, move to the next voice below.
+
+    Choose the best matching chord per quarter note and use the lowest note as bass. Estimate the key from
+    pitch-class frequencies using the Krumhansl–Kessler profiles. Store pitches relative to the estimated
+    tonic so the selected root transposes the whole piece. A wrong key estimate changes the register but
+    preserves intervals. Two-voice chords are often ambiguous.
 */
 namespace bach
 {
     inline constexpr int userChoice     = numFugues + 1;     // Value of the droneFugue parameter for your own file
-    inline constexpr int unitsPerBeat   = 24;                // Units per quarter (thirty-twoths = 3, eighth triols = 8)
-    inline constexpr int maxUserEntries = 4096;              // more tones or chords does not take up its own fugue
+    inline constexpr int unitsPerBeat   = 24;                // Ticks per quarter note (32nd note = 3, eighth-note triplet = 8)
+    inline constexpr int maxUserEntries = 4096;              // Maximum notes or chords per imported fugue
 
     struct MidiNote { double start = 0.0, end = 0.0; int pitch = 60; };     // Periods in quarters
 
@@ -157,7 +162,7 @@ namespace bach
                 continue;
             const int start = (int) std::lround (s);
             if (start >= maxUnits)
-                continue;                   // rounded up exactly on the border: no more gullible place
+                continue;                   // Rounding reached the boundary, leaving no valid position
             const int end = std::min (maxUnits, std::max (start + 1, (int) std::lround (std::min (e, (double) maxUnits))));
             quantised.push_back ({ start, end, n.pitch });
             total = std::max (total, end);
@@ -171,7 +176,7 @@ namespace bach
         // A run along time instead of per tone over its entire length: the work depends on the number of tones plus
         // the length, not on their product; a file with very many very long tones otherwise kept the caller (the
         // interface) for minutes.
-        std::vector<std::pair<int, int>> begins, ends;      // (unit, tonnage)
+        std::vector<std::pair<int, int>> begins, ends;      // (unit, pitch)
         begins.reserve (quantised.size());
         ends.reserve (quantised.size());
         for (const auto& q : quantised)
@@ -260,7 +265,7 @@ namespace bach
             list.swap (merged);
         };
 
-        // What then remains of splinters (shorter than a thirty-two, lower than both neighbors), belongs to the sound
+        // Merge fragments shorter than a 32nd note and below both neighbours into the note
         // before it.
         for (size_t i = 1; i + 1 < runs.size(); ++i)
             if (runs[i].length < 3 && runs[i].pitch < runs[i - 1].pitch && runs[i].pitch < runs[i + 1].pitch)

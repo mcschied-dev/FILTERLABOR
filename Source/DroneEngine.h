@@ -18,7 +18,7 @@ struct DroneParams
     int   mood = 1;                     // Index in DroneEngine::moods
     int   wave = 0;                     // Oscillator::Wave
     float move = 0.5f;                  // Motion controls the rate and depth of all random walks.
-    float tempo = 1.0f;                 // Tempo of the wanderers as a factor (1 = as specified by movement)
+    float tempo = 1.0f;                 // Random walk rate multiplier relative to Motion
     float driftCents = 8.0f;            // Tone drift
     float beat = 1.0f;                  // Beat: factor on the detuning of the two oscillators of a layer
     float filterMoveOct = 1.0f;         // How far the cutoff goes
@@ -41,7 +41,7 @@ struct DroneParams
     // Taken over from filter A
     float cutoffHz = 1200.0f, resonance = 0.3f, driveGain = 1.0f, bassComp = 0.5f;
     int   slope = 3, iterations = 2;
-    float saturation = 1.0f;            // Saturation of the ladder 0 . . . 1 (1=as before, 0=linear, see LadderFilter.h)
+    float saturation = 1.0f;            // Saturation of the ladder 0..1 (1=as before, 0=linear, see LadderFilter.h)
 
     // lighter and airier (all three at 0: as before)
     int   lift = 0;                     // Location: Middle, High and Air by as many octaves higher (0 to 2)
@@ -62,8 +62,14 @@ struct DroneParams
 };
 
 /**
-    Five sustained layers plus noise feed the transistor ladder. Each layer has its own sound generator.
-    Modulation runs at control rate and interpolates between updates.
+    Five sustained layers and noise feed the transistor ladder without a held key. DroneSources.h supplies
+    oscillator pairs, seven-voice swarms and partial banks. Independent random walks with periods of half a
+    minute to several minutes drive the modulation. A Bach fugue can replace the fixed tuning with a
+    melody, chords or both.
+
+    The optional binaural pair bypasses the filter. Send equal-level sine waves at carrier - d/2 to the
+    left ear and carrier + d/2 to the right. Headphones keep the channels separate so the listener
+    perceives a beat at d Hz. See tests/drone_test.cpp.
 */
 class DroneEngine
 {
@@ -210,11 +216,11 @@ public:
     }
 
     /**
-        Add the drone to the two channels. With inL and inR (and p.inputGain >0), the drone additionally works
-        as an effect: the input runs through a second pair of ladders that shares cutoff (including filter
-        movement and width), resonance, drive, tap and bass compensation with the drone, and comes behind the
-        filter. This is also possible when the drone is switched off: the layers are silent, the movement of
-        the filter continues. Small signal, resonance 0, drive 0 dB, filter open: amplification 1.
+        Mix the drone into both channels. With inL, inR and positive p.inputGain, process the external
+        signal through a second pair of ladders sharing cutoff, motion, width, resonance, drive, tap and
+        bass compensation. Mix the signals after filtering. Filter motion continues even with the drone
+        layers off. A small input sees unity gain at zero resonance, 0 dB drive and full cutoff. Input
+        buffers must not alias left or right.
     */
     void process (float* left, float* right, int numSamples, const DroneParams& p,
                   const float* inL = nullptr, const float* inR = nullptr) noexcept
@@ -604,14 +610,21 @@ private:
     }
 
     /**
-        Unmask: searches lines of different layers which lie in the same band of the ear and float against
-        each other at 20 to 300 Hz, and sets a lowering for the weaker ones. Lines: the partial notes of the
-        partial bank (lowerable), from classical and swarm the first 16 harmonics of the wave (only the base
-        note is lowerable by at most 4 dB), plus the binaural pair as an obstacle. All levels are considered
-        behind the filter (small signal with cutoff, tapping and feedback from now). Lines which lie more than
-        45 dB below the strongest. Lines which lie above the distance d: g bell over the distance d: 0.9
-        octaves, width under 20 and over 300 Hz h auditory band: full up to 0.75 ERB, soft to zero at 2 ERB q
-        if it hits: both are lowerable at the
+        Unmask compares post-filter partials from different layers about every 10 ms. Use the current
+        small-signal response and ignore lines more than 45 dB below the strongest. The partial bank
+        supports individual attenuation. Classic and Swarm contribute 16 harmonics each but can only lower
+        the whole layer via its fundamental. The binaural pair only masks other lines.
+
+        For each pair multiply a distance weight g (peak at 70 Hz, width 0.9 octaves, zero outside 20–300
+        Hz), an auditory weight h (full through 0.75 ERB, zero at 2 ERB) and a priority weight q. At equal
+        levels attenuate the higher-order partial, breaking ties by frequency. Shift priority to the other
+        line over 16 dB as the first grows louder. Equal attenuation preserved beating and raised measured
+        roughness from 26% to 28% for E and F sharp despite losing 2 dB. A protected masking line counts
+        fully at equal level and stops contributing below 40% of the other line.
+
+        Sum g*h*q and cap at one. Multiply by Unmask and the attenuation limit in dB. Protect the Sub, Root
+        and fugue melody fundamentals. Allow 4 dB for upper fundamentals, 6 dB for melody overtones and 12
+        dB for other partials. See docs/codex-umbauten-2026-12-14.md.
     */
     void thinSearch (float amount, int themeLayer) noexcept
     {

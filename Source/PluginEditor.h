@@ -593,7 +593,7 @@ private:
     ParamBar *droneDensity, *droneChange;
     bool ensembleShown = false;
     ParamBar *droneSmooth, *droneAir;
-    ParamBar *droneAirLines, *droneThin, *droneDetune, *droneFade;      // Sparkle, Unmask, upsetting, Fade
+    ParamBar *droneAirLines, *droneThin, *droneDetune, *droneFade;      // Sparkle, Unmask, Detune, Fade
     float thinShown = 0.0f;                                             // Unmask: last shown largest decrease in dB
     ChoiceDrop *droneMood, *droneFugue;
     ParamBar *droneMove, *droneTempo, *droneBeat, *droneDrift, *droneFilterMove, *droneWidth, *droneNoise, *droneNoiseColor, *droneLevel;

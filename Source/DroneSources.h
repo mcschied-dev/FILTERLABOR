@@ -5,13 +5,13 @@
 #include "Oscillator.h"
 
 /**
-    Pure C++ without JUCE (see tests/drone_test.cpp). Classical two slightly detuned oscillators (sit in
-    DroneEngine, as before) swarm seven detuned oscillators, harmonic partials are distributed in the
-    panorama, each of them swelling on and off breath the same partials as narrowband noise, such as blown or
-    painted chorus harmonic partials under a formant envelope curve that moves between vowels sound bowl
-    inharmonious modes, each as a floating pair of lines background: A sawtooth is a rigid packet. All of the
-    overtones are attached to each other in phase and level faster and faster with the order of the overtone.
-    The partial dissolves this: each partial is its own sine with its own slow motion, per channel separate
+    Drone generators (tests/drone_test.cpp). Classic uses a slightly detuned oscillator pair in
+    DroneEngine. Swarm spreads seven oscillators across the stereo field. Harmonics lets each partial swell
+    independently. Breath turns each into narrow-band noise. Choir applies moving vowel formants. Singing
+    bowl uses inharmonic modes with two beating lines per mode.
+
+    Two detuned sawtooths beat faster at higher harmonics. The partial bank instead gives each sinusoid
+    independent slow motion per channel, regardless of harmonic order.
 */
 namespace drone
 {
@@ -104,10 +104,10 @@ namespace drone
     };
 
     /**
-        Smooth: until a layer with the fundamental frequency f0 retains its partials. When full smoothness,
-        the corner is where adjacent harmonics can still be heard individually (36 Hz: 100 Hz, 73 Hz: 285 Hz,
-        110 Hz: 520 Hz, 220 Hz: 1.45 kHz, 440 Hz: 4 kHz), they fall above it at 12 dB per octave. Above this
-        they would hover at the fundamental frequency, and that sounds rough at low pitches.
+        Smoothness sets the harmonic cutoff for a layer with fundamental f0. At full strength, roll off at
+        12 dB per octave where adjacent harmonics become difficult to resolve. Example fundamental/cutoff
+        pairs in Hz are 36/100, 73/285, 110/520, 220/1450 and 440/4000. This reduces rough beating on low
+        notes. Multiply the cutoff by 2.4 at 50% or 7 at 25%. Zero bypasses smoothing.
     */
     inline double smoothCutoff (double f0, float smooth) noexcept
     {
@@ -118,10 +118,9 @@ namespace drone
 
     //==============================================================================
     /**
-        Up to 16 partials. Each is a pointer that rotates by its frequency per sample, times a complex
-        envelope per channel. The envelope consists of a fixed portion (calm tone), a portion of low-pass
-        filtered complex noise (the partial will migrate to narrowband noise around its frequency, magnitude
-        and phase) and a slow swelling. It runs linearly between two control clocks.
+        Up to 16 partials. Rotate each phasor once per sample and multiply it by a complex envelope per
+        channel. Each envelope combines a steady tone, low-pass filtered complex noise for narrow-band
+        amplitude and phase variation, and a slow swell. Interpolate linearly between control ticks.
     */
     class PartialBank
     {

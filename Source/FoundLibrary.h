@@ -5,11 +5,9 @@
 #include "SamplePreview.h"
 
 /**
-    The library of found sounds: one folder per category, from which is decoded in the background and passed
-    to the mixer. At the push of a button it fetches new sounds from freesound.org (Search with API locks,
-    load the auditory version as OGG). It is always played out of the folder: the plugin runs without a
-    network, and your own files in the folder play the same. The audio thread never touches this class, it
-    only speaks with found::Mixer.
+    Each sample category has a local folder. A background worker decodes excerpts and supplies the mixer.
+    Optional Freesound searches use an API key to download OGG previews. Playback always uses local files,
+    including user recordings, and works offline. The audio thread accesses only found::Mixer.
 */
 class FoundLibrary
 {

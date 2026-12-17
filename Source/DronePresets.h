@@ -6,12 +6,12 @@
 #include "EqPresets.h"
 
 /**
-    Presets for the drone generator. Pure C++ without JUCE (see tests/preset_test.cpp). A preset provides
-    everything that determines the sound of the drone: the controls of the drone panel, the filter A Cutoff,
-    Resonance, Drive, Slope and Bass compensation, plus bold and color. Gain, Solver and the controls of the
-    played voices remain as they are. Since 14.12.2026, a preset also brings the equalizer with it (last
-    field: number of the EQ preset, 0 = EQ off). Only 12 of the first 31 presets have a curve: where the
-    measurement shows no reason, the EQ is not shown (docs/codex-eq-2026-12-14.md).
+    A drone preset sets all drone controls, filter cutoff, resonance, drive, slope, bass compensation, Fat,
+    Colour and EQ. Keep gain, solver and keyboard voice settings unchanged. The last EQ selection uses zero
+    for bypass. Only 12 of the first 31 presets use measured EQ corrections (docs/codex-eq-2026-12-14.md).
+
+    Calibrate levelDb before EQ. Adjusting it to compensate for EQ would change the drive into the Fat
+    stage. See tests/preset_test.cpp for the level and peak measurements.
 */
 struct DronePreset
 {

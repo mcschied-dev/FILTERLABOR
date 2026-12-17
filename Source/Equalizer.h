@@ -5,13 +5,11 @@
 #include <complex>
 
 /**
-    Classical equalizer with four bands on the sum. Pure C++ without JUCE. Each band is a second-order filter
-    of a selectable type: low cut and high cut (12 dB per octave), low shelf and high shelf, Bell, Notch and
-    Band Pass. The state variable filter is calculated as a trapezoidal rule (according to Zavalishin and
-    Simper): the three outputs low pass, band pass and input are mixed according to the type. This form
-    carries moving controls without clicks and remains stable up to half the sampling rate. Frequency, gain
-    and Q run smoothed to their target values, a change of type or switching off fades the band out and back
-    in over 30 ms. If no band is active, bit-precisely passes through.
+    Four second-order bands on the master bus. Each trapezoidal state-variable filter (Zavalishin and
+    Simper) mixes the input, low-pass and band-pass signals to provide 12 dB/octave cuts, shelves, bell,
+    notch or band-pass. This topology supports parameter movement up to Nyquist. Smooth frequency, gain and
+    Q. Fade over 30 ms when switching types or disabling a band. Bypass is bit-exact when no bands are
+    active.
 */
 struct EqBand
 {

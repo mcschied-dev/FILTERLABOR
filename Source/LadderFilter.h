@@ -56,9 +56,9 @@ public:
     }
 
     /**
-        Largest feedback at Resonance 100%: 4.3 with full saturation (self-oscillation from 4), 2.5 in linear
-        operation (peak above the bass 11.2 dB at the 24 dB tap, 13.7, 16.2 and 18.8 dB at the flatter taps,
-        far away from the limit: without saturation, a vibration without stopping).
+        Maximum feedback at 100% resonance is 4.3 with full saturation (self-oscillation starts at 4). Cap
+        the linear mode at 2.5 to prevent unbounded oscillation. The peak above the bass level is 11.2 dB
+        at the 24 dB tap and 13.7, 16.2 and 18.8 dB at progressively shallower taps.
     */
     static double maxFeedback (double saturation) noexcept
     {
@@ -155,7 +155,7 @@ private:
     std::array<double, 4> v { 0.0, 0.0, 0.0, 0.0 };   // Stage output
     std::array<double, 4> stageScale { 1.0, 1.0, 1.0, 1.0 };
     double u = 0.0;                                   // input of the first stage (after feedback)
-    double sat = 1.0;                                 // Saturation 0.1
+    double sat = 1.0;                                 // Saturation 0..1
     double root = 1.0;                                // Root thereof
     int iterations = 2;
 };
