@@ -176,7 +176,7 @@ void AmbientView::setFull (bool b)
 
 void AmbientView::follow()
 {
-    // Den großen Preset-Katalog nur bei einer Änderung auflösen.
+    // Resolve the large preset catalogue only if there is a change.
     auto& state = proc.apvts.state;
     const auto user = state.getProperty ("dronePresetUser").toString();
     const auto factory = state.getProperty ("dronePresetName").toString();

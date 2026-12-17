@@ -3,7 +3,7 @@
 #include "LadderFilter.h"
 #include "Oscillator.h"
 
-/** Momentaufnahme aller Parameter, einmal pro Block vom Processor gefuellt. */
+/** Snapshot of all parameters, filled once per block by the processor. */
 struct VoiceParams
 {
     int   osc1Wave = 0, osc2Wave = 0;
@@ -11,9 +11,9 @@ struct VoiceParams
 
     float cutoffHz = 1200.0f, resonance = 0.3f, driveGain = 1.0f, bassComp = 0.5f;
     float envAmountOct = 3.0f, keyTrack = 0.5f;
-    int   slope = 3;              // 0..3 = Abgriff hinter Stufe 1..4 (6/12/18/24 dB)
+    int   slope = 3;              // 0..3 = tapping after stage 1..4 (6/12/18/24 dB)
     int   iterations = 2;
-    float saturation = 1.0f;      // Saettigung des Ladders 0..1 (1 = wie bisher, 0 = linear)
+    float saturation = 1.0f;      // Saturation of the ladder 0..1 (1=as before, 0=linear)
 
     float lfoRateHz = 2.0f, lfoDepthOct = 0.0f;
 
@@ -27,16 +27,18 @@ struct LabSound final : juce::SynthesiserSound
     bool appliesToChannel (int) override   { return true; }
 };
 
-/** Synthesiser, der beim Stehlen einer Stimme keinen Speicher anfordert (die Fassung von JUCE leert dafuer ein Array). */
+/**
+    Synthesiser that does not request memory when stealing a voice (JUCE's version emptyes an array for it).
+*/
 class LabSynth final : public juce::Synthesiser
 {
 public:
-    using juce::Synthesiser::handleMidiEvent;       // der Processor reicht MIDI Ereignis fuer Ereignis durch
+    using juce::Synthesiser::handleMidiEvent;       // The processor passes MIDI event by event.
 
 protected:
     juce::SynthesiserVoice* findVoiceToSteal (juce::SynthesiserSound* sound, int, int) const override
     {
-        // zuerst die aelteste Stimme, deren Taste schon losgelassen ist, sonst die aelteste ueberhaupt
+        // first the oldest voice, whose key has already been released, otherwise the oldest of all
         juce::SynthesiserVoice* oldest = nullptr;
         juce::SynthesiserVoice* oldestReleased = nullptr;
         for (auto* v : voices)
@@ -65,9 +67,9 @@ public:
         {
             ampEnv.setSampleRate (newRate);
             filtEnv.setSampleRate (newRate);
-            smoothCoeff = 1.0 - std::exp (-1.0 / (0.004 * newRate));   // 4 ms Glaettung des Cutoffs
-            satCoeff    = 1.0 - std::exp (-1.0 / (0.050 * newRate));   // 50 ms fuer die Saettigung, wie im Drone
-            dcCoeff     = 1.0 - std::exp (-6.283185307179586 * 12.0 / newRate);   // Hochpass 12 Hz
+            smoothCoeff = 1.0 - std::exp (-1.0 / (0.004 * newRate));   // 4 ms Smoothing of the cutoff
+            satCoeff    = 1.0 - std::exp (-1.0 / (0.050 * newRate));   // 50 ms for saturation, as in the drone
+            dcCoeff     = 1.0 - std::exp (-6.283185307179586 * 12.0 / newRate);   // High pass 12 Hz
         }
     }
 
@@ -77,14 +79,14 @@ public:
         level = 0.35f + 0.65f * velocity;
         bend  = wheelToSemis (pitchWheel);
 
-        // Gestohlene Stimme: JUCE ruft stopNote (ohne Ausklang) und gleich danach startNote. Dann laeuft sie
-        // mit ihrem Pegel und Filterzustand weiter in den neuen Ton, statt auf null zu springen (kein Knacken).
+        // Stolen voice: JUCE calls stopNote (without ending) and immediately afterwards startNote. Then it runs with
+        // its level and filter state further into the new tone, instead of jumping to zero (no cracking).
         hardStop = false;
 
         if (! ampEnv.isActive())
         {
-            // frische Stimme: Filter leeren, Oszillatoren frei laufend starten. Die Filter-Huellkurve kann laenger
-            // ausklingen als die Amp-Huellkurve und bliebe sonst auf ihrem Restpegel stehen.
+            // Fresh voice: empty filters, oscillators start freely. The filter envelope can decay longer than the amp
+            // envelope and otherwise stop at its residual level.
             filter.reset();
             filtEnv.reset();
             osc1.setPhase (rng.nextDouble());
@@ -112,7 +114,7 @@ public:
         }
         else
         {
-            hardStop = true;            // die Huellkurven werden im naechsten Block geleert, falls kein neuer Ton folgt
+            hardStop = true;            // the envelopes are emptied in the next block if no new tone follows
             clearCurrentNote();
         }
     }
@@ -138,9 +140,9 @@ public:
         const double sr = getSampleRate();
         const auto&  p  = params;
 
-        // Die Huellkurven bekommen ihre Zeiten nur in startNote(): juce::ADSR rechnet bei setParameters()
-        // die Release-Rate aus dem Sustain neu und wuerde die in noteOff() bestimmte Rate ueberschreiben
-        // (kurze Noten rissen ab oder klangen viel zu lange aus). Aenderungen wirken ab der naechsten Note.
+        // The envelopes get their times only in startNote(): juce::ADSR, the release rate from the sustain is
+        // recalculated for setParameters() and would overwrite the rate determined in noteOff() (short notes ruptured
+        // or sounded out much too long).
         filter.setIterations (p.iterations);
 
         const double f1 = 440.0 * std::pow (2.0, (note - 69 + bend) / 12.0);
@@ -150,25 +152,25 @@ public:
         sub.setIncrement (0.5 * f1 / sr);
 
         const double baseOct  = std::log2 ((double) p.cutoffHz) + p.keyTrack * (note - 60 + bend) / 12.0;
-        // Die groesste Rueckkopplung haengt an der Saettigung (linear bleibt sie unter der Selbstoszillation).
-        // Wird die Saettigung gerade verstellt, laufen k und der Eingangspegel je Sample mit.
+        // The greatest feedback depends on saturation (it remains linear under self-oscillation).
+        // If the saturation is just being adjusted, k and the input level run with each sample.
         const double satTarget = (double) juce::jlimit (0.0f, 1.0f, p.saturation);
         double k        = LadderFilter::maxFeedback (satNow) * p.resonance;
         double inGain   = 0.5 * p.driveGain * (1.0 + p.bassComp * k);
         const double lfoInc   = p.lfoRateHz / sr;
-        // Drive macht lauter: oberhalb von 0 dB zur Haelfte wieder ausgleichen
+        // Drive makes louder: above 0 dB to half compensate again
         const float  outGain  = 0.6f * level / std::sqrt (juce::jmax (1.0f, p.driveGain));
         const float  mix2     = p.oscMix, mix1 = 1.0f - p.oscMix;
         const int    channels = out.getNumChannels();
 
         for (int i = 0; i < num; ++i)
         {
-            // Quellen
+            // Sources
             float x = mix1 * osc1.next (p.osc1Wave) + mix2 * osc2.next (p.osc2Wave);
             x += p.subLevel * sub.next (Oscillator::square);
             x += p.noiseLevel * (rng.nextFloat() * 2.0f - 1.0f);
 
-            // Cutoff in Oktaven: Regler + Keytracking + Huellkurve + LFO, dann geglaettet
+            // Cutoff in octaves: control + key tracking + envelope + LFO, then smoothed
             const double lfo = std::sin (6.283185307179586 * lfoPhase);
             lfoPhase += lfoInc;
             if (lfoPhase >= 1.0)
@@ -189,8 +191,8 @@ public:
 
             filter.process (inGain * x, g, k);
 
-            // Wechselstromkopplung wie am Ausgang der Hardware: entfernt den Gleichanteil,
-            // der bei starker Uebersteuerung entsteht
+            // AC coupling as at the output of the hardware: removes the DC component that arises in the case of
+            // severe overdrive
             const double raw = filter.stage (p.slope);
             dcState += dcCoeff * (raw - dcState);
             const float y = (float) (raw - dcState) * ampEnv.getNextSample() * outGain;
@@ -206,7 +208,7 @@ public:
             clearCurrentNote();
     }
 
-    /** Aussteuerung der vier Stufen (0..1), fuer die Anzeige. Wird nur im Audio-Thread geschrieben. */
+    /** Control of the four levels (0..1), for display; written only in the audio thread. */
     std::array<float, 4> satMeter { 0.0f, 0.0f, 0.0f, 0.0f };
 
 private:
@@ -223,5 +225,5 @@ private:
     float  level = 1.0f;
     double bend = 0.0, cutoffOct = -1.0, lfoPhase = 0.0, smoothCoeff = 0.01, satCoeff = 0.001;
     double dcState = 0.0, dcCoeff = 0.0;
-    double satNow = 1.0;          // geglaettete Saettigung des Ladders
+    double satNow = 1.0;          // smoothed saturation of the ladder
 };

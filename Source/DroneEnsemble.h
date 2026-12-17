@@ -13,8 +13,8 @@ struct EnsembleParams
     bool hold = false;
 };
 
-// Steuert die vorhandenen, unabhängig schwingenden Klangerzeuger im Steuertakt.
-// Ein eigener Zufallsstrom lässt die Wanderer und das Rauschen unverändert.
+// Controls the existing, independently oscillating sound generators in the control tick.
+// An own random stream leaves the wanderers and the noise unchanged.
 class Ensemble
 {
 public:
@@ -53,8 +53,8 @@ public:
                 duration = 0.76 + 0.48 * random();
                 from = to;
                 to = 0.22f + 0.78f * random();
-                // Der ausklingende Ton ist schon vor dem Ende bei null. Der
-                // neue bekommt auch bei schnellstem Wechsel Zeit zum Einrasten.
+                // The sound is already zero before the end. The new one gets time to latch even with the fastest
+                // change.
                 if (! fixedNotes) chooseNote (mood);
             }
         }
@@ -65,8 +65,8 @@ public:
         const float overlap = 0.42f * d;
         const float rise = ease ((t - (0.50f - overlap)) / 0.41f);
         const float fall = ease (((0.50f + overlap) - t) / 0.41f);
-        // Tiefe Stimmen weichen nur wenig zurück. Bei niedriger Dichte darf
-        // zeitweise nur der Bordun mit der mittleren Stimme stehen bleiben.
+        // Deep voices recede only slightly, and at low density, only the Bordun with the middle voice may temporarily
+        // remain.
         level[0] = 1.0f - 0.16f * focus;
         level[1] = 1.0f - 0.34f * focus;
         level[2] = 0.26f + 0.25f * d + 0.48f * focus;
@@ -76,8 +76,7 @@ public:
         width = 0.60f + 0.40f * std::max (rise, fall) * (1.0f - 0.5f * focus);
         if (fixedNotes)
         {
-            // Eine Melodie der Fuge oder eine freigestellte obere Stimme
-            // soll auch in den Zwischenräumen noch zu hören sein.
+            // A melody of the fugue or a free-standing upper voice should also be heard in the intervals.
             for (int i : { 3, 4 }) level[i] = 0.65f + 0.35f * level[i];
         }
         else
@@ -107,9 +106,8 @@ private:
 
     void chooseNote (int mood) noexcept
     {
-        // Relative Halbtonschritte, Reihenfolge wie DroneEngine::mood.
-        // Jeweils nur eine Stimme bewegt sich. Keine neuen kleinen Sekunden
-        // zwischen den beiden hohen Stimmen und keine Verdopplung im Unisono.
+        // Relative semitone steps in DroneEngine::mood order.
+        // Only one voice moves each, no new little seconds between the two high voices and no doubling in unison.
         static constexpr int colours[][5] = {
             { 12, 24, 12, 24, 12 }, { 12, 19, 24, 19, 12 },
             { 12, 15, 17, 19, 22 }, { 12, 14, 16, 19, 21 },

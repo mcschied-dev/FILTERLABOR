@@ -10,27 +10,17 @@
 #include "BachFugues.h"
 
 /**
-    Eigene Fuge aus einer MIDI-Datei. Reines C++ ohne JUCE: das Lesen der Datei liegt im Processor,
-    hier wird aus einer Liste von Noten dieselbe Form wie bei den eingebauten Themen (bach::Fugue).
-
-    Melodie: der hoechste klingende Ton, also bei mehreren Stimmen die Oberstimme. Gewechselt wird nur, wenn ein
-    Ton neu einsetzt: setzt die Oberstimme ab oder pausiert sie, bleibt ihr letzter Ton liegen (wie bei den
-    eingebauten Themen, wo Pausen dem Ton davor zugeschlagen sind). Erst nach zwei Vierteln ohne neuen Einsatz
-    geht die Melodie auf die naechste Stimme darunter ueber.
-    Akkorde: je Viertel der Akkord, der zu den klingenden Toenen am besten passt, mit dem tiefsten Ton als Bass.
-    Tonart: aus der Verteilung der Tonhoehen geschaetzt (Profile nach Krumhansl und Kessler). Alles wird relativ
-    zu dieser Tonart abgelegt, die Datei laeuft dann in der Tonart des gewaehlten Grundtons.
-
-    Das sind Schaetzungen: eine falsch erkannte Tonart verschiebt nur die Lage (das Stueck bleibt in sich richtig),
-    und bei zwei Stimmen ist ein Akkord oft mehrdeutig.
+    Convert MIDI notes into a bach::Fugue using the same structure as the built-in subjects. The processor
+    reads the file. At each onset select the highest sounding note, holding across short rests until the next
+    onset. Chord analysis uses the simultaneous notes.
 */
 namespace bach
 {
-    inline constexpr int userChoice     = numFugues + 1;     // Wert des Parameters droneFugue fuer die eigene Datei
-    inline constexpr int unitsPerBeat   = 24;                // Einheiten je Viertel (Zweiunddreissigstel = 3, Achteltriole = 8)
-    inline constexpr int maxUserEntries = 4096;              // mehr Toene oder Akkorde nimmt eine eigene Fuge nicht auf
+    inline constexpr int userChoice     = numFugues + 1;     // Value of the droneFugue parameter for your own file
+    inline constexpr int unitsPerBeat   = 24;                // Units per quarter (thirty-twoths = 3, eighth triols = 8)
+    inline constexpr int maxUserEntries = 4096;              // more tones or chords does not take up its own fugue
 
-    struct MidiNote { double start = 0.0, end = 0.0; int pitch = 60; };     // Zeiten in Vierteln
+    struct MidiNote { double start = 0.0, end = 0.0; int pitch = 60; };     // Periods in quarters
 
     struct UserFugue
     {
@@ -42,17 +32,17 @@ namespace bach
         std::string name;
         std::vector<Note> melody;
         std::vector<Chord> chords;
-        int total = 0;              // Laenge in Einheiten
-        int tonic = 0;              // erkannter Grundton der Tonart, 0 = C
+        int total = 0;              // Length in units
+        int tonic = 0;              // detected root of the key, 0 = C
         bool minor = false;
-        int beatsMilli = 0;         // Laenge in Tausendstel Vierteln
-        int sourceNotes = 0;        // Noten in der Datei
-        bool truncated = false;     // die Datei war laenger als maxUserEntries
+        int beatsMilli = 0;         // Length in thousandths of a quarter
+        int sourceNotes = 0;        // Notes in the file
+        bool truncated = false;     // The file was longer than maxUserEntries
 
         bool empty() const noexcept     { return melody.empty() || chords.empty() || total <= 0; }
         Fugue view() const noexcept     { return { name.c_str(), melody.data(), (int) melody.size(), chords.data(), (int) chords.size(), total }; }
 
-        inline static std::atomic<int> alive { 0 };     // Zaehler fuer Tests: am Ende muss alles wieder geloescht sein
+        inline static std::atomic<int> alive { 0 };     // Numerator for tests: in the end, everything must be deleted again
     };
 
     namespace detail
@@ -60,7 +50,7 @@ namespace bach
         inline constexpr int chordSets[6][4] = {
             { 0, 4, 7, -1 }, { 0, 3, 7, -1 }, { 0, 3, 6, -1 }, { 0, 4, 7, 10 }, { 0, 3, 7, 10 }, { 0, 3, 6, 9 } };
 
-        /** Tonart aus den Gewichten der zwoelf Tonhoehen. */
+        /** from the weights of the twelve tones. */
         inline void detectKey (const double weight[12], int& tonic, bool& minor) noexcept
         {
             static constexpr double major[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
@@ -113,7 +103,7 @@ namespace bach
             }
         }
 
-        /** Kuerzt eine Liste auf eine Gesamtlaenge in Einheiten. */
+        /** Cuts a list to an overall length in units. */
         template <typename Entry>
         void trimTo (std::vector<Entry>& list, int total)
         {
@@ -140,7 +130,7 @@ namespace bach
         }
     }
 
-    /** Baut aus Noten eine Fuge. Liefert nullptr, wenn nichts Brauchbares darin ist. Der Aufrufer loescht. */
+    /** Make a fugue out of notes. Give zeroptr if there's nothing useful in it. The caller deletes. */
     inline UserFugue* fromNotes (std::vector<MidiNote> notes, const std::string& name)
     {
         notes.erase (std::remove_if (notes.begin(), notes.end(), [] (const MidiNote& n)
@@ -154,7 +144,7 @@ namespace bach
         for (const auto& n : notes)
             first = std::min (first, n.start);
 
-        // auf das Raster legen, der erste Ton beginnt bei 0
+        // Put on the grid, the first note starts at 0
         struct Quantised { int start, end, pitch; };
         const int maxUnits = unitsPerBeat * 20000;
         std::vector<Quantised> quantised;
@@ -167,7 +157,7 @@ namespace bach
                 continue;
             const int start = (int) std::lround (s);
             if (start >= maxUnits)
-                continue;                   // aufgerundet genau auf der Grenze: kein gueltiger Platz mehr
+                continue;                   // rounded up exactly on the border: no more gullible place
             const int end = std::min (maxUnits, std::max (start + 1, (int) std::lround (std::min (e, (double) maxUnits))));
             quantised.push_back ({ start, end, n.pitch });
             total = std::max (total, end);
@@ -175,13 +165,13 @@ namespace bach
         if (quantised.empty() || total <= 0)
             return nullptr;
 
-        // hoechster und tiefster klingender Ton je Einheit, Gewichte der Tonhoehen fuer die Tonart
+        // Highest and lowest sounding tone per unit, weights of the tones for the key
         std::vector<int> top ((size_t) total, -1), low ((size_t) total, 128), onset ((size_t) total, -1);
         double weight[12] = {};
-        // Ein Durchlauf entlang der Zeit statt je Ton ueber seine ganze Laenge: die Arbeit haengt an der Zahl der
-        // Toene plus der Laenge, nicht an ihrem Produkt. Eine Datei mit sehr vielen sehr langen Toenen hielt den
-        // Aufrufer (die Oberflaeche) sonst minutenlang auf.
-        std::vector<std::pair<int, int>> begins, ends;      // (Einheit, Tonhoehe)
+        // A run along time instead of per tone over its entire length: the work depends on the number of tones plus
+        // the length, not on their product; a file with very many very long tones otherwise kept the caller (the
+        // interface) for minutes.
+        std::vector<std::pair<int, int>> begins, ends;      // (unit, tonnage)
         begins.reserve (quantised.size());
         ends.reserve (quantised.size());
         for (const auto& q : quantised)
@@ -226,7 +216,7 @@ namespace bach
         fugue->sourceNotes = (int) notes.size();
         detail::detectKey (weight, fugue->tonic, fugue->minor);
 
-        // --- Melodie: Oberstimme, Pausen gehoeren zum Ton davor ---
+        // --- Melody: upper voice, pauses are part of the tone before ---
         struct Run { int pitch, length; };
         std::vector<Run> runs;
         int held = 60;
@@ -243,12 +233,12 @@ namespace bach
             const int now = top[(size_t) u];
             if (now >= held || now < 0)
             {
-                held = std::max (held, now);        // ein hoeherer Ton setzt ein, derselbe klingt weiter, oder es ist Pause
+                held = std::max (held, now);        // a higher tone sets in, the same sounds on, or it is pause
                 waited = 0;
             }
             else if (onset[(size_t) u] == now || ++waited > patience)
             {
-                held = now;                         // darunter setzt ein Ton neu ein, oder die Oberstimme schweigt schon lange
+                held = now;                         // underneath a new sound, or the upper voice has been silent for a long time
                 waited = 0;
             }
             if (! runs.empty() && runs.back().pitch == held)
@@ -270,13 +260,14 @@ namespace bach
             list.swap (merged);
         };
 
-        // Was dann noch an Splittern bleibt (kuerzer als ein Zweiunddreissigstel, tiefer als beide Nachbarn), gehoert zum Ton davor.
+        // What then remains of splinters (shorter than a thirty-two, lower than both neighbors), belongs to the sound
+        // before it.
         for (size_t i = 1; i + 1 < runs.size(); ++i)
             if (runs[i].length < 3 && runs[i].pitch < runs[i - 1].pitch && runs[i].pitch < runs[i + 1].pitch)
                 runs[i].pitch = runs[i - 1].pitch;
         mergeEqual (runs);
 
-        // Lage: der Grundton der Tonart knapp unter die Mitte der Melodie, Ausreisser um Oktaven zurueckholen
+        // Location: the root of the key just below the middle of the melody, outliers to bring back octaves
         std::vector<std::pair<int, int>> byPitch;
         for (const auto& r : runs)
             byPitch.push_back ({ r.pitch, r.length });
@@ -304,14 +295,14 @@ namespace bach
         for (const auto& r : runs)
             detail::appendSplit (fugue->melody, Note { (int8_t) r.pitch, 0 }, r.length);
 
-        // --- Akkorde: je Viertel der Akkord, der zu den klingenden Toenen passt ---
+        // --- chords: per quarter of the chord that matches the sounding notes ---
         const int numBeats = (total + unitsPerBeat - 1) / unitsPerBeat;
         std::vector<std::array<double, 12>> perBeat ((size_t) numBeats);
         for (auto& b : perBeat)
             b.fill (0.0);
-        // Angeschnittene Viertel am Anfang und Ende eines Tons einzeln, die vollen dazwischen ueber eine
-        // Differenzenliste (gleicher Grund wie oben: ein langer Ton kostet sonst einen Schritt je Viertel).
-        // Alle Werte sind ganze Zahlen, die Summen bleiben also unabhaengig von der Reihenfolge genau.
+        // Intersected quarters at the beginning and end of a tone individually, the full ones in between via a list
+        // of differences (same reason as above: a long tone otherwise costs one step per quarter).
+        // All values are integers, so the sums remain accurate regardless of order.
         std::vector<std::array<int, 12>> whole ((size_t) numBeats + 1);
         for (auto& b : whole)
             b.fill (0);
@@ -354,7 +345,7 @@ namespace bach
             Harmony chosen = previous;
             if (sum > 0.0)
             {
-                // Bass: die Tonhoehe, die in diesem Viertel am laengsten unten liegt
+                // Bass: the pitch marriage, which is the longest down in this quarter
                 int bassCount[12] = {};
                 for (int u = b * unitsPerBeat; u < std::min (total, (b + 1) * unitsPerBeat); ++u)
                     if (low[(size_t) u] < 128)
@@ -380,7 +371,7 @@ namespace bach
                                 ++size;
                             }
                         if (quality >= Dom7 && w[(size_t) ((root + detail::chordSets[quality][3]) % 12)] <= 0.0)
-                            continue;                               // ein Septakkord braucht seine Septime
+                            continue;                               // A seventh chord needs its seventh.
 
                         const Harmony candidate { root, quality, bass };
                         double score = inside - (sum - inside)
@@ -397,7 +388,7 @@ namespace bach
                         }
                     }
 
-                // ein Bass, der nicht zum Akkord gehoert (Durchgang), wird zum Grundton
+                // A bass that does not belong to the chord (passage) becomes the root note
                 unsigned mask = 0;
                 for (int t : detail::chordSets[chosen.quality])
                     if (t >= 0)
@@ -417,7 +408,7 @@ namespace bach
             detail::appendSplit (fugue->chords, Chord { 0, (uint8_t) pitchClass (h.first.root - fugue->tonic), (uint8_t) h.first.quality,
                                                          (uint8_t) pitchClass (h.first.bass - fugue->tonic) }, h.second);
 
-        // --- zu lange Dateien am Ende kappen, beide Listen bleiben gleich lang ---
+        // --- cap files that are too long at the end, both lists remain the same length ---
         if ((int) fugue->melody.size() > maxUserEntries)
         {
             fugue->melody.resize ((size_t) maxUserEntries);
@@ -441,7 +432,7 @@ namespace bach
         return fugue;
     }
 
-    /** Die Fuge als Text, fuer den Zustand des Plugins (der Name steht daneben). */
+    /** The fugue as text, for the state of the plugin (the name is next to it). */
     inline std::string encode (const UserFugue& f)
     {
         std::string text = "1," + std::to_string (f.tonic) + "," + std::to_string (f.minor ? 1 : 0) + "," + std::to_string (f.beatsMilli) + ","
@@ -454,7 +445,7 @@ namespace bach
         return text;
     }
 
-    /** Liest den Text wieder ein. Liefert nullptr, wenn er nicht stimmig ist. Der Aufrufer loescht. */
+    /** Re-read the text, return nullptr if it's not consistent, and delete the caller. */
     inline UserFugue* decode (const std::string& text, const std::string& name)
     {
         std::vector<long> values;
@@ -520,7 +511,7 @@ namespace bach
         return f;
     }
 
-    /** "D-Moll", "C-Dur": die Namen der Toene wie auf den Tasten fuer den Grundton. */
+    /** "D minor", "C major": the names of the tones as on the keys for the root tone. */
     inline std::string keyName (const UserFugue& f)
     {
         static constexpr const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };

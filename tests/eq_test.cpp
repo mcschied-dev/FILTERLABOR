@@ -1,4 +1,5 @@
-// Test des Equalizers ohne JUCE: gemessener Frequenzgang gegen die Formel, Durchreichen, Umschalten ohne Knacken.
+// Test of the equalizer without JUCE: measured frequency response against the formula, pass-through, switchover
+// without cracking.
 //   cmake --build build --target eq_test && ./build/eq_test
 #include "../Source/Equalizer.h"
 #include <chrono>
@@ -36,7 +37,7 @@ EqParams oneBand (int type, float freq, float gainDb, float q)
     return p;
 }
 
-/** Verstaerkung bei einer Frequenz, gemessen mit einem Sinus im eingeschwungenen Zustand. */
+/** amplification at a frequency measured with a sine in the steady state. */
 double measure (const EqParams& p, double hz, double rate)
 {
     Equalizer eq;
@@ -73,12 +74,12 @@ int main()
 {
     const char* names[Equalizer::numTypes] = { "Off", "Low Cut", "Low Shelf", "Bell", "Notch", "Band Pass", "High Shelf", "High Cut" };
 
-    // --- 1. Aus, und an ohne aktives Band: bitgenau durchgereicht ---
+    // --- 1. off, and on without an active band: passed through bit-accurately ---
     {
         Equalizer eq;
         eq.prepare (48000.0);
         EqParams offParams;
-        offParams.bands[0] = { Equalizer::bell, 1000.0f, 12.0f, 1.0f };       // eingestellt, aber der Equalizer ist aus
+        offParams.bands[0] = { Equalizer::bell, 1000.0f, 12.0f, 1.0f };       // set, but the equalizer is off
         EqParams emptyParams;
         emptyParams.on = true;
         bool same = true;
@@ -94,7 +95,7 @@ int main()
         check (same, "aus, und an ohne aktives Band: bitgenau durchgereicht");
     }
 
-    // --- 2. Baender mit Gain 0 lassen das Signal unveraendert ---
+    // --- 2nd bands with Gain 0 leave the signal unchanged ---
     {
         Equalizer eq;
         eq.prepare (48000.0);
@@ -116,7 +117,7 @@ int main()
         check (worst < 1.0e-6, "Grundeinstellung (zwei Shelfs, zwei Bells, alle 0 dB): Abweichung vom Eingang " + num (worst * 1.0e6, 3) + " Millionstel");
     }
 
-    // --- 3. Jede Art: gemessener Frequenzgang gegen die Formel, bei 48 und 96 kHz ---
+    // --- 3. each type: measured frequency response against the formula, at 48 and 96 kHz ---
     for (double rate : { 48000.0, 96000.0 })
     {
         double worstAll = 0.0;
@@ -129,7 +130,7 @@ int main()
             {
                 const double wanted = Equalizer::magnitudeDb (p, hz, rate);
                 if (wanted < -60.0)
-                    continue;                               // im Notch misst man nur noch das Einschwingen
+                    continue;                               // In the notch you only measure the transient
                 worst = std::max (worst, std::abs (measure (p, hz, rate) - wanted));
             }
             if (worst > worstAll)
@@ -142,7 +143,7 @@ int main()
                                     + num (worstAll, 3) + " dB (" + worstName + ")");
     }
 
-    // --- 4. Die Formel selbst: was die Arten tun sollen ---
+    // The formula itself: what the species should do ---
     {
         const double rate = 48000.0;
         const auto bell = oneBand (Equalizer::bell, 1000.0f, 12.0f, 2.0f);
@@ -183,7 +184,7 @@ int main()
                    + num (Equalizer::magnitudeDb (notch, 1000.0, rate), 0) + " dB in der Mitte, daneben unveraendert");
     }
 
-    // --- 5. Ein- und Ausschalten, Wechsel der Art und bewegte Regler: kein Knacken ---
+    // --- 5. on and off, change of type and moving controls: no cracking ---
     {
         const double rate = 48000.0;
         Equalizer eq;
@@ -210,7 +211,7 @@ int main()
             }
         };
         run (0.3);
-        const double jumpSteady = worstJump;                // der Sinus selbst, um 15 dB angehoben
+        const double jumpSteady = worstJump;                // the sine itself, raised by 15 dB
         std::string report;
         double worstOverall = 0.0;
         auto step = [&] (const char* what, double seconds = 0.2)
@@ -229,13 +230,13 @@ int main()
         p.bands[1].gainDb = -15.0f;                    step ("Gain -15");
         p.bands[1].freq = 6000.0f;                     step ("6 kHz");
         p.bands[1].q = 0.3f;                           step ("Q 0,3");
-        // Ein Knacken waere ein Sprung in der Groessenordnung der Amplitude (hier bis 2,8). Erlaubt ist, was der Ton
-        // selbst an Steigung hat, plus 25 % fuer das Einschwingen des Filters nach dem Umschalten.
+        // Cracking would be a jump in the order of magnitude of the amplitude (here up to 2.8), allowing for what the
+        // pitch of the sound itself has, plus 25% for the transient of the filter after switching.
         check (finite && worstOverall <= 1.25 * jumpSteady, "Umschalten ohne Knacken, groesster Schritt von Sample zu Sample je Aktion: " + report
                                                                 + " (der Ton selbst macht " + num (jumpSteady, 3) + ")");
     }
 
-    // --- 6. Stresstest: Rauschen, alle Baender, Regler springen in jedem Block ---
+    // --- 6th stress test: noise, all bands, control jump in every block ---
     {
         const double rate = 48000.0;
         Equalizer eq;
@@ -266,7 +267,7 @@ int main()
                                            + " (vier Baender mit bis zu +18 dB und Q 10 duerfen laut werden)");
     }
 
-    // --- 7. Rechenzeit ---
+    // --- 7th computing time ---
     {
         const double rate = 48000.0;
         Equalizer eq;
@@ -291,7 +292,7 @@ int main()
         check (ns < 400.0, "Rechenzeit mit vier Baendern in Stereo: " + num (ns, 0) + " ns je Sample (darin das Rauschen des Tests), Kontrollsumme " + num (sum, 3));
     }
 
-    // --- Review vom 14.12.2026: der erste Block wird schon gefiltert (kein Einblenden nach der Vorbereitung) ---
+    // --- Review of 14.12.2026: the first block is already filtered (no display after preparation) ---
     {
         EqParams p;
         p.on = true;
@@ -307,7 +308,7 @@ int main()
                 eq.process (l, r, 64, p);
             }
             double sum = 0.0;
-            for (int n = 0; n < 480; n += 64)       // 10 ms eines Tons von 8 kHz, weit ueber der Ecke
+            for (int n = 0; n < 480; n += 64)       // 10 ms of a sound of 8 kHz, far above the corner
             {
                 for (int i = 0; i < 64; ++i) l[i] = r[i] = 0.25f * (float) std::sin (2.0 * pi * 8000.0 * (double) (n + i) / 48000.0);
                 eq.process (l, r, 64, p);
@@ -318,7 +319,7 @@ int main()
         const double cold = firstMs (0), warm = firstMs (200);
         check (std::abs (cold - warm) < 0.5 && cold < -30.0, "High Cut 500 Hz, Ton 8 kHz in den ersten 10 ms: " + num (cold, 1) + " dB ohne Vorlauf, " + num (warm, 1) + " dB mit Vorlauf");
 
-        // spaeteres Einschalten blendet weiter (kein Sprung): gleich nach dem Einschalten ist der Ton noch fast voll da
+        // Later on, the sound dazzles further (no jump): immediately after on, the sound is still almost full
         Equalizer eq;
         eq.prepare (48000.0);
         EqParams offP = p;  offP.on = false;

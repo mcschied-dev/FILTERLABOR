@@ -9,9 +9,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(FILTERLABOR_COPY_PLUGIN "Plugin nach dem Build in den Plug-In-Ordner des Systems kopieren" ON)
+option(FILTERLABOR_COPY_PLUGIN "Copy the plugin to the system plugin directory after building" ON)
 
-# JUCE wird beim ersten Konfigurieren automatisch geladen (einmalig, ca. 1 Minute)
+# JUCE is automatically loaded on first configuring (once, about 1 minute)
 set(FILTERLABOR_JUCE_TAG "9.0.7" CACHE STRING "JUCE version tag")
 include(FetchContent)
 FetchContent_Declare(JUCE
@@ -53,8 +53,8 @@ target_link_libraries(Filterlabor
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
 
-# Effekt-Fassung aus demselben Code: Stereo-Eingang, fremdes Audio laeuft durch Filter, Fett-Stufe, Hall und EQ.
-# Eigener Plugin-Code, damit der Host beide nebeneinander fuehrt. Nur VST3 (eine Standalone-App haette das Mikrofon am Eingang).
+# FX version with stereo input through the filter, Fat stage, reverb and EQ.
+# Separate VST3 ID so hosts can load both versions. No standalone microphone input.
 juce_add_plugin(FilterlaborFX
     COMPANY_NAME "Filterlabor"
     BUNDLE_ID "com.filterlabor.fx"
@@ -89,7 +89,7 @@ target_link_libraries(FilterlaborFX
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
 
-# Test des Filterkerns ohne JUCE:  cmake --build build --target ladder_test && ./build/ladder_test
+# Test of the filter core without JUCE: cmake --build build --target ladder_test && ./build/ladder_test
 add_executable(ladder_test EXCLUDE_FROM_ALL tests/ladder_test.cpp)
 add_executable(fattener_test EXCLUDE_FROM_ALL tests/fattener_test.cpp)
 add_executable(drone_test EXCLUDE_FROM_ALL tests/drone_test.cpp)
@@ -100,11 +100,11 @@ add_executable(eq_test EXCLUDE_FROM_ALL tests/eq_test.cpp)
 add_executable(air_test EXCLUDE_FROM_ALL tests/air_test.cpp)
 add_executable(midifugue_test EXCLUDE_FROM_ALL tests/midifugue_test.cpp)
 
-# Vergleich mit fremden Modellen (tests/reference) und der genau geloesten Modellgleichung:
+# Comparison with foreign models (tests/reference) and the precisely solved model equation:
 #   cmake --build build --target compare_test && ./build/compare_test
 add_executable(compare_test EXCLUDE_FROM_ALL tests/compare_test.cpp)
 
-# Test mit dem echten Processor (haengende Noten, Stimmenklau, Schutz am Ausgang, Hall, Zustand, Presets):
+# Exercise the processor with stuck notes, voice stealing, output protection, reverb, state and presets.
 #   cmake --build build --target processor_test && ./build/processor_test_artefacts/Release/processor_test
 juce_add_console_app(processor_test PRODUCT_NAME "processor_test")
 set_target_properties(processor_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -117,7 +117,7 @@ target_include_directories(processor_test PRIVATE Source)
 target_compile_definitions(processor_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(processor_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
-# Vorschau der Oberflaeche ohne Bildschirm (rendert einen Tab in ein PNG, stellt die Maus nach), am einfachsten ueber tools/preview.sh:
+# Render a tab to PNG and simulate mouse input without a display. See tools/preview.sh.
 #   cmake --build build --target ui_preview && ./build/ui_preview_artefacts/Release/ui_preview bild.png
 juce_add_console_app(ui_preview PRODUCT_NAME "ui_preview")
 set_target_properties(ui_preview PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -130,24 +130,24 @@ target_include_directories(ui_preview PRIVATE Source)
 target_compile_definitions(ui_preview PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(ui_preview PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
-# Rendert ein Drone-Preset als WAV zum Vermessen (tools/analyse.py):
+# Render a drone preset for analysis with tools/analyse.py.
 #   cmake --build build --target render_drone && ./build/render_drone 15 30 10 aus.wav
 add_executable(render_drone EXCLUDE_FROM_ALL tools/render_drone.cpp)
 target_include_directories(render_drone PRIVATE Source)
 
-# Misst je Regler des Drones, was er bewirkt (rund 3 min):
+# Measure each drone control (about three minutes).
 #   cmake --build build --target regler && ./build/regler
 add_executable(regler EXCLUDE_FROM_ALL tools/regler.cpp)
 target_include_directories(regler PRIVATE Source)
 
-# Alle Tests auf einmal:  cmake --build build --target tests && ctest --test-dir build --output-on-failure
+# All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
 add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test)
 foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
 
-# Reihenfolge entspricht den sechs Ambient-Out-Presets 190 bis 195.
+# Order corresponds to the six ambient-out presets 190 to 195.
 juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData.h SOURCES
     Assets/Ambient/polarnacht.png Assets/Ambient/kueste.png Assets/Ambient/licht.png
     Assets/Ambient/funkstille.png Assets/Ambient/tiefe.png Assets/Ambient/eisstation.png

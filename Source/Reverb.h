@@ -4,38 +4,28 @@
 #include <cstdint>
 #include <vector>
 
-/** Parameter des Halls, einmal pro Block gesetzt. */
+/** Parameters of the reverb, set once per block. */
 struct ReverbParams
 {
-    float mix = 0.0f;               // 0 = aus (Signal laeuft unveraendert durch), 1 = nur Hall
-    int   mode = 1;                 // Reverb::Mode
-    float decay = 6.0f;             // Nachhallzeit in Sekunden (Abfall um 60 dB bei tiefen und mittleren Frequenzen)
-    float size = 1.0f;              // Groesse: Faktor auf alle Laufzeiten
+    float mix = 0.0f;               // 0 = off (signal passes unchanged), 1 = reverb only
+    int   mode = 1;                 // Reverb: Mode
+    float decay = 6.0f;             // Reverberation time in seconds (down 60 dB at low and medium frequencies)
+    float size = 1.0f;              // Size: factor on all maturities
     float preDelayMs = 20.0f;
-    float diffusion = 0.7f;         // wie stark der Eingang verwischt wird
-    float dampHz = 6000.0f;         // Hoehen oberhalb davon klingen schneller ab
-    float lowCutHz = 80.0f;         // Tiefen unterhalb davon klingen schneller ab
-    float mod = 0.3f;               // Bewegung der Laufzeiten (nimmt dem Hall das Metallische)
-    float width = 1.0f;             // Stereobreite des Halls
-    float shimmer = 0.0f;           // Anteil der Rueckkopplung, der in der Tonhoehe versetzt zurueckkommt
-    int   pitch = 0;                // Reverb::Pitch
-    bool  freeze = false;           // Halten: der Hall bleibt stehen, neuer Eingang kommt nicht mehr hinein
+    float diffusion = 0.7f;         // How much the input is blurred
+    float dampHz = 6000.0f;         // Higher altitudes above it will disappear faster
+    float lowCutHz = 80.0f;         // Depths below it fade faster
+    float mod = 0.3f;               // Movement of the runtimes (takes the metallic to the reverb)
+    float width = 1.0f;             // Stereo width of the reverb
+    float shimmer = 0.0f;           // Proportion of feedback that returns offset in tonne marriage
+    int   pitch = 0;                // Reverb: Pitch
+    bool  freeze = false;           // Hold: the reverb stops, new input no longer comes in
 };
 
 /**
-    Algorithmischer Hall fuer die Summe. Reines C++ ohne JUCE (siehe tests/reverb_test.cpp).
-
-    Aufbau: Vorverzoegerung, vier Allpaesse je Kanal (Diffusion), dann ein Netz aus acht
-    Verzoegerungsleitungen, die ueber eine Hadamard-Matrix ineinander zurueckgefuehrt werden
-    (Feedback Delay Network). In jeder Leitung sitzen die Daempfung fuer Hoehen und Tiefen und die
-    Verstaerkung, die die Nachhallzeit festlegt. Die Laufzeiten werden langsam moduliert.
-
-    Shimmer: ein Teil der Rueckkopplung laeuft durch einen Tonhoehenversetzer (zwei ueberblendete
-    Abgriffe einer Verzoegerung) und kommt eine Oktave, Quinte oder Duodezime hoeher oder eine Oktave
-    tiefer zurueck. Mit jedem Umlauf steigt der Klang weiter, bis die Daempfung ihn schluckt.
-
-    Vorbild im Geist sind die bekannten algorithmischen Hallgeraete fuer Ambient. Algorithmus,
-    Werte und Namen sind eigene.
+    Algorithmic stereo reverb (tests/reverb_test.cpp). Pre-delay and four all-pass diffusers per channel feed
+    eight delay lines coupled by a Hadamard matrix. Per-line gain and frequency-dependent damping set decay
+    time. Modulation, shimmer and freeze operate within the feedback network.
 */
 class Reverb
 {
@@ -53,7 +43,7 @@ public:
             line[i].resize (sizeFor (0.62 * sr));
             loopAp[i].resize (sizeFor (0.14 * sr));
             lfoRe[i] = 1.0;  lfoIm[i] = 0.0;
-            const double w = 6.283185307179586 * (0.23 + 0.11 * i) / sr;        // 0,23 bis 1,0 Hz, jede Leitung anders
+            const double w = 6.283185307179586 * (0.23 + 0.11 * i) / sr;        // 0.23 to 1.0 Hz, each line different
             lfoCos[i] = std::cos (w);  lfoSin[i] = std::sin (w);
         }
         for (int c = 0; c < 2; ++c)
@@ -93,7 +83,7 @@ public:
         fresh = true;
     }
 
-    /** Mittlere Umlaufzeit der Leitungen in Sekunden (ohne Modulation). */
+    /** Average turnaround time of the lines in seconds (without modulation). */
     static double loopSeconds (const ReverbParams& p, int index) noexcept
     {
         const auto& m = modeTable()[(size_t) clampInt (p.mode, 0, numModes - 1)];
@@ -101,11 +91,11 @@ public:
         return baseMs()[index] * 0.001 * s * (1.0 + m.loopAllpass);
     }
 
-    static constexpr float maxDiffusion = 0.85f;        // groesster Koeffizient der Eingangs-Allpaesse
+    static constexpr float maxDiffusion = 0.85f;        // Maximum input all-pass coefficient
 
     /**
-        Nachhallzeit bei einer Frequenz, wie sie sich aus Verstaerkung und Daempfung je Umlauf ergibt
-        (Mittel ueber die Leitungen). Fuer die Anzeige und den Test.
+        Reverberation time at a frequency resulting from amplification and damping per revolution (means over
+        the lines).
     */
     static double decayAt (const ReverbParams& p, double hz, double sampleRate) noexcept
     {
@@ -118,8 +108,8 @@ public:
         const double b = 1.0 - std::exp (-6.283185307179586 * (double) clampF (p.lowCutHz, 5.0f, 2000.0f) / sampleRate);
         const double w = 6.283185307179586 * hz / sampleRate;
         auto denominator = [w] (double c) { return std::sqrt (1.0 + (1.0 - c) * (1.0 - c) - 2.0 * (1.0 - c) * std::cos (w)); };
-        const double low  = a / denominator (a);                                               // Tiefpass der Hoehendaempfung
-        const double high = (1.0 - b) * 2.0 * std::fabs (std::sin (0.5 * w)) / denominator (b);    // Hochpass der Tiefendaempfung
+        const double low  = a / denominator (a);                                               // Low-pass filter of the altitude damping
+        const double high = (1.0 - b) * 2.0 * std::fabs (std::sin (0.5 * w)) / denominator (b);    // High-pass filter of the depth attenuation
 
         double sum = 0.0;
         for (int i = 0; i < numLines; ++i)
@@ -131,7 +121,7 @@ public:
         return sum / numLines;
     }
 
-    /** Wie lange der Hall nach dem letzten Eingang noch hoerbar ist (grob, fuer die Meldung an den Host). */
+    /** How long the reverb is still audible after the last input (roughly, for the message to the host). */
     static double tailSeconds (const ReverbParams& p) noexcept
     {
         return p.mix <= 0.0f ? 0.0 : (p.freeze ? 1.0e6 : (double) p.decay * 1.5 + 0.5);
@@ -142,22 +132,20 @@ public:
         process (left, right, nullptr, nullptr, 0.0f, numSamples, p);
     }
 
-    /** Wie oben, dazu ein zweites Signal mit eigenem Hallanteil (die Fundklaenge): extra wird zu left und right
-        gemischt, extraMix ist sein Anteil im Hall (0 = nur trocken, 1 = nur als Hall), unabhaengig von p.mix.
-        Beide Signale teilen sich denselben Hall: in ihn laeuft jedes mit seinem Anteil, heraus kommt er mit dem
-        groesseren der beiden Anteile. Ohne zweites Signal ist das genau die einfache Ueberblendung.
-        extraL und extraR duerfen nullptr sein, wenn das zweite Signal gerade schweigt: extraMix gilt dann weiter
-        fuer seinen Nachhall, der so ausklingen kann. Ist er verklungen, ruht der Hall wie bei Mix 0. */
+    /**
+        Mix a second stereo signal into the shared reverb. extraMix sets its wet fraction independently of
+        p.mix (0 = dry, 1 = wet). Both sources use one reverb network.
+    */
     void process (float* left, float* right, const float* extraL, const float* extraR, float extraMix,
                   int numSamples, const ReverbParams& p, const float* sendL = nullptr, const float* sendR = nullptr) noexcept
     {
-        const bool first = fresh;           // erster Block nach prepare oder reset: Anteile ohne Anlauf uebernehmen
+        const bool first = fresh;           // first block after preparation or reset: take shares without start-up
         fresh = false;
         const float mixTarget = clampF (p.mix, 0.0f, 1.0f);
         const bool hasExtra = extraL != nullptr && extraR != nullptr;
         const float extraTarget = clampF (extraMix, 0.0f, 1.0f);
 
-        // aus und ausgeklungen: nichts anfassen (das zweite Signal kommt trocken dazu)
+        // out and decayed: nothing to touch (the second signal comes dry)
         const bool extraIdle = hasExtra ? (extraTarget <= 0.0f && extraNow < 1.0e-5f) : true;
         if (mixTarget <= 0.0f && mixNow < 1.0e-5f && extraIdle && tailSamples <= 0)
         {
@@ -176,26 +164,28 @@ public:
         const auto& m = modeTable()[(size_t) clampInt (p.mode, 0, numModes - 1)];
         const double t60 = clampF (p.decay, 0.1f, 200.0f);
         const double sizeScale = (double) clampF (p.size, 0.2f, 3.0f) * m.lengthScale;
-        // Der Koeffizient der Eingangs-Allpaesse bleibt unter 1: bei genau 1 (Platte mit voller Diffusion) reicht der Allpass
-        // den Eingang nur noch umgekehrt durch, und sein Speicher waechst ohne Grenze (gefunden von Codex am 14.12.2026).
+        // The coefficient of the input all-pass filters remains below 1: at exactly 1 (plate with full diffusion),
+        // the allpass passes through the input only inversely, and its memory waches without limit (found by Codex on
+        // 14.12.2026).
         const float  diff = std::min (maxDiffusion, clampF (p.diffusion, 0.0f, 1.0f) * m.diffusion);
         const float  dampA = (float) dampCoefficient (p.dampHz * m.bright, sr);
         const float  lowB  = (float) (1.0 - std::exp (-6.283185307179586 * (double) clampF (p.lowCutHz, 5.0f, 2000.0f) / sr));
-        const double modDepth = (double) clampF (p.mod, 0.0f, 1.0f) * m.modScale * 0.00035 * sr * (p.freeze ? 0.0 : 1.0);   // bis ca. 0,35 ms
+        const double modDepth = (double) clampF (p.mod, 0.0f, 1.0f) * m.modScale * 0.00035 * sr * (p.freeze ? 0.0 : 1.0);   // up to approximately 0.35 ms
         const float  shimmerTarget = p.freeze ? 0.0f : 0.7f * clampF (p.shimmer, 0.0f, 1.0f);
         const double ratio = pitchRatio (p.pitch);
         const double window = 0.1 * sr;
         const float  shiftA = (float) (1.0 - std::exp (-6.283185307179586 * 7000.0 / sr));
         const double preTarget = (double) clampF (p.preDelayMs, 0.0f, 300.0f) * 0.001 * sr;
 
-        // Verstaerkung je Umlauf fuer die Nachhallzeit, und der Eingangspegel, der den Hall bei jeder
-        // Nachhallzeit etwa gleich laut haelt (sonst wuerde ein langer Hall bei stehenden Toenen immer lauter)
+        // amplification per revolution for the reverberation time, and the input level which keeps the reverberation
+        // approximately the same at each reverberation time (otherwise a long reverberation would be louder and
+        // louder with standing pitches)
         double targetLen[numLines];
         float gain[numLines];
         double meanSq = 0.0;
         for (int i = 0; i < numLines; ++i)
         {
-            // ganze Samples: ohne Modulation geht beim Auslesen dann nichts verloren (gebrochene Laufzeiten kosten Hoehen)
+            // entire samples: without modulation, nothing is lost when reading out (broken runtimes cost heights)
             targetLen[i] = std::floor (baseMs()[i] * 0.001 * sr * sizeScale + 0.5);
             const double tau = targetLen[i] * (1.0 + m.loopAllpass) / sr;
             const double g = std::pow (10.0, -3.0 * tau / t60);
@@ -206,7 +196,7 @@ public:
         const float inputTarget = p.freeze ? 0.0f : (float) std::sqrt (std::fmax (1.0e-4, 1.0 - meanSq));
         const float holdTarget = p.freeze ? 1.0f : 0.0f;
 
-        // die Zeiger der Modulation nachstellen
+        // readjust the pointers of the modulation
         for (int i = 0; i < numLines; ++i)
         {
             const double fix = 1.5 - 0.5 * (lfoRe[i] * lfoRe[i] + lfoIm[i] * lfoIm[i]);
@@ -221,7 +211,8 @@ public:
             inputNow = inputTarget;  widthNow = clampF (p.width, 0.0f, 1.0f);
             if (first)
             {
-                // sonst kaeme am Anfang einer Aufnahme das trockene Signal durch, bis der Mix angelaufen ist
+                // otherwise, at the beginning of a recording, the dry signal would pass through until the mix has
+                // started.
                 mixNow = mixTarget;  extraNow = extraTarget;  hold = holdTarget;  shimmerNow = shimmerTarget;
             }
         }
@@ -246,16 +237,16 @@ public:
 
             const float dry[2] = { left[n], right[n] };
             const float extra[2] = { hasExtra ? extraL[n] : 0.0f, hasExtra ? extraR[n] : 0.0f };
-            // Eigene Send-Regler pro Aufnahme: nur der gesendete Anteil wird
-            // dem trockenen Signal entnommen und in den gemeinsamen Raum geschickt.
+            // Own send controls per recording: only the transmitted part is taken from the dry signal and sent into
+            // the common room.
             const float send[2] = { sendL ? sendL[n] : extra[0], sendR ? sendR[n] : extra[1] };
 
-            // Der Hall kommt mit dem groesseren der beiden Anteile heraus, hinein laeuft jedes Signal im Verhaeltnis dazu.
-            // Ohne zweites Signal ist wet gleich mixNow und der Eingang das unveraenderte Signal.
+            // The reverb comes out with the larger of the two parts, in each signal runs in proportion to it.
+            // Without a second signal, wet is equal to mixNow and the input is the unchanged signal.
             const float wet = mixNow > extraNow ? mixNow : extraNow;
             const float feedMain = wet > 0.0f ? mixNow / wet : 0.0f, feedExtra = wet > 0.0f ? extraNow / wet : 0.0f;
 
-            // Vorverzoegerung und Diffusion des Eingangs
+            // Predeployment and diffusion of the input
             float in[2];
             for (int c = 0; c < 2; ++c)
             {
@@ -266,7 +257,7 @@ public:
                 in[c] = x * inputNow;
             }
 
-            // Leitungen auslesen (modulierte Laufzeit), daempfen, auf Nachhallzeit bringen
+            // Read lines (modulated runtime), dampen, reverberate
             float d[numLines], x[numLines];
             for (int i = 0; i < numLines; ++i)
             {
@@ -277,13 +268,13 @@ public:
 
                 d[i] = line[i].read (len[i] + modNow * (1.0 + lfoRe[i]));
 
-                lp[i] += dampA * (d[i] - lp[i]);                         // Hoehen
-                lowState[i] += lowB * (lp[i] - lowState[i]);             // Tiefen
+                lp[i] += dampA * (d[i] - lp[i]);                         // High altitudes
+                lowState[i] += lowB * (lp[i] - lowState[i]);             // Depth
                 const float shaped = (lp[i] - lowState[i]) * gain[i];
-                x[i] = shaped + hold * (d[i] - shaped);                  // Halten: ungedaempft und ohne Verlust weiter
+                x[i] = shaped + hold * (d[i] - shaped);                  // Holding: undamped and without loss
             }
 
-            // Hadamard-Matrix (verlustfrei): jede Leitung speist alle anderen
+            // Hadamard matrix (lossless): each line feeds all the others
             for (int span = 1; span < numLines; span <<= 1)
                 for (int i = 0; i < numLines; i += span << 1)
                     for (int j = i; j < i + span; ++j)
@@ -294,7 +285,7 @@ public:
                     }
             for (auto& v : x) v *= 0.35355339f;
 
-            // Shimmer: ein Teil der Rueckkopplung kommt in der Tonhoehe versetzt zurueck, der Rest entsprechend leiser
+            // Shimmer: part of the feedback comes back offset in the pitch, the rest correspondingly quieter
             if (shimmerNow > 1.0e-4f)
             {
                 const float keep = std::sqrt (1.0f - shimmerNow * shimmerNow);
@@ -309,7 +300,7 @@ public:
             }
             else
             {
-                // Shimmer aus: sein Speicher laeuft leer, damit beim Einschalten nichts Altes wiederkommt
+                // Shimmer aus: his memory runs empty so that nothing old comes back when switched on
                 for (int c = 0; c < 2; ++c)
                 {
                     shifter[c].buffer.write (0.0f);
@@ -317,20 +308,20 @@ public:
                 }
             }
 
-            // zurueck in die Leitungen, dazu der Eingang: gerade Leitungen links, ungerade rechts
+            // back to the lines, to the input: straight lines on the left, odd right
             for (int i = 0; i < numLines; ++i)
             {
                 float v = x[i] + in[i & 1] * 0.5f;
                 if (m.loopAllpass > 0.0)
                     v = loopAp[i].allpass (v, len[i] * m.loopAllpass, 0.55f);
                 else
-                    loopAp[i].write (0.0f);                                 // ruhende Allpaesse (nur Weite nutzt sie) laufen leer
-                v = v > 8.0f ? 8.0f : (v < -8.0f ? -8.0f : v);           // Notbremse, im Betrieb nie erreicht
+                    loopAp[i].write (0.0f);                                 // And then the idols (they will be used only) run empty.
+                v = v > 8.0f ? 8.0f : (v < -8.0f ? -8.0f : v);           // Emergency brake, never reached in service
                 line[i].write (v);
             }
 
-            // Ausgang: je Kanal vier Leitungen mit wechselndem Vorzeichen
-            // 1,28: gemessener Ausgleich, damit der Hall bei stehendem Eingang so laut ist wie der Eingang selbst
+            // Output: per channel four lines with changing sign 1.28: measured compensation so that the reverb is as
+            // loud as the input itself when the input is stationary
             const float wl = 1.28f * (d[0] - d[2] + d[4] - d[6]);
             const float wr = 1.28f * (d[1] - d[3] + d[5] - d[7]);
             const float mid = 0.5f * (wl + wr), side = 0.5f * (wl - wr) * widthNow;
@@ -343,14 +334,14 @@ public:
             meter = (float) (a * 0.5) > meter ? (float) (a * 0.5) : meter * meterDecay;
         }
 
-        // merken, ob noch etwas klingt (damit ein ausgeschalteter Hall wieder bitgenau durchreicht)
+        // Notice if something else sounds (so that a switched-off reverb passes through again bit accurately)
         if (peak > 1.0e-6 || mixTarget > 0.0f || (hasExtra && extraTarget > 0.0f))
             tailSamples = (long) (0.5 * sr);
         else
             tailSamples -= numSamples;
     }
 
-    /** Pegel des Halls (Spitze, weich abfallend), fuer die Anzeige. */
+    /** level of the reverb (top, softly sloping), for display. */
     float level() const noexcept    { return meter; }
 
     static double pitchRatio (int pitch) noexcept
@@ -365,22 +356,22 @@ private:
     static const std::array<ModeInfo, numModes>& modeTable() noexcept
     {
         static const std::array<ModeInfo, numModes> table {{
-            { 0.45, 0.0,  0.5, 0.80f, 1.0f },      // Raum: kurze Leitungen, schnell dicht
-            { 1.00, 0.0,  1.0, 0.90f, 1.0f },      // Halle
-            { 0.30, 0.0,  0.7, 1.00f, 1.6f },      // Platte: sehr dicht, hell
-            { 1.60, 0.31, 1.5, 0.95f, 0.8f },      // Weite: lange Leitungen, Allpaesse im Umlauf, baut sich langsam auf
+            { 0.45, 0.0,  0.5, 0.80f, 1.0f },      // Space: short lines, fast tight
+            { 1.00, 0.0,  1.0, 0.90f, 1.0f },      // reverb
+            { 0.30, 0.0,  0.7, 1.00f, 1.6f },      // Plate: very dense, bright
+            { 1.60, 0.31, 1.5, 0.95f, 0.8f },      // Width: long lines, all-pass filters in circulation, builds up slowly
         }};
         return table;
     }
 
-    /** Laufzeiten der acht Leitungen bei Groesse 1 in Millisekunden, ohne gemeinsame Teiler. */
+    /** Runtimes of the eight lines at Size 1 in milliseconds, without common dividers. */
     static const double* baseMs() noexcept
     {
         static const double ms[numLines] = { 31.71, 37.11, 41.27, 47.93, 53.89, 61.13, 67.31, 73.69 };
         return ms;
     }
 
-    /** Tiefpass der Hoehendaempfung. Ab 19 kHz ist sie aus: ein einpoliger Tiefpass nimmt sonst auch dann noch Hoehen weg. */
+    /** From 19 kHz, it is off: a single-pole low-pass filter also removes altitudes. */
     static double dampCoefficient (float hz, double sampleRate) noexcept
     {
         return hz >= 19000.0f ? 1.0 : 1.0 - std::exp (-6.283185307179586 * (double) clampF (hz, 200.0f, 19000.0f) / sampleRate);
@@ -390,7 +381,7 @@ private:
     static int   clampInt (int v, int lo, int hi) noexcept       { return v < lo ? lo : (v > hi ? hi : v); }
     static size_t sizeFor (double samples)                       { size_t n = 64; while ((double) n < samples + 8.0) n <<= 1; return n; }
 
-    /** Ringpuffer mit gebrochener Verzoegerung (Hermite) und einem Allpass darauf. */
+    /** Ring buffer with broken deformation (Hermite) and an all-pass on it. */
     struct Delay
     {
         void resize (size_t n)      { data.assign (n, 0.0f); mask = n - 1; pos = 0; }
@@ -400,7 +391,7 @@ private:
             pos = (pos + 1) & mask;
             data[pos] = v;
         }
-        /** Wert von vor delay Samples (mindestens 1, gebrochen erlaubt). */
+        /** Value of pre-delay samples (at least 1, broken allowed). */
         float read (double delay) const noexcept
         {
             delay = delay < 1.0 ? 1.0 : (delay > (double) mask - 4.0 ? (double) mask - 4.0 : delay);
@@ -411,7 +402,7 @@ private:
             const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
             return ((c3 * t + c2) * t + c1) * t + y1;
         }
-        /** Allpass nach Schroeder mit der Laufzeit delay und dem Koeffizienten g. */
+        /** Allpass according to Schroeder with the runtime delay and the coefficient g. */
         float allpass (float x, double delay, float g) noexcept
         {
             const float delayed = read (delay < 2.0 ? 1.0 : delay - 1.0);
@@ -424,7 +415,7 @@ private:
         size_t mask = 0, pos = 0;
     };
 
-    /** Tonhoehenversetzer: zwei Abgriffe, deren Verzoegerung laeuft, im Wechsel ueberblendet. */
+    /** Pitch shift using two crossfaded delay taps. */
     struct Shifter
     {
         float process (float x, double ratio, double window) noexcept

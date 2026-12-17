@@ -15,7 +15,7 @@ static Range skewed (float lo, float hi, float centre)
     return r;
 }
 
-/** Text des Hosts fuer Schwinden und Glanz: unter null steht dort, wem der Regler folgt, sonst Prozent. */
+/** Text of the host for Fade and shine: below zero is where the control follows, otherwise percent. */
 static juce::AudioParameterFloatAttributes followText (const char* leader)
 {
     const juce::String text = juce::String ("follows ") + leader;
@@ -74,7 +74,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
     juce::StringArray fugueNames { "Off" };
     for (const auto& f : bach::fugues)
         fugueNames.add (f.name);
-    fugueNames.add ("Own MIDI File");               // bach::userChoice, immer der letzte Eintrag
+    fugueNames.add ("Own MIDI File");               // bach::userChoice, always the last entry
 
     layout.add (std::make_unique<Group> ("drone", "Drone", "|",
         std::make_unique<juce::AudioParameterBool> (pid ("droneOn"), "Drone On", false),
@@ -107,7 +107,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
         std::make_unique<Choice> (pid ("droneSrc3"), "Drone Source 3", sources, 0),
         std::make_unique<Choice> (pid ("droneSrc4"), "Drone Source 4", sources, 0),
         std::make_unique<Choice> (pid ("droneSrc5"), "Drone Source 5", sources, 0),
-        // leichter und luftiger: neue Parameter statt weiterer Eintraege in Oktave oder Stimmung, damit alte Automationen gelten
+        // lighter and more airy: new parameters instead of further inputs in octave or mood, so that old automations
+        // apply
         std::make_unique<Choice> (pid ("droneLift"), "Drone Upper Layers (oct)", juce::StringArray { "0", "+1", "+2" }, 0),
         std::make_unique<Float>  (pid ("droneSmooth"), "Drone Smoothness", Range (0.0f, 1.0f), 0.0f),
         std::make_unique<Float>  (pid ("droneAir"), "Drone Air", Range (0.0f, 1.0f), 0.0f)));
@@ -138,7 +139,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
                                                                            juce::String ("Found: ") + found::categories[c].label, true));
     layout.add (std::move (foundGroup));
 
-    // Equalizer: vier Baender, Grundeinstellung ohne Wirkung (alle Gains 0)
+    // Equalizer: four bands, default setting without effect (all gains 0)
     auto eqGroup = std::make_unique<Group> ("eq", "Equalizer", "|",
         std::make_unique<juce::AudioParameterBool> (pid ("eqOn"), "EQ On", false));
     const juce::StringArray eqTypes { "Off", "Low Cut", "Low Shelf", "Bell", "Notch", "Band Pass", "High Shelf", "High Cut" };
@@ -156,17 +157,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
     layout.add (std::move (eqGroup));
 
     layout.add (std::make_unique<Group> ("out", "Output", "|",
-        std::make_unique<Float> (pid ("gain"), "Gain (dB)", Range (-36.0f, 12.0f), effectVersion ? 0.0f : -6.0f)));     // als Effekt neutral
+        std::make_unique<Float> (pid ("gain"), "Gain (dB)", Range (-36.0f, 12.0f), effectVersion ? 0.0f : -6.0f)));     // As an effect neutral
 
-    // Eingang der Effekt-Fassung. Die Instrument-Fassung hat dieselben Parameter (ohne Wirkung), damit der Zustand
-    // zwischen beiden austauschbar bleibt.
+    // The instrument mount has the same parameters (without effect) so that the state between the two remains
+    // interchangeable.
     layout.add (std::make_unique<Group> ("input", "Input", "|",
         std::make_unique<juce::AudioParameterBool> (pid ("inputOn"), "Input On", true),
         std::make_unique<Float> (pid ("inputLevel"), "Input Level (dB)", Range (-24.0f, 24.0f), 0.0f)));
 
-    // Umbauten an den Klangerzeugern (14.12.2026), ans Ende gehaengt. Grundstellung: alles wie bisher.
-    // Schwinden und Glanz haben am unteren Ende den Zustand "folgt" (drone::follows): so gelten alte Projekte und
-    // Automationen von Schwebung und Luft weiter.
+    // Changes to the sound generators (14.12.2026), hung at the end. Basic position: everything as before.
+    // Fade and shine have the state "follows" at the lower end (drone::follows): so old projects and automation of
+    // beat and air continue to apply.
     layout.add (std::make_unique<Group> ("shape", "Sound Shaping", "|",
         std::make_unique<Float> (pid ("saturation"), "Ladder Saturation", Range (0.0f, 1.0f), 1.0f),
         std::make_unique<Float> (pid ("droneThin"), "Drone Untangle", Range (0.0f, 1.0f), 0.0f),
@@ -206,13 +207,14 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
     synth.addSound (new LabSound());
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new LabVoice (voiceParams));
-    synth.setMinimumRenderingSubdivisionSize (4, true);      // MIDI auf ein Sample genau (4 Samples im hohen Takt)
+    synth.setMinimumRenderingSubdivisionSize (4, true);      // MIDI on one sample exactly (4 samples in high beat)
 }
 
 double FilterlaborProcessor::getTailLengthSeconds() const
 {
-    // Der Drone laeuft ohne Tasten weiter, ein gehaltener Hall ebenso: fuer den Host ein Generator ohne Ende.
-    // Der Hall zaehlt auch, solange der Nachhall der Fundklaenge noch klingt (ihr Anteil ist vom Hall-Mix unabhaengig).
+    // The drone continues to run without buttons, a held reverb as well: for the host a generator without end.
+    // The reverb also counts as long as the reverberation of the Found Sounds still sounds (their share is
+    // independent of the reverb mix).
     const bool reverbOn = value ("revMix") > 0.0f || foundTail.load (std::memory_order_relaxed);
     if (value ("droneOn") > 0.5f || (value ("foundOn") > 0.5f && value ("foundLink") < 0.5f) || (reverbOn && value ("revFreeze") > 0.5f))
         return std::numeric_limits<double>::infinity();
@@ -220,15 +222,15 @@ double FilterlaborProcessor::getTailLengthSeconds() const
     double tail = (double) juce::jmax (value ("aRelease"), 4.0f);
     if (effect && value ("inputOn") > 0.5f)
     {
-        // Effekt: das Filter des Eingangs klingt nach, je mehr Resonanz und je tiefer der Cutoff, desto laenger
-        // (langsamster Pol des Ladders). Ab etwa 90 % Resonanz schwingt es von selbst weiter.
-        // die groesste Rueckkopplung haengt an der Saettigung: unter rund 78 % schwingt das Filter nie von selbst
+        // Effect: the filter of the input sounds, the more resonance and the lower the cutoff, the longer (slowest
+        // pole of the ladder), and from about 90% resonance it continues to oscillate by itself.
+        // the greatest feedback depends on saturation: below about 78%, the filter never vibrates by itself
         const double k = LadderFilter::maxFeedback ((double) value ("saturation"))
                          * juce::jmin (1.0, (double) value ("resonance") * (1.0 + 0.25 * (double) value ("droneMove")));
         if (k >= 3.9)
             return std::numeric_limits<double>::infinity();
-        // tiefster Cutoff, den der Eingang erreichen kann: Filterbewegung, LFO und der Versatz der Kanaele ziehen ihn
-        // nach unten, das Filter selbst endet bei 5 Hz (vorher stand hier 20 Hz ohne LFO: bis zum Vierfachen zu kurz)
+        // lowest cutoff that the input can reach: filter movement, LFO and the offset of the channels pull it
+        // downwards, the filter itself ends at 5 Hz (previously 20 Hz without LFO: up to four times too short)
         const double down = (double) value ("droneFilterMove") + (double) value ("lfoDepth") + 0.06 * (double) value ("droneWidth");
         const double lowest = juce::jmax (5.0, (double) value ("cutoff") * std::exp2 (-down));
         tail = juce::jmax (tail, 6.9 / (6.283185307179586 * lowest * (1.0 - std::pow (k / 4.0, 0.25))));
@@ -252,12 +254,12 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
         (size_t) 2, (size_t) oversamplingStages,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
     oversampling->initProcessing ((size_t) maxBlock);
-    // Gemeldet wird nur der Weg nach unten: das Signal entsteht erst im hohen Takt und durchlaeuft das
-    // Hochtakten nie. Gemessen sind 2,08 Samples (hin und zurueck waeren es 4,43).
-    // Als Effekt laeuft der Eingang hin und zurueck: dann gilt der ganze Weg.
+    // Report only downsampling latency. The synth generates its signal at the higher rate.
+    // As an effect, the input runs back and forth: then the whole way applies.
     setLatencySamples (juce::roundToInt ((effect ? 1.0f : 0.5f) * oversampling->getLatencyInSamples()));
     inputScratch.setSize (2, maxBlock << oversamplingStages, false, true, false);
-    // Effekt im Bypass: der Eingang kommt um die gemeldete Latenz verzoegert heraus, sonst verrutscht er gegen andere Spuren
+    // Effect in the bypass: the input comes out warped around the reported latency, otherwise it slips against other
+    // tracks
     dryDelay = juce::jlimit (1, (int) dryRing[0].size(), getLatencySamples());
     dryScratch.setSize (2, juce::jmax (maxBlock, 4096), false, true, false);
     for (auto& ring : dryRing)
@@ -281,7 +283,7 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     equalizer.prepare (sampleRate);
     foundLibrary.start();
     synth.allNotesOff (0, false);
-    lastGain = -1.0f;           // der erste Block uebernimmt Gain ohne Rampe: der erste Anschlag einer Aufnahme bleibt ganz
+    lastGain = -1.0f;           // the first block takes over Gain without a ramp: the first stop of a recording remains completely
 }
 
 void FilterlaborProcessor::readParameters()
@@ -339,7 +341,7 @@ void FilterlaborProcessor::readParameters()
     d.thin          = value ("droneThin");
     d.ensemble      = { value ("droneEnsemble") > 0.5f, value ("droneDensity"), value ("droneChange"), value ("droneHold") > 0.5f };
     d.detune        = value ("droneDetune");
-    // unteres Ende des Bereichs: Schwinden folgt der Schwebung, Glanz folgt der Luft (wie vor dem Umbau)
+    // lower end of the area: Fade follows beat, shine follows air (as before remodeling)
     const float fade = value ("droneFade"), airLines = value ("droneAirLines");
     d.fading        = drone::isFollowing (fade) ? -1.0f : juce::jmax (0.0f, fade);
     d.airLines      = drone::isFollowing (airLines) ? -1.0f : juce::jmax (0.0f, airLines);
@@ -366,7 +368,7 @@ void FilterlaborProcessor::readParameters()
 
     eqParams = currentEqParams();
 
-    // der Drone laeuft durch dasselbe Filter A wie die Stimmen
+    // the drone runs through the same filter A as the voices
     d.cutoffHz = p.cutoffHz;   d.resonance = p.resonance;   d.driveGain = p.driveGain;
     d.bassComp = p.bassComp;   d.slope = p.slope;           d.iterations = p.iterations;
     d.saturation = p.saturation;
@@ -492,8 +494,8 @@ juce::StringArray FilterlaborProcessor::dronePresetNames()
 
 int FilterlaborProcessor::dronePresetChoice() const
 {
-    // Der Name gilt vor der Nummer: so bleibt die Auswahl richtig, auch wenn die Tabelle spaeter umsortiert wird.
-    // Projekte aus der Zeit vor dem Namen haben nur die Nummer.
+    // The name is valid before the number: so the selection remains correct, even if the table is resorted later.
+    // Projects from the time before the name have only the number.
     const auto name = apvts.state.getProperty ("dronePresetName", juce::String()).toString();
     if (name.isNotEmpty())
         for (int i = 0; i < dronePresets::count; ++i)
@@ -514,7 +516,7 @@ juce::String FilterlaborProcessor::dronePresetName() const
     return user.isNotEmpty() ? user : dronePresetNames()[dronePresetChoice()];
 }
 
-/** Werte eines Werkspresets. Die Liste der betroffenen Parameter kommt immer aus einem Preset, auch fuer die Standardwerte. */
+/** The list of affected parameters always comes from a preset, even for the default values. */
 FilterlaborProcessor::PresetValues FilterlaborProcessor::factoryPresetValues (int choice, bool withSamples) const
 {
     PresetValues values;
@@ -532,7 +534,7 @@ FilterlaborProcessor::PresetValues FilterlaborProcessor::factoryPresetValues (in
         add ("foundTone", sound.toneHz); add ("foundReverb", sound.reverb);
         for (int c = 0; c < found::numCategories; ++c)
             add ("foundCat" + juce::String (c + 1), (float) ((sound.mask >> c) & 1u));
-        // Die drei Quellen liegen in der Reihenfolge der angehakten Kategorien.
+        // The three sources are in the order of the hooked categories.
         int i = 0;
         for (int c = 0; c < found::numCategories && i < 3; ++c)
             if (withSamples || (sound.mask & (1u << c)) != 0)
@@ -563,8 +565,7 @@ void FilterlaborProcessor::applyPresetValues (const PresetValues& values, bool s
             }
     };
 
-    // Beim Rückweg zu einem alten Preset dürfen gekoppelte Samples nicht
-    // plötzlich frei weiterlaufen. Freie Mischungen bleiben unangetastet.
+    // When returning to an old preset, coupled samples must not suddenly continue to run freely.
     if (value ("foundLink") > 0.5f)
         for (const auto& v : values)
             if (v.first == "foundLink" && v.second < 0.5f)
@@ -588,7 +589,7 @@ void FilterlaborProcessor::applyDronePreset (int choice, bool switchDroneOn)
 }
 
 //==============================================================================
-// Eigene Presets
+// Own Presets
 
 static juce::File& presetFolderOverride()
 {
@@ -635,7 +636,7 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
     if (name.isEmpty())
         return false;
 
-    // gespeichert werden die echten Werte (Hz, dB, ...), damit die Datei lesbar bleibt
+    // The real values (Hz, dB, ...) are stored so that the file remains readable
     juce::XmlElement xml ("DronePreset");
     xml.setAttribute ("name", name);
     xml.setAttribute ("version", 1);
@@ -643,7 +644,7 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
     for (const auto& v : factoryPresetValues (0, value ("foundLink") > 0.5f))
         if (auto* param = apvts.getParameter (v.first))
         {
-            const float now = param->getValue();          // einmal lesen: Datei und Vergleichswert muessen gleich sein
+            const float now = param->getValue();          // once read: File and comparison value must be the same
             auto* p = xml.createNewChildElement ("P");
             p->setAttribute ("id", v.first);
             p->setAttribute ("value", (double) param->convertFrom0to1 (now));
@@ -663,7 +664,7 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
     return true;
 }
 
-/** Liest ein eigenes Preset. Fehlt ein Parameter in der Datei (aeltere Fassung), gilt sein Standardwert. Leer, wenn die Datei fehlt. */
+/** If a parameter is missing in the file (older version), its default value applies. */
 FilterlaborProcessor::PresetValues FilterlaborProcessor::userPresetValues (const juce::String& name) const
 {
     PresetValues values;
@@ -735,12 +736,12 @@ bool FilterlaborProcessor::dronePresetChanged()
 
     if (user.isNotEmpty() && cachedUserName != user)
     {
-        // nach dem Laden eines Projekts: Werte des eigenen Presets einmal von der Platte holen
+        // Restore the user preset from disk once after loading a project.
         cachedUserName = user;
         cachedUserValues = userPresetValues (user);
     }
 
-    // die Datei des eigenen Presets fehlt oder ist unlesbar: dann gilt der Klang als ungesichert
+    // the file of your own preset is missing or unreadable: then the sound is considered unsafe
     if (user.isNotEmpty() && cachedUserValues.empty())
         return true;
 
@@ -748,8 +749,8 @@ bool FilterlaborProcessor::dronePresetChanged()
     for (const auto& v : values)
         if (auto* param = apvts.getParameter (v.first))
         {
-            // Schwinden und Glanz: erst der Zustand ("folgt" oder ein Wert), dann die Zahl. Zwei Werte unter null sind
-            // beide "folgt" und damit gleich, ein Wechsel zwischen "folgt" und 0 % zaehlt immer als Aenderung.
+            // Fade and shine: first the state ("follows" or a value), then the number. Two values below zero are both
+            // "follows" and thus equal, a change between "follows" and 0% always counts as change.
             if (v.first == "droneFade" || v.first == "droneAirLines")
             {
                 const bool followsNow = drone::isFollowing (param->convertFrom0to1 (param->getValue()));
@@ -778,15 +779,15 @@ void FilterlaborProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffe
 
 void FilterlaborProcessor::reset()
 {
-    // Der Host ruft das beim Anhalten und vor einem neuen Start, auch von einem anderen Thread als dem Audio-Thread:
-    // hier nur vormerken, geleert wird am Anfang des naechsten Blocks.
+    // The host calls this when it stops and before a new start, even from a thread other than the audio thread:
+    // Just note here, emptied at the beginning of the next block.
     resetPending.store (true, std::memory_order_release);
 }
 
 void FilterlaborProcessor::silence (bool keepDry)
 {
-    // Gehaltene Toene, Pedale, der Nachhall und alle Speicher mit fremdem Audio. Der Drone selbst laeuft weiter
-    // (er ist ein Generator ohne Tasten), nur das Filter seines Effekt-Eingangs wird geleert.
+    // Clear held notes, pedals, reverb and external audio buffers. Keep the drone running and reset only its FX input
+    // filter.
     synth.allNotesOff (0, false);
     previewVoice.stopNote (0, false);
     previewRequest.store (-1, std::memory_order_relaxed);
@@ -810,7 +811,7 @@ void FilterlaborProcessor::silence (bool keepDry)
 
 void FilterlaborProcessor::playMidi (const juce::MidiMessageMetadata& meta)
 {
-    // Kanalnachrichten haben hoechstens drei Bytes und brauchen keinen Speicher. SysEx geht den Synth nichts an.
+    // Channel messages have a maximum of three bytes and do not need memory. SysEx does not concern the synth.
     if (meta.numBytes > 0 && meta.numBytes <= 3 && meta.data[0] < 0xf0)
         synth.handleMidiEvent (juce::MidiMessage (meta.data, meta.numBytes, 0.0));
 }
@@ -819,7 +820,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
 {
     juce::ScopedNoDenormals noDenormals;
     if (! effect)
-        buffer.clear();                 // als Instrument gibt es keinen Eingang, der Puffer kann beliebiges enthalten
+        buffer.clear();                 // as an instrument there is no input, the buffer can contain any
 
     if (oversampling == nullptr || buffer.getNumChannels() < 2)
     {
@@ -835,8 +836,9 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
     if (resetPending.exchange (false, std::memory_order_acq_rel))
         silence (false);
 
-    // Bypass: ueber 10 ms ueberblenden. Solange laeuft das Plugin weiter (auch seine Note-offs), danach ruht es.
-    // Die verzoegerte Kopie des Eingangs passt nur fuer Bloecke bis zur vorbereiteten Groesse: sonst wird hart geschaltet.
+    // Bypass: fade over 10 ms. As long as the plugin continues to run (including its note-offs), then it rests.
+    // The delayed copy of the input only fits for blocks up to the prepared size: otherwise hard switching is carried
+    // out.
     const float bypassTarget = bypassed ? 1.0f : 0.0f;
     const bool dryKept = total <= dryScratch.getNumSamples();
     if (bypassMix != bypassTarget && effect && ! dryKept)
@@ -849,8 +851,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     if (effect)
     {
-        // Ungueltige Werte vom Host werden zu Stille, sonst blieben sie im Hochtakter haengen. Dazu die Spitze fuer
-        // die Anzeige und der um die Latenz verzoegerte Eingang (im ruhenden Bypass ist er der Ausgang).
+        // Silence non-finite host samples to protect filter state.
         float peak = 0.0f;
         int pos = dryPos;
         for (int ch = 0; ch < 2; ++ch)
@@ -878,8 +879,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
     const int preview = previewRequest.exchange (-1, std::memory_order_relaxed);
     if (resting)
     {
-        // ruhender Bypass: als Instrument Stille, als Effekt der verzoegerte Eingang. Toene gibt es keine mehr,
-        // was an MIDI kommt, wird nicht gespielt.
+        // The bypass at rest: as an instrument, silence, as an effect of the delayed input.
         midi.clear();
         for (auto& s : stageSat)
             s.store (0.0f, std::memory_order_relaxed);
@@ -900,19 +900,19 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
 
     juce::dsp::AudioBlock<float> whole (buffer.getArrayOfWritePointers(), 2, (size_t) total);
 
-    // MIDI geht Ereignis fuer Ereignis an den Synth, dazwischen wird gerendert (auf ein Sample des Hosts genau).
-    // So braucht es keinen zweiten Puffer, und ein Note-off wirkt auch in einem Block ohne Samples.
+    // MIDI goes to the synth event by event, in between it is rendered (on a sample of the host exactly).
+    // So it does not need a second buffer, and a note-off also works in a block without samples.
     auto midiNext = midi.cbegin();
     const auto midiEnd = midi.cend();
 
-    // Der Host darf groessere Bloecke schicken als angekuendigt: in Portionen verarbeiten
+    // The host may send larger blocks than before: processed in portions
     for (int offset = 0; offset < total; offset += maxBlock)
     {
         const int len = juce::jmin (maxBlock, total - offset);
         auto block = whole.getSubBlock ((size_t) offset, (size_t) len);
 
-        // Stimmen direkt im ueberabgetasteten Takt rendern, danach einmal heruntertakten
-        // Als Effekt steht im Puffer der Eingang: hochtakten und beiseitelegen, er laeuft im Drone durch das Filter.
+        // Render voices at the oversampled rate and downsample once. For FX, upsample the input separately for the
+        // drone filter.
         auto os = oversampling->processSamplesUp (block);
         float* channels[2] = { os.getChannelPointer (0), os.getChannelPointer (1) };
         const int osLen = (int) os.getNumSamples();
@@ -943,21 +943,22 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             synth.renderNextBlock (osBuffer, emptyMidi, done, osLen - done);
         previewVoice.renderNextBlock (osBuffer, 0, osLen);
 
-        // Drone-Generator dazumischen (laeuft ohne gedrueckte Taste), als Effekt samt dem gefilterten Eingang
+        // mix the drone generator (runs without a pressed button), as an effect together with the filtered input
         drone.process (channels[0], channels[1], osBuffer.getNumSamples(), droneParams,
                        useInput ? inputScratch.getReadPointer (0) : nullptr, useInput ? inputScratch.getReadPointer (1) : nullptr);
 
-        // Fett-Stufe hinter dem Filter, noch im ueberabgetasteten Takt (weniger Aliasing)
+        // Fat level behind the filter, still in oversampled beat (less aliasing)
         fattener.process (channels[0], channels[1], osBuffer.getNumSamples());
 
         oversampling->processSamplesDown (block);
 
-        // Ab hier im normalen Takt. Die Fundklaenge entstehen in einem eigenen Puffer, damit sie ihren eigenen
-        // Anteil im Hall bekommen (foundReverb), unabhaengig vom Hall-Mix des uebrigen Klangs.
+        // The Found Sounds are created in their own buffer so that they get their own share in the reverb
+        // (foundReverb), regardless of the reverb mix of the other sound.
         float* outL = buffer.getWritePointer (0) + offset;
         float* outR = buffer.getWritePointer (1) + offset;
 
-        // Luft des Drones: folgt seinem Pegel, kommt hinter Fett-Stufe und Heruntertakten dazu und geht mit in den Hall
+        // Air of the drone: follows its level, comes behind Fat stage and down clocking and goes with it into the
+        // reverb
         AirParams airParams;
         airParams.amount = droneParams.air;
         airParams.drive  = drone.airDrive();
@@ -973,9 +974,10 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         foundScratch.clear (0, len);
         foundMixer.process (foundL, foundR, len, foundParams, sendL, sendR);
 
-        // Hall: der Klang mit dem Hall-Mix, die Fundklaenge mit ihrem eigenen Anteil. Nach dem Ausblenden der
-        // Fundklaenge gilt ihr Anteil weiter, bis ihr Nachhall verklungen ist (bei "Halten": solange er steht).
-        // Danach gibt es kein zweites Signal mehr, und bei Mix 0 bleibt der Puffer unberuehrt.
+        // reverb: the sound with the reverb mix, the Found Sounds with their own share. After hiding the Found
+        // Sounds, their share continues to apply until their reverberation has faded (in "hold": as long as it
+        // stands).
+        // After that, there is no second signal and at Mix 0 the buffer remains unaffected.
         const bool foundRunning = foundMixer.active();
         if (foundRunning)
             foundHallSamples = (long) ((1.5 * (double) reverbParams.decay + 1.0) * getSampleRate());
@@ -986,14 +988,14 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
                         foundRunning ? sendL : nullptr, foundRunning ? sendR : nullptr);
         foundLibrary.preview.process (outL, outR, len, getSampleRate());
     }
-    // was der Host hinter das Ende des Blocks gelegt hat oder in einem Block ohne Samples schickt: trotzdem annehmen
+    // what the host put behind the end of the block or sends in a block without samples: still accept
     for (; midiNext != midiEnd; ++midiNext)
         playMidi (*midiNext);
 
     reverbLevel.store (reverb.level(), std::memory_order_relaxed);
     foundTail.store (foundHallSamples > 0 && foundReverb > 0.0f, std::memory_order_relaxed);
 
-    // Equalizer auf der Summe von allem, hinter dem Hall und vor Gain
+    // Equalizer on the sum of everything, behind the reverb and before Gain
     equalizer.process (buffer.getWritePointer (0), buffer.getWritePointer (1), total, eqParams);
 
     const float gain = juce::Decibels::decibelsToGain (value ("gain"));
@@ -1004,8 +1006,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         lastGain = gain;
     }
 
-    // Schutz am Ausgang: bis 0,8 unberuehrt, darueber weich auf hoechstens 1,0. Ungueltige Werte werden still,
-    // und alles, was sie weitertragen koennte, wird geleert.
+    // Output protection leaves levels up to 0.8 untouched and soft-limits higher peaks to 1.0.
     {
         float peak = 0.0f;
         bool guarded = false, broken = false;
@@ -1043,14 +1044,14 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         }
         outPeak.store (peak, std::memory_order_relaxed);
         outGuard.store (guarded || broken ? 1.0f : 0.0f, std::memory_order_relaxed);
-        // fuer die Anzeige sammeln, bis die Oberflaeche abholt (zwischen zwei Bildern liegen viele Bloecke)
+        // collect for the display until the interface picks up (there are many blocks between two images)
         if (peak > outPeakHold.load (std::memory_order_relaxed))
             outPeakHold.store (peak, std::memory_order_relaxed);
         if (guarded || broken)
             outGuardHold.store (true, std::memory_order_relaxed);
     }
 
-    // Uebergang in den Bypass oder zurueck: Plugin gegen den verzoegerten Eingang (als Instrument gegen Stille)
+    // Transition to the bypass or back: plugin against the delayed input (as an instrument against silence)
     if (bypassMix != bypassTarget && total > 0)
     {
         const float step = (float) (1.0 / (0.010 * juce::jmax (1000.0, getSampleRate()))) * (bypassed ? 1.0f : -1.0f);
@@ -1068,17 +1069,17 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             bypassMix = m;
         }
         if (bypassed && bypassMix >= 1.0f)
-            silence (true);             // ab jetzt ruht das Plugin: nichts Altes darf nach dem Bypass wiederkommen
+            silence (true);             // from now on the plugin rests: nothing old may come back after the bypass
     }
 
-    // Anzeige: Saettigung der Stufen (Maximum ueber alle Stimmen) und Ausgang fuers Spektrum
+    // Display: Saturation of the levels (maximum over all voices) and output for the spectrum
     auto sat = previewVoice.satMeter;
     for (int v = 0; v < synth.getNumVoices(); ++v)
         if (auto* voice = dynamic_cast<LabVoice*> (synth.getVoice (v)))
             for (size_t s = 0; s < 4; ++s)
                 sat[s] = juce::jmax (sat[s], voice->satMeter[s]);
     for (size_t s = 0; s < 4; ++s)
-        sat[s] = juce::jmax (sat[s], drone.inputSat[s]);        // Effekt-Fassung: das Filter des Eingangs
+        sat[s] = juce::jmax (sat[s], drone.inputSat[s]);        // Effect version: the filter of the input
     for (size_t s = 0; s < 4; ++s)
         stageSat[s].store (sat[s], std::memory_order_relaxed);
     fatActivity.store (fattener.activity(), std::memory_order_relaxed);
@@ -1147,7 +1148,7 @@ void FilterlaborProcessor::setStateInformation (const void* data, int sizeInByte
 }
 
 //==============================================================================
-// Eigene Fuge aus einer MIDI-Datei
+// Own fugue from a MIDI file
 
 static FilterlaborProcessor::MidiFugueInfo describe (const bach::UserFugue& f, double seconds)
 {
@@ -1177,7 +1178,7 @@ void FilterlaborProcessor::restoreMidiFugue()
 
     const juce::ScopedLock lock (midiLock);
     midiInfo = fugue != nullptr ? describe (*fugue, (double) apvts.state.getProperty ("midiFugueSeconds", 0.0)) : MidiFugueInfo();
-    drone.offerUserFugue (fugue != nullptr ? fugue : new bach::UserFugue());       // eine leere entfernt die bisherige
+    drone.offerUserFugue (fugue != nullptr ? fugue : new bach::UserFugue());       // A blank is removed from the previous
 }
 
 bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& message)
@@ -1193,7 +1194,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         }
     }
 
-    // Dauer im Tempo der Datei
+    // Duration at the tempo of the file
     double seconds = 0.0;
     {
         juce::MidiFile timed (midi);
@@ -1201,13 +1202,13 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         seconds = timed.getLastTimestamp();
     }
 
-    // Zeiten in Vierteln. Dateien mit Zeitcode statt Taktraster: eine halbe Sekunde zaehlt als Viertel.
+    // Files with time code instead of clock pattern: half a second counts as quarter.
     const int format = midi.getTimeFormat();
     if (format <= 0)
         midi.convertTimestampTicksToSeconds();
     const double perBeat = format > 0 ? (double) format : 0.5;
 
-    // Obergrenze fuer alle Spuren zusammen (vorher endete nur die laufende Spur)
+    // upper limit for all tracks together (previously only the running track ended)
     const size_t maxNotes = 200000;
     std::vector<bach::MidiNote> notes;
     for (int t = 0; t < midi.getNumTracks() && notes.size() < maxNotes; ++t)
@@ -1217,7 +1218,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         for (const auto* event : track)
         {
             const auto& m = event->message;
-            if (! m.isNoteOn() || m.getChannel() == 10)             // Kanal 10 ist Schlagzeug
+            if (! m.isNoteOn() || m.getChannel() == 10)             // Channel 10 is drums.
                 continue;
             const double start = m.getTimeStamp();
             const double end = event->noteOffObject != nullptr ? event->noteOffObject->message.getTimeStamp() : start + perBeat;
@@ -1247,7 +1248,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         drone.offerUserFugue (fugue);
     }
 
-    // auswaehlen, und der Durchlauf beginnt im Tempo der Datei (soweit der Regler reicht)
+    // select, and the run starts at the tempo of the file (as far as the control is sufficient)
     auto set = [this] (const char* id, float real)
     {
         if (auto* p = apvts.getParameter (id))

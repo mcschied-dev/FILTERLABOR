@@ -1,7 +1,8 @@
-// Misst, ob die Regler des Drones greifen: jeder Regler am unteren Ende, in der Mitte und am oberen Ende,
-// daneben die Groesse, die er stellen soll (Pegelhub, Weg, Schwebungen je Sekunde, Cent, Oktaven, Seitenanteil).
-// Der Zufall ist in jedem Lauf derselbe (fester Startwert), Unterschiede kommen also vom Regler.
-// Aufruf: cmake --build build --target regler && ./build/regler
+// Measures whether the controls of the drone grasp: each control at the lower end, in the middle and at the upper
+// end, next to it the size that it should set (level stroke, distance, beats per second, cents, octaves, side
+// portion).
+// The coincidence is the same in each run (fixed starting value), so differences come from the control.
+// Run cmake --build build --target regler && ./build/regler
 #include "DroneEngine.h"
 #include <algorithm>
 #include <cstdio>
@@ -14,17 +15,20 @@ const double fs = 192000.0;
 struct Probe
 {
     double rmsDb = -200.0, sideDb = -200.0, brightHz = 0.0;
-    double levelRangeDb = 0.0, levelPath = 0.0;             // Mittel ueber die Schichten: Hub in dB, Weg in Prozent des Reglers je Minute
-    double cutRangeOct = 0.0, cutPath = 0.0;                // Cutoff: Spanne in Oktaven, Weg in Oktaven je Minute
-    double beatsPerSec = 0.0, envRangeDb = 0.0;             // Huellkurve der Mitte (100 ms)
-    double centsRange = 0.0, centsPath = 0.0, hz = 0.0;     // Tonhoehe aus den Nulldurchgaengen (nur bei einem einzelnen Sinus sinnvoll)
+    double levelRangeDb = 0.0, levelPath = 0.0;             // Average over the shifts: stroke in dB, distance in percent of control per minute
+    double cutRangeOct = 0.0, cutPath = 0.0;                // Cutoff: Span in octaves, way in octaves per minute
+    double beatsPerSec = 0.0, envRangeDb = 0.0;             // Cut-out curve of the centre (100 ms)
+    double centsRange = 0.0, centsPath = 0.0, hz = 0.0;     // pitch from the zero crossings (only meaningful for a single sine)
     std::array<int, 5> interval {};
-    std::array<float, 5> levelAt {};                        // Pegel der Schichten am Ende
+    std::array<float, 5> levelAt {};                        // Level of the layers at the end
 };
 
 double db (double v)    { return 20.0 * std::log10 (v > 1.0e-10 ? v : 1.0e-10); }
 
-/** stepAt: nach so vielen Sekunden gilt "later" statt "p" (fuer die Frage, wie schnell ein Dreh am Regler ankommt). */
+/**
+    stepAt: after so many seconds, "later" applies instead of "p" (for the question of how fast a rotation
+    arrives at the control).
+*/
 Probe run (DroneParams p, double seconds, const DroneParams* later = nullptr, double stepAt = 0.0, std::array<float, 5>* levelAfter = nullptr, double afterSeconds = 0.5)
 {
     p.on = true;
@@ -81,7 +85,7 @@ Probe run (DroneParams p, double seconds, const DroneParams* later = nullptr, do
             envSum += mid * mid;
             if (++envN >= envLen) { env.push_back (std::sqrt (envSum / (double) envN)); envSum = 0; envN = 0; }
 
-            // Nulldurchgaenge nach oben, linear zwischen den Samples
+            // Zero crossings upward, linear between the samples
             const long at = pos + i;
             if (prev < 0.0 && a >= 0.0)
             {
@@ -145,7 +149,7 @@ Probe run (DroneParams p, double seconds, const DroneParams* later = nullptr, do
     return res;
 }
 
-/** Eine einzelne Schicht als reiner Sinus, Filter weit offen: daran lassen sich Tonhoehe und Schwebung sauber ablesen. */
+/** A single layer as a pure sine, filter wide open: the tone and beat can be read cleanly. */
 DroneParams single (int layerIndex, int source = 0)
 {
     DroneParams p;
@@ -163,7 +167,7 @@ DroneParams single (int layerIndex, int source = 0)
 
 int main()
 {
-    const DroneParams base;      // Grundeinstellung des Drone-Panels
+    const DroneParams base;      // Basic setting of the drone panel
     const double longRun = 186.0, shortRun = 26.0;
 
     std::printf ("Regler des Drones: Wirkung gemessen (192 kHz, je Lauf derselbe Zufall)\n\n");

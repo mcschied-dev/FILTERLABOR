@@ -1,7 +1,7 @@
 #pragma once
 
-// Koordinaten in einem 320 x 180 großen Bezugsbild. Dieselbe Skalierung wie
-// drawCover hält Fenster und Leuchten auch bei anderem Seitenverhältnis am Ort.
+// Coordinates in a 320 x 180 reference image, the same scale as drawCover keeps windows and luminaires in place for
+// different aspect ratios.
 namespace ambientMotion
 {
 inline constexpr juce::uint32 gold = 0xffffb565, aqua = 0xff81eaff, red = 0xffff4832, white = 0xffecfaff;
@@ -42,7 +42,7 @@ inline void draw (juce::Graphics& g, const juce::Image& image, juce::Rectangle<i
         glow (x,y,1.3f,1.3f,red,0.84f * pulse);
     };
 
-    // Deterministische Tiefenebenen, keine Akkumulation von Zeitschrittfehlern.
+    // Deterministic depth levels, not an accumulation of time step errors.
     enum Kind { rain, snow, dust, marine };
     auto air = [&] (Kind kind, float x = 0, float y = 0, float w = 320, float h = 180) {
         Graphics::ScopedSaveState clip (g);

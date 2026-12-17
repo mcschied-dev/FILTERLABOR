@@ -1,4 +1,4 @@
-"""Misst eine Aufnahme: Pegel, Terzspektrum, staerkste Teiltoene und ihre Breite, Stereo, Bewegung."""
+"""Measure level, third-octave spectrum, partials, stereo width and motion."""
 import struct
 import sys
 
@@ -51,7 +51,7 @@ print("Pegel: RMS L %.1f dB, R %.1f dB, Spitze %.1f dB, Crest %.1f dB" % (
 print("Stereo: Korrelation L/R %.2f, Seite zu Mitte %.1f dB" % (
     np.corrcoef(L, R)[0, 1], db(np.sqrt(np.mean(S ** 2))) - db(np.sqrt(np.mean(M ** 2)))))
 
-# Terzspektrum (Welch ueber die ganze Aufnahme), dazu Korrelation je Band
+# Third spectrum (Welch over the entire recording), correlation per band
 N = 1 << 15
 hop = N // 4
 win = np.hanning(N)
@@ -87,7 +87,7 @@ print("Schwerpunkt %.0f Hz, 50 %% der Energie unter %.0f Hz, 90 %% unter %.0f Hz
     cent, freqs[np.searchsorted(np.cumsum(P) / total, 0.5)], freqs[np.searchsorted(np.cumsum(P) / total, 0.9)],
     freqs[np.searchsorted(np.cumsum(P) / total, 0.99)]))
 
-# staerkste Teiltoene: feines Spektrum der Mitte ueber alles, Gipfel und ihre Breite (-6 dB)
+# Strongest partials: fine spectrum of the center over everything, peaks and their width (-6 dB)
 big = 1 << int(np.floor(np.log2(n)))
 seg = M[(n - big) // 2:(n - big) // 2 + big] + 0.0
 spec = np.abs(np.fft.rfft(seg * np.hanning(big)))
@@ -118,7 +118,7 @@ print("Staerkste Teiltoene der Mitte (Aufloesung %.2f Hz): Frequenz, Pegel, Brei
 for f, m, w in peaks:
     print("   %8.2f Hz  %6.1f dB  %5.2f Hz  %s" % (f, m, w, note(f)))
 
-# Tonalitaet: wie viel Energie steckt in schmalen Linien, wie viel im Teppich dazwischen
+# Tonality: how much energy is in narrow lines, how much in the carpet in between
 k = (f2 > 60) & (f2 < 8000)
 p = spec[k] ** 2
 flat = np.exp(np.mean(np.log(p + 1e-30))) / np.mean(p)
@@ -126,7 +126,7 @@ srt = np.sort(p)[::-1]
 print("Spektrale Flachheit 60 Hz bis 8 kHz: %.4f (0 = reine Linien, 1 = Rauschen), 1 %% der Linien tragen %.0f %% der Energie" % (
     flat, 100 * srt[:max(1, len(srt) // 100)].sum() / srt.sum()))
 
-# Bewegung: Huellkurve je Oktavband (50 ms Fenster), Schwankung und haeufigste Rate
+# Movement: envelope curve per octave band (50 ms window), variation and most common rate
 print("Bewegung je Oktavband (Huellkurve in 50 ms Schritten): Pegel, Schwankung in dB (Spanne 5 bis 95 %), staerkste Rate")
 w = int(0.05 * sr)
 Nf = 4096

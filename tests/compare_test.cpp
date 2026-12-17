@@ -1,16 +1,15 @@
-// Vergleich des Filterkerns mit zwei fremden Implementierungen und mit der genau geloesten Modellgleichung.
+// Comparison of the filter core with two other implementations and with the precisely solved model equation.
 //   g++ -O2 -std=c++17 tests/compare_test.cpp -o compare_test && ./compare_test
 //
-// Verglichen werden:
-//   Labor      unser Filter (Source/LadderFilter.h) mit 1, 2 und 3 Loeserdurchlaeufen (Fast, Fine, Precise)
-//   Improved   D'Angelo und Valimaki 2013, Fassung aus tests/reference/ImprovedModel.h
-//   RK         Runge-Kutta-Simulation von Miller Puckette, Fassung aus tests/reference/RKSimulationModel.h
-//   Referenz   dieselbe Differentialgleichung, mit Runge-Kutta bei 1,536 MHz geloest. Das ist der Massstab:
-//              was das Modell selbst tut, ohne die Fehler eines Verfahrens bei normaler Abtastrate.
+// The following are compared:
+//   Laboratory our filter (Source/LadderFilter.h) with 1, 2 and 3 Loeser distances (Fast, Fine, Precise) Improved
+//   D'Angelo and Valimaki 2013, version from tests/reference/ImprovedModel.h RK Runge-Kutta simulation by Miller
+//   Puckette, version from tests/reference/RKSimulationModel.h reference the same differential equation, solved with
+//   Runge-Kutta at 1.536 MHz.
+//              what the model itself does without the errors of a procedure at normal sampling rate.
 //
-// Alle Modelle sind auf dieselbe Skala gebracht: Kleinsignal-Verstaerkung 1, Saettigung wie tanh(x),
-// Rueckkopplung k von 0 bis 4 (Selbstoszillation ab 4). RK saettigt mit einer kubischen Kennlinie statt tanh,
-// deshalb gibt es dafuer eine eigene Referenz.
+// All models are on the same scale: small signal amplification 1, saturation as tanh(x), feedback k from 0 to 4
+// (self-oscillation from 4).
 #include "../Source/LadderFilter.h"
 #include "reference/ImprovedModel.h"
 #include "reference/RKSimulationModel.h"
@@ -42,7 +41,7 @@ struct Lab final : Model
     double fs, g = 0.0, k = 0.0;
 };
 
-/** Rechnet in Volt (Saettigung bei 2 VT) und kehrt das Vorzeichen um. */
+/** Calculates in volts (saturation at 2 VT) and reverses the sign. */
 struct Improved final : Model
 {
     explicit Improved (double fs) : f ((float) fs) {}
@@ -53,7 +52,10 @@ struct Improved final : Model
     static constexpr double scale = 2.0 * VT;
 };
 
-/** Kubische Kennlinie mit Knick bei 3: dreifacher Pegel ergibt dieselbe Kruemmung wie tanh um den Nullpunkt. */
+/**
+    Cubic characteristic curve with kink at 3: triple level gives the same curvature as tanh about the zero
+    point.
+*/
 struct Rk final : Model
 {
     explicit Rk (double fs) : f ((float) fs) {}
@@ -64,7 +66,7 @@ struct Rk final : Model
     static constexpr double scale = 3.0;
 };
 
-/** Die Modellgleichung selbst, mit Runge-Kutta 4 bei sehr hoher Abtastrate. */
+/** The model equation itself, with Runge-Kutta 4 at very high sampling rate. */
 struct Ode final : Model
 {
     Ode (double fs, bool cubicCurve) : h (1.0 / fs), cubic (cubicCurve) {}
@@ -127,7 +129,7 @@ static std::unique_ptr<Model> make (int kind, double fs)
 }
 
 //==============================================================================
-// Kleinsignal: Impulsantwort, daraus der Betrag bei beliebigen Frequenzen
+// Small signal: impulse response, from which the magnitude at any frequency
 
 static std::vector<double> impulseResponse (Model& m, double fs, double fc, double k)
 {
@@ -138,7 +140,7 @@ static std::vector<double> impulseResponse (Model& m, double fs, double fc, doub
     return h;
 }
 
-/** Klingt die Impulsantwort nicht ab, schwingt das Modell bei dieser Einstellung schon von selbst. */
+/** If the impulse response does not sound off, the model already vibrates by itself at this setting. */
 static bool rings (const std::vector<double>& h)
 {
     double all = 0.0, tail = 0.0;
@@ -194,7 +196,7 @@ static Peak findPeak (Function&& mag, double fc, double limitHz)
 }
 
 //==============================================================================
-// Selbstoszillation: kurzer Anstoss, einschwingen lassen, Frequenz ueber die Nulldurchgaenge
+// Self-oscillation: short stimulus, allowing to settle, frequency over the zero crossing
 
 struct Osc { double hz = 0.0, amp = 0.0; bool finite = true, swings = false; };
 
@@ -233,7 +235,7 @@ static Osc selfOscillation (Model& m, double fs, double fc, double k)
 }
 
 //==============================================================================
-// Drive: Sinus mit festem Pegel, gemessen werden Grundton und Klirr im eingeschwungenen Zustand
+// Drive: Sine with fixed level, root tone and distortion in the steady state are measured
 
 struct Tone { double gainDb = 0.0, thd = 0.0; bool finite = true; };
 
@@ -303,10 +305,10 @@ int main()
     struct DriveCase { double f, fc, k; };
     const DriveCase driveCases[] = { { 100.0, 1000.0, 0.0 }, { 100.0, 1000.0, 3.0 }, { 1000.0, 1000.0, 0.0 }, { 1000.0, 1000.0, 3.0 } };
 
-    // --- Referenz: einmal rechnen, sie haengt nicht von der Abtastrate der Modelle ab
+    // --- Reference: once calculated, it does not depend on the sample rate of the models
     std::printf ("Rechne die Referenz (Modellgleichung bei %.3f MHz) ...\n", refRate / 1.0e6);
-    Osc refOsc[2][2][7];                // [Kennlinie][k][Cutoff]
-    Tone refTone[2][4][4];              // [Kennlinie][Fall][Pegel]
+    Osc refOsc[2][2][7];                // [characteristic][k][Cutoff]
+    Tone refTone[2][4][4];              // [characteristic][Case][Level]
     for (int curve = 0; curve < 2; ++curve)
     {
         for (int ki = 0; ki < 2; ++ki)
@@ -323,7 +325,7 @@ int main()
             }
     }
 
-    // Abweichungen unseres Filters (Fine) bei 192 kHz, fuer die Pruefungen am Ende
+    // Deviations of our filter (fine) at 192 kHz, for the tests at the end
     double labResponseError = 0.0, labPeakCents = 0.0, labPeakDb = 0.0, labOscCents = 0.0, labGainError = 0.0, labThdError = 0.0;
     bool labFinite = true;
 
@@ -334,7 +336,7 @@ int main()
         std::printf ("Abtastrate %.0f kHz%s\n", fs / 1000.0, home ? "  (so laeuft das Filter im Plugin: 4-fach bei 48 kHz)" : "  (ohne Oversampling, zum Vergleich)");
         std::printf ("================================================================================\n");
 
-        // --- 1) Frequenzgang im Kleinsignal
+        // --- 1) Frequency response in the small signal
         std::printf ("\n1) Frequenzgang im Kleinsignal: Abweichung von der Theorie in dB\n");
         struct ResponseCase { double fc, k; };
         for (const auto rc : { ResponseCase { 1000.0, 0.0 }, ResponseCase { 1000.0, 3.5 }, ResponseCase { 8000.0, 3.5 } })
@@ -383,7 +385,7 @@ int main()
             }
         }
 
-        // --- 2) Selbstoszillation
+        // ---2) Self-oscillation
         std::printf ("\n2) Selbstoszillation: Abstand zum eingestellten Cutoff in Cent, dahinter die Amplitude\n");
         std::printf ("   Die Referenz zeigt, wohin das Modell selbst driftet. Gut ist, wer nah an seiner Referenz liegt.\n");
         for (int ki = 0; ki < 2; ++ki)
@@ -418,7 +420,7 @@ int main()
             }
         }
 
-        // --- 3) Drive
+        // --- 3 - Drive
         std::printf ("\n3) Drive: Sinus durch das Filter. Je Zelle Verstaerkung des Grundtons in dB und Klirr in Prozent\n");
         for (int d = 0; d < 4; ++d)
         {
@@ -453,13 +455,13 @@ int main()
             }
         }
 
-        // --- 4) Rechenzeit
+        // --- 4) computing time
         std::printf ("\n4) Rechenzeit je Sample (Rauschen, Cutoff 1 kHz, k = 2), grobe Messung\n  ");
         for (int kind = 0; kind < numKinds; ++kind)
             std::printf ("  %s %.0f ns%s", names[kind], nanosecondsPerSample (*make (kind, fs), fs), kind + 1 < numKinds ? "," : "\n");
     }
 
-    // --- Pruefungen: nur unser Filter in der Standardeinstellung (Fine) bei 192 kHz
+    // --- Checks: only our filter in the standard setting (Fine) at 192 kHz
     std::printf ("\n================================================================================\n");
     std::printf ("Unser Filter (Fine, 192 kHz) gegen Theorie und Referenz\n");
     std::printf ("Frequenzgang: groesste Abweichung %.2f dB.  Resonanzgipfel: %.1f Cent, %.2f dB.\n", labResponseError, labPeakCents, labPeakDb);

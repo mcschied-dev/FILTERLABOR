@@ -1,7 +1,7 @@
 #pragma once
 
-// Eigenes, pixelgenaues Layout für das Editorfenster und den ganzen Bildschirm.
-// Alle Bilddateien werden außerhalb des Audio- und GUI-Threads gelesen.
+// Own, pixel-accurate layout for the editor window and the entire screen.
+// All image files are read outside the audio and GUI thread.
 class AmbientView final : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:

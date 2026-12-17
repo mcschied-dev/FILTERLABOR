@@ -1,5 +1,5 @@
-// Test des Halls:  g++ -O2 -std=c++17 tests/reverb_test.cpp -o reverb_test && ./reverb_test
-// Gemessen wird, was sich ohne Ohren pruefen laesst: Nachhallzeit, Daempfung, Pegel, Stabilitaet, Stereo, Halten, Shimmer.
+// Test of the reverb: g++ -O2 -std=c++17 tests/reverb_test.cpp -o reverb_test && ./reverb_test What can be tested
+// without ears is measured: reverberation time, damping, level, stability, stereo, holding, shimmering.
 #include "../Source/Reverb.h"
 #include <chrono>
 #include <cstdio>
@@ -15,7 +15,7 @@ int main()
     auto white = [&] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return (float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f; };
 
     struct Run { std::vector<float> l, r; bool finite = true; double peak = 0.0; };
-    // input (n, links/rechts) liefert den Eingang, change (n, Parameter) darf die Parameter im Lauf aendern
+    // input (n, left/right) provides the input, change (n, parameter) may change the parameters in run
     auto render = [&] (ReverbParams p, double seconds, auto&& input, auto&& change) {
         Reverb rev; rev.prepare (fs);
         Run out; const long total = (long) (seconds * fs);
@@ -44,7 +44,7 @@ int main()
     };
     auto dB = [] (double v) { return 20.0 * std::log10 (std::fmax (v, 1e-12)); };
 
-    // Nachhallzeit aus der rueckwaerts aufsummierten Energie (Schroeder), Gerade zwischen -5 und -35 dB
+    // Reverberation time from the energy summed up in reverse (Schroeder), straight between -5 and -35 dB
     auto measureT60 = [&] (const std::vector<float>& x, double startSeconds, double span = 30.0) {
         const long start = (long) (startSeconds * fs), n = (long) x.size();
         std::vector<double> energy ((size_t) (n - start + 1), 0.0);
@@ -64,7 +64,7 @@ int main()
     base.mix = 1.0f; base.mode = Reverb::hall; base.decay = 4.0f; base.size = 1.0f; base.preDelayMs = 0.0f;
     base.dampHz = 20000.0f; base.lowCutHz = 5.0f; base.mod = 0.0f; base.shimmer = 0.0f;
 
-    // 1. Mix 0: das Signal laeuft bitgenau durch
+    // Mix 0: the signal passes through bit-accurately
     {
         ReverbParams p = base; p.mix = 0.0f;
         std::vector<float> ref;
@@ -74,7 +74,7 @@ int main()
         check (same, "Mix 0: bitgenau durchgereicht");
     }
 
-    // 2. Nachhallzeit: Rauschstoss von 50 ms, dann den Abfall messen
+    // Reverberation time: noise of 50 ms, then measure the waste
     auto burst = [&] (long n, float& l, float& r) { l = r = 0.0f; if (n < (long) (0.05 * fs)) { l = white(); r = white(); } };
     {
         bool ok = true;
@@ -91,10 +91,10 @@ int main()
         check (ok, "Nachhallzeit: die gemessene stimmt auf 10 % mit der eingestellten");
     }
 
-    // 3. Daempfung: Hoehen klingen schneller ab, und zwar so schnell wie berechnet
+    // Damping: altitudes fade faster, as fast as calculated
     {
         ReverbParams p = base; p.decay = 6.0f; p.dampHz = 2000.0f; p.lowCutHz = 5.0f;
-        // Tonstoss von 0,2 s mit weichen Flanken, gemessen wird direkt ab seinem Ende ueber 20 dB
+        // Sound of 0.2 s with soft flanks, measured directly from its end over 20 dB
         auto shapedTone = [&] (double hz, long n) {
             const double t = (double) n / (0.2 * fs);
             return t >= 1.0 ? 0.0f : (float) (0.5 * std::sin (3.141592653589793 * t) * std::sin (3.141592653589793 * t) * std::sin (6.283185307179586 * hz * (double) n / fs));
@@ -111,11 +111,11 @@ int main()
         ReverbParams q = base; q.decay = 6.0f; q.lowCutHz = 300.0f;
         const double bassTime = measureT60 (toneBurst (q, 60.0).l, 0.2, 20.0), bassCalc = Reverb::decayAt (q, 60.0, fs);
         std::printf ("Tiefen ab 300 Hz gedaempft: 60 Hz klingt %.2f s (berechnet %.2f)\n", bassTime, bassCalc);
-        // so kurze Zeiten liegen in der Groessenordnung des Tonstosses selbst, deshalb nur die Groessenordnung
+        // such short times lie in the general order of the tone itself, therefore only the general order
         check (bassTime > 0.0 && bassTime < 0.6 && bassTime / bassCalc > 0.5 && bassTime / bassCalc < 2.0, "Daempfung: Tiefen klingen schneller ab, wie berechnet");
     }
 
-    // 4. Pegel bei stehendem Eingang: der Hall ist bei kurzer und langer Nachhallzeit etwa gleich laut
+    // Level with standing input: the reverb is roughly the same at short and long reverberation times
     {
         auto noise = [&] (long, float& l, float& r) { l = 0.25f * white(); r = 0.25f * white(); };
         const double dry = 0.25 / std::sqrt (3.0);
@@ -126,7 +126,7 @@ int main()
         check (std::fabs (dB (shortLevel) - dB (dry)) < 1.5 && std::fabs (dB (longLevel) - dB (dry)) < 1.5, "Pegel: Hall bleibt bei jeder Nachhallzeit auf 1,5 dB am Eingangspegel");
     }
 
-    // 5. Stabilitaet: alles auf Anschlag, lange Laufzeit
+    // Long-term stability at maximum settings
     {
         bool ok = true; double worst = 0.0;
         for (int mode = 0; mode < Reverb::numModes; ++mode)
@@ -142,7 +142,7 @@ int main()
         check (ok, "Stabilitaet: bleibt bei Extremwerten endlich und begrenzt");
     }
 
-    // 6. Halten: der Hall bleibt stehen, neuer Eingang kommt nicht hinein
+    // Hold: the reverb stops, new input does not come in
     {
         ReverbParams p = base; p.decay = 3.0f; p.dampHz = 5000.0f; p.lowCutHz = 100.0f; p.mod = 0.5f;
         auto out = render (p, 40.0,
@@ -160,7 +160,7 @@ int main()
         check (std::fabs (dB (during) - dB (before)) < 1.0, "Halten: neuer Eingang kommt nicht in den stehenden Hall");
     }
 
-    // 7. Stereo: aus einem Mono-Eingang wird ein breiter Hall, bei Breite 0 bleibt er mono
+    // Stereo: a mono input becomes a wide reverberation, at width 0 it remains mono
     {
         auto monoNoise = [&] (long, float& l, float& r) { l = r = 0.25f * white(); };
         auto correlation = [] (const Run& o, long from) {
@@ -177,7 +177,7 @@ int main()
         check (narrow > 0.999, "Stereo: Breite 0 ist mono");
     }
 
-    // 8. Shimmer: aus 220 Hz wird die Oktave 440 Hz, bei Quinte 329,6 Hz
+    // Shimmer: 220 Hz becomes the octave 440 Hz, at Quinte 329.6 Hz
     {
         auto toneAt = [&] (const std::vector<float>& x, double hz, double from) {
             double re = 0, im = 0, wsum = 0; const long start = (long) (from * fs), n = (long) x.size() - start;
@@ -201,7 +201,7 @@ int main()
         check (octave > 20.0 * plain + 0.002 && fifth > 0.002 && below > 0.002, "Shimmer: der versetzte Ton entsteht im Hall");
     }
 
-    // 9. Ausklang: nach dem Ende wirklich still, und danach wieder bitgenau
+    // Finish: after the end really quiet, and after that again bitaccurately
     {
         ReverbParams p = base; p.decay = 1.0f; p.mix = 0.5f;
         auto out = render (p, 30.0, burst, [&] (long n, ReverbParams& q) { q.mix = n < (long) (20.0 * fs) ? 0.5f : 0.0f; });
@@ -212,7 +212,7 @@ int main()
         check (rest < 1e-6 && exact, "Ausklang: der Hall verstummt, danach ist der Ausgang exakt still");
     }
 
-    // 10. Gleichanteil: ein Versatz am Eingang bleibt nicht im Hall stehen
+    // DC component: an offset at the input does not stop in the reverb
     {
         ReverbParams p = base; p.lowCutHz = 80.0f;
         auto out = render (p, 12.0, [&] (long, float& l, float& r) { l = r = 0.5f; }, keep);
@@ -223,7 +223,7 @@ int main()
         check (std::fabs (mean) < 0.01, "Gleichanteil: wird nicht aufgeschaukelt");
     }
 
-    // 11. Rechenzeit
+    // 11. Calculation time
     {
         Reverb rev; rev.prepare (fs);
         ReverbParams p = base; p.shimmer = 0.5f; p.mod = 0.5f; p.mode = Reverb::wide;
@@ -241,10 +241,11 @@ int main()
         check (ns * fs * 1e-9 < 0.1, "Rechenzeit: unter 10 % eines Kerns");
     }
 
-    // 12. Zweites Signal mit eigenem Hallanteil (die Fundklaenge)
+    // Second signal with its own reverb share (the Found Sounds)
     {
         struct Both { std::vector<float> l, r; };
-        // input (n, Klang links/rechts, zweites Signal links/rechts), share (n) ist der Hallanteil des zweiten Signals
+        // input (n, sound left/right, second signal left/right), share(n) is the reverb component of the second
+        // signal
         auto renderBoth = [&] (ReverbParams p, double seconds, auto&& input, auto&& share) {
             Reverb rev; rev.prepare (fs);
             Both out; const long total = (long) (seconds * fs);
@@ -264,9 +265,9 @@ int main()
             for (size_t i = (size_t) (from * rate); i < a.size() && i < b.size(); ++i) d = std::fmax (d, std::fabs ((double) a[i] - (double) b[i]));
             return d;
         };
-        auto burst = [&] (long n) { return n >= (long) fs && n < (long) (1.5 * fs) ? 0.3f * white() : 0.0f; };       // Rauschen von 1,0 bis 1,5 s
+        auto burst = [&] (long n) { return n >= (long) fs && n < (long) (1.5 * fs) ? 0.3f * white() : 0.0f; };       // Noise from 1.0 to 1.5 s
 
-        // a) beide Anteile 0: Klang plus zweites Signal, bitgenau
+        // a) both components 0: sound plus second signal, bit accurate
         {
             ReverbParams p = base; p.mix = 0.0f;
             std::vector<float> ref;
@@ -277,7 +278,7 @@ int main()
             check (same, "zweites Signal: bei Mix 0 und Anteil 0 kommt es bitgenau trocken dazu");
         }
 
-        // b) Mix 0, Anteil 100 %, das zweite Signal schweigt: der Klang bleibt unberuehrt
+        // b) Mix 0, share 100%, the second signal is silent: the sound remains unaffected
         {
             ReverbParams p = base; p.mix = 0.0f;
             std::vector<float> ref;
@@ -289,7 +290,7 @@ int main()
             check (d < 1e-7, "zweites Signal: der Klang selbst laeuft bei Mix 0 nicht in den Hall");
         }
 
-        // c) Mix 0: der Nachhall des zweiten Signals haengt nur an seinem Anteil
+        // c) Mix 0: the reverberation of the second signal depends only on its share
         double tail50 = 0.0;
         {
             ReverbParams p = base; p.mix = 0.0f;
@@ -308,7 +309,7 @@ int main()
             check (std::fabs (dB (tail50) - dB (tail25) - 6.02) < 0.3, "zweites Signal: halber Anteil, halber Nachhall (6 dB)");
         }
 
-        // d) der Hall-Mix des Klangs aendert den Nachhall des zweiten Signals nicht
+        // d) the reverb mix of the sound does not change the reverberation of the second signal
         {
             auto in = [&] (long n, float& l, float& r, float& el, float& er) { l = r = 0.0f; el = er = burst (n); };
             ReverbParams low = base; low.mix = 0.1f;
@@ -320,7 +321,7 @@ int main()
             check (std::fabs (dB (ta) - dB (tail50)) < 0.3 && std::fabs (dB (tb) - dB (tail50)) < 0.3, "zweites Signal: sein Nachhall haengt nicht am Hall-Mix des Klangs");
         }
 
-        // e) und umgekehrt: der Anteil des zweiten Signals aendert den Hall des Klangs nicht
+        // e) and vice versa: the portion of the second signal does not change the reverb of the sound
         {
             auto in = [&] (long n, float& l, float& r, float& el, float& er) { l = r = burst (n); el = er = 0.0f; };
             ReverbParams p = base; p.mix = 0.3f;
@@ -331,7 +332,7 @@ int main()
             check (d < 2e-4, "zweites Signal: der Hall des Klangs bleibt, wie er ohne es waere");
         }
 
-        // f) gleicher Anteil fuer beide: dasselbe, als liefe die Summe durch den Hall
+        // f) equal share for both: same as if the sum were running through the reverb
         {
             ReverbParams p = base; p.mix = 0.4f;
             seed = 4242u; auto sum = render (p, 3.0, [&] (long, float& l, float& r) { l = 0.2f * white() + 0.2f * white(); r = l; }, keep);
@@ -342,7 +343,7 @@ int main()
             check (d < 2e-4, "zweites Signal: gleicher Anteil wie der Klang ergibt den Hall der Summe");
         }
 
-        // g) Anteil 100 %: vom zweiten Signal kommt nichts mehr trocken (Knack bei 1 s, Vorverzoegerung 80 ms)
+        // g) Share 100%: nothing comes dry from the second signal (crack at 1 s, pre-delay 80 ms)
         {
             ReverbParams p = base; p.mix = 0.0f; p.preDelayMs = 80.0f;
             auto in = [&] (long n, float& l, float& r, float& el, float& er) { l = r = 0.0f; el = er = n == (long) fs ? 1.0f : 0.0f; };
@@ -356,8 +357,9 @@ int main()
             check (dry.l[(size_t) fs] == 1.0f && early < 1e-3 && late > 1e-3, "zweites Signal: bei Anteil 100 % ist nur noch sein Hall zu hoeren");
         }
 
-        // i) das zweite Signal faellt weg (kein Zeiger mehr), sein Anteil gilt weiter: der Nachhall klingt aus wie mit Zeiger,
-        //    danach ruht der Hall, und der Klang laeuft wieder bitgenau durch
+        // i) the second signal fades away (no more pointer), its share continues to apply: the reverberation sounds
+        // out as if with pointer,
+        //    then the reverberation rests, and the sound passes through again with bit accuracy
         {
             ReverbParams p = base; p.mix = 0.0f; p.decay = 1.5f;
             Reverb rev; rev.prepare (fs);
@@ -390,7 +392,7 @@ int main()
             check (exact, "zweites Signal: ist der Nachhall verklungen, laeuft der Klang wieder bitgenau durch");
         }
 
-        // h) Anteil im Lauf verstellen: kein Sprung, und nach dem Zudrehen endet der Hall in exakter Stille
+        // h) Percentage in the run: no jump, and after turning the reverb ends in exact silence
         {
             ReverbParams p = base; p.mix = 0.0f; p.decay = 1.0f;
             auto in = [&] (long n, float& l, float& r, float& el, float& er) { l = r = 0.0f; el = er = n < (long) (3.0 * fs) ? 0.3f * std::sin (6.283185307f * 220.0f * (float) n / (float) fs) : 0.0f; };
@@ -405,8 +407,8 @@ int main()
         }
     }
 
-    // 13. Review vom 14.12.2026: nach verklungenem Hall kommt beim Umschalten nichts Altes zurueck,
-    //     und der erste Block uebernimmt den Mix ohne Anlauf
+    // 13th Review of 14.12.2026: after fading reverb, nothing old comes back when switching,
+    //     and the first block takes over the mix without starting
     {
         std::printf ("\nUmschalten nach verklungenem Hall\n");
         auto burst = [&] (long n, float& l, float& r) { l = r = n < (long) fs ? 0.4f * (float) std::sin (6.283185307179586 * 330.0 * (double) n / fs) : 0.0f; };
@@ -443,10 +445,10 @@ int main()
         check (early == 0.0 && late > 0.01, "erster Block: bei Mix 100 % kommt nichts Trockenes durch");
     }
 
-    // --- 14. Platte mit voller Diffusion: der Speicher der Eingangs-Allpaesse darf nicht wachsen ---
-    // Bei einem Koeffizienten von genau 1 sammelt der Allpass jeden Gleichanteil ohne Grenze. Nach zwei Minuten ist sein
-    // Speicher so gross, dass ein leiser Ton nur noch in groben Stufen durchkommt. Verglichen wird deshalb die zehnte
-    // Sekunde mit der letzten: ein eingeschwungener Hall gibt in beiden dasselbe aus (220 Hz, ganze Perioden je Sekunde).
+    // --- 14th full diffusion plate: the memory of the input all-pass filters must not grow --- At a co-opitant of
+    // exactly 1 the allpass collects every DC component without limit. After two minutes its memory is so large that
+    // a low pitch passes only in rough steps. Therefore, the tenth second is compared to the last: a steady reverb
+    // outputs the same in both (220 Hz, whole periods per second).
     {
         ReverbParams p; p.mix = 1.0f; p.mode = Reverb::plate; p.diffusion = 1.0f; p.mod = 0.0f; p.decay = 1.0f;
         auto dc = [&] (long n, float& l, float& r) { l = r = 0.25f + 0.002f * (float) std::sin (6.283185307179586 * 220.0 * (double) n / fs); };

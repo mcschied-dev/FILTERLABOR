@@ -5,21 +5,19 @@
 #include <complex>
 
 /**
-    Klassischer Equalizer mit vier Baendern auf der Summe. Reines C++ ohne JUCE.
-
-    Jedes Band ist ein Filter zweiter Ordnung mit waehlbarer Art: Low Cut und High Cut (12 dB je Oktave),
-    Low Shelf und High Shelf, Bell, Notch und Band Pass. Gerechnet wird als State Variable Filter mit
-    Trapezregel (nach Zavalishin und Simper): die drei Ausgaenge Tiefpass, Bandpass und Eingang werden je nach
-    Art gemischt. Diese Form vertraegt bewegte Regler ohne Knacken und bleibt bis an die halbe Abtastrate stabil.
-
-    Frequenz, Gain und Q laufen geglaettet auf ihre Zielwerte, ein Wechsel der Art oder das Ausschalten blendet
-    das Band ueber 30 ms aus und wieder ein. Ist kein Band aktiv, wird bitgenau durchgereicht.
+    Classical equalizer with four bands on the sum. Pure C++ without JUCE. Each band is a second-order filter
+    of a selectable type: low cut and high cut (12 dB per octave), low shelf and high shelf, Bell, Notch and
+    Band Pass. The state variable filter is calculated as a trapezoidal rule (according to Zavalishin and
+    Simper): the three outputs low pass, band pass and input are mixed according to the type. This form
+    carries moving controls without clicks and remains stable up to half the sampling rate. Frequency, gain
+    and Q run smoothed to their target values, a change of type or switching off fades the band out and back
+    in over 30 ms. If no band is active, bit-precisely passes through.
 */
 struct EqBand
 {
     int   type = 0;             // Equalizer::Type
     float freq = 1000.0f;       // Hz
-    float gainDb = 0.0f;        // nur Shelf und Bell
+    float gainDb = 0.0f;        // Only Shelf and Bell
     float q = 0.71f;
 };
 
@@ -35,7 +33,7 @@ public:
     static constexpr int numBands = 4;
     enum Type { off = 0, lowCut, lowShelf, bell, notch, bandPass, highShelf, highCut, numTypes };
 
-    /** Hat die Art einen Gain? (Bei den anderen wirkt der Regler nicht.) */
+    /** Only shelves and bells use gain. */
     static bool hasGain (int type) noexcept     { return type == lowShelf || type == bell || type == highShelf; }
 
     void prepare (double newRate)
@@ -61,7 +59,7 @@ public:
 
     void process (float* left, float* right, int numSamples, const EqParams& p) noexcept
     {
-        const bool first = fresh;           // erster Block nach prepare oder reset: Baender ohne Einblenden uebernehmen
+        const bool first = fresh;           // Apply bands immediately after prepare or reset.
         fresh = false;
         bool anything = false;
         for (int i = 0; i < numBands; ++i)
@@ -70,7 +68,7 @@ public:
             anything = anything || wanted != off || bands[(size_t) i].blend > 0.0f;
         }
         if (! anything)
-            return;                         // nichts aktiv: bitgenau durchreichen
+            return;                         // nothing active: pass through bit accurately
 
         for (int n = 0; n < numSamples; ++n)
         {
@@ -100,7 +98,10 @@ public:
         }
     }
 
-    /** Verstaerkung der ganzen Kette bei einer Frequenz in dB, aus den Reglern gerechnet (fuer Anzeige und Test). */
+    /**
+        amplification of the whole chain at a frequency in dB, calculated from the controls (for display and
+        test).
+    */
     static double magnitudeDb (const EqParams& p, double hz, double sampleRate) noexcept
     {
         if (! p.on)
@@ -114,7 +115,7 @@ public:
                 continue;
 
             const auto c = coefficients (type, limitFreq (band.freq, sampleRate), band.gainDb, limitQ (band.q), sampleRate);
-            // Dasselbe Filter als analoge Uebertragungsfunktion, die Trapezregel verzerrt nur die Frequenzachse
+            // Same filter as analog transfer function, the trapezoidal rule only distorts the frequency axis
             const std::complex<double> s (0.0, std::tan (pi * std::min (hz, 0.499 * sampleRate) / sampleRate) / c.g);
             const auto h = c.m0 + (c.m1 * s + c.m2) / (s * s + c.k * s + 1.0);
             db += 20.0 * std::log10 (std::max (1.0e-9, std::abs (h)));
@@ -176,7 +177,7 @@ private:
         const int type = on ? std::clamp (wanted.type, 0, (int) numTypes - 1) : (int) off;
         if (first)
         {
-            b.type = type;                  // aus dem geladenen Zustand: gleich voll da, der erste Anschlag wird schon gefiltert
+            b.type = type;                  // Restore the full filter response before the first note.
             b.blend = b.blendTarget = type == off ? 0.0f : 1.0f;
             b.started = false;
         }
@@ -184,7 +185,7 @@ private:
 
         if (type != b.type)
         {
-            // Wechsel der Art: erst ausblenden, bei Stille umschalten und den Speicher leeren
+            // Fade out, change type and clear the filter state while silent.
             b.blendTarget = 0.0f;
             if (b.blend <= 0.0f)
             {
@@ -200,7 +201,7 @@ private:
 
         if (! b.started)
         {
-            b.logFreq = logTarget;      // frisch eingeschaltet: ohne Anlauf auf die Regler
+            b.logFreq = logTarget;      // Freshly switched on: no start-up of the controls
             b.gainDb = gainTarget;
             b.q = qTarget;
             b.started = true;

@@ -1,4 +1,4 @@
-// Offline-Rendertest: gleiche Signalkette wie processBlock (Synth im 4x-Takt, dann heruntertakten)
+// Offline render test: same signal chain as processBlock (synth in 4x clock, then downclock)
 #include <juce_dsp/juce_dsp.h>
 #include "SynthVoice.h"
 #include <cstdio>

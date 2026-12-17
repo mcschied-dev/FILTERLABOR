@@ -1,10 +1,11 @@
-// Rendert die Oberflaeche ohne Bildschirm in ein PNG (drittes Argument: Drone-Tab, viertes: Nummer der Bach-Fuge, fuenftes: Nummer des Drone-Presets, Umgebungsvariable FL_HALL: Nummer des Hall-Presets, zeigt den Hall-Tab, FL_FOUND: Ordner fuer Fundklaenge, zeigt den Tab Klaenge und laedt wirklich von freesound.org, FL_SIZE: Breite des Fensters in Pixeln, FL_TAB: Nummer des Tabs, der nur gezeigt wird (0 bis 4), FL_EQ: zeigt den EQ-Tab mit vier gestellten Baendern, FL_MIDI: Pfad einer MIDI-Datei, die im Drone-Tab als eigene Fuge geladen wird, fehlt sie, entsteht dort eine kleine Probe). CMake-Ziel ui_preview, am einfachsten ueber tools/preview.sh.
+// Headless PNG renderer and mouse tests. See tools/preview.sh for tab, preset, MIDI, FX, sample library and image
+// size options. FL_FOUND performs real downloads from freesound.org.
 #include "PluginProcessor.h"
 #include <complex>
 #define private public
 #include "PluginEditor.h"
 #undef private
-// Kleine Probe-Datei: C-Dur, Melodie in Vierteln ueber drei Akkorden
+// Small sample file: C major, melody in quarters over three chords
 static void writeDemoMidi (const juce::File& file)
 {
     juce::MidiMessageSequence track;
@@ -34,7 +35,7 @@ static void writeDemoMidi (const juce::File& file)
 
 int main (int argc, char** argv)
 {
-    // Optionaler Online-Test benutzt ein eigenes Ziel, nie den Sample-Ordner des Anwenders.
+    // Optional online test uses its own target, never the user’s sample folder.
     const auto* browserTest = std::getenv ("FL_BROWSER_TEST");
     const auto* dropTest = std::getenv ("FL_DROP_TEST");
     if (dropTest) FoundLibrary::setFolder (juce::File (dropTest).getChildFile ("Library"));
@@ -43,7 +44,7 @@ int main (int argc, char** argv)
     juce::TemporaryFile ambientTmp;
     if (std::getenv ("FL_AMBIENT_TEST"))
         FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
-    const bool fx = std::getenv ("FL_FX") != nullptr;       // Effekt-Fassung: ein Saegezahn laeuft als fremdes Audio hinein
+    const bool fx = std::getenv ("FL_FX") != nullptr;       // Effect version: a sawtooth runs into it as a external audio
     FilterlaborProcessor proc (fx);
     proc.setRateAndBufferSizeDetails (48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -53,7 +54,7 @@ int main (int argc, char** argv)
     if (droneTab) { set ("droneOn", 1.0f); set ("droneMove", 0.9f); if (argc > 4) { set ("droneFugue", (float) atoi (argv[4])); set ("droneFugueCycle", 20.0f); }
     if (argc > 5)
     {
-        // Preset laden, einen Regler verstellen, zuruecksetzen: die Erkennung "geaendert" muss jeweils stimmen
+        // Load preset, adjust a control, reset: the recognition "changed" must be correct
         const int choice = atoi (argv[5]);
         auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
         proc.applyDronePreset (choice, true);
@@ -66,7 +67,7 @@ int main (int argc, char** argv)
         set ("droneOn", 1.0f);
         if (argc > 6)
         {
-            // eigenes Preset in einem Wegwerf-Ordner (sechstes Argument): sichern, verstellen, Reset, in zweiter Instanz laden
+            // own preset in a disposable folder (sixth argument): secure, adjust, reset, load in second instance
             const juce::File folder (argv[6]);
             FilterlaborProcessor::setUserDronePresetFolder (folder);
             set ("cutoff", 3333.0f); set ("droneBinaural", 7.0f); set ("droneMood", 4.0f);
@@ -114,11 +115,11 @@ int main (int argc, char** argv)
         set ("eq1Type", 1.0f); set ("eq1Freq", 60.0f);                            // Low Cut
         set ("eq2Type", 3.0f); set ("eq2Freq", 320.0f); set ("eq2Gain", -7.0f); set ("eq2Q", 2.5f);
         set ("eq3Type", 3.0f); set ("eq3Freq", 2400.0f); set ("eq3Gain", 5.0f);
-        set ("eq4Type", 6.0f); set ("eq4Freq", 7000.0f); set ("eq4Gain", 4.0f);  // High Shelf
+        set ("eq4Type", 6.0f); set ("eq4Freq", 7000.0f); set ("eq4Gain", 4.0f);  // High shelf
         proc.apvts.state.setProperty ("uiTab", 4, nullptr);
     }
     if (const char* shownTab = std::getenv ("FL_TAB"))
-        proc.apvts.state.setProperty ("uiTab", atoi (shownTab), nullptr);      // nur den Tab zeigen, nichts bedienen
+        proc.apvts.state.setProperty ("uiTab", atoi (shownTab), nullptr);      // Show only the tab, do not use anything
     juce::AudioBuffer<float> buf (2, 512);
     double fxPhase = 0.0;
     auto render = [&] (int blocks, bool notes) {
@@ -140,7 +141,7 @@ int main (int argc, char** argv)
     auto* e = dynamic_cast<FilterlaborEditor*> (ed.get());
     if (const char* midiPath = std::getenv ("FL_MIDI"))
     {
-        // eigene Fuge wie ueber den Knopf "MIDI ...": derselbe Weg, den die Dateiauswahl am Ende nimmt
+        // own fugue as via the button "MIDI ...": the same path that the file selection takes at the end
         const juce::File file (midiPath);
         if (! file.existsAsFile())
             writeDemoMidi (file);
@@ -149,7 +150,7 @@ int main (int argc, char** argv)
         std::printf ("MIDI geladen: \"%s\", Meldung \"%s\" (%s), Auswahl %d, Durchlauf %.2f s, %d Toene aus %d Noten\n", info.name.toRawUTF8(), e->midiMessage.toRawUTF8(),
                      e->midiMessageBad ? "Fehler" : "gut", (int) proc.apvts.getRawParameterValue ("droneFugue")->load(), proc.apvts.getRawParameterValue ("droneFugueCycle")->load(), info.notes, info.sourceNotes);
         if (std::getenv ("FL_MIDI_MESSAGE") == nullptr)
-            e->midiMessageTicks = 1;            // sonst steht im Bild die Meldung statt des laufenden Tons
+            e->midiMessageTicks = 1;            // otherwise in the picture is the message instead of the current sound
     }
     int bad = 0;
     if (const auto* page = std::getenv ("FL_DRONE_PAGE"))
@@ -243,7 +244,7 @@ int main (int argc, char** argv)
     }
     if (foundFolder != nullptr)
     {
-        // Tab Klaenge wie von Hand: neun Toepfe abwaehlen, "Laden" druecken, warten, zuhoeren
+        // Exercise the Sounds tab by clearing nine checkboxes, downloading, waiting and listening.
         auto source = juce::Desktop::getInstance().getMainMouseSource();
         auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
         for (int c : { 1, 2, 3, 4, 5, 6, 8, 10, 11 })
@@ -277,7 +278,7 @@ int main (int argc, char** argv)
     }
     if (std::getenv ("FL_MOUSE") != nullptr)
     {
-        // Maus nachgestellt: Ereignisse direkt an die Bauteile geben und die Parameter danach lesen
+        // Mouse simulated: Give events directly to the components and read the parameters afterwards
         auto source = juce::Desktop::getInstance().getMainMouseSource();
         auto event = [&] (juce::Component* c, juce::Point<float> at, juce::Point<float> downAt, bool dragged, bool shift = false)
         {
@@ -306,7 +307,7 @@ int main (int argc, char** argv)
             dial->param.setValueNotifyingHost (before);
         }
 
-        // Shift auch mitten in einer Geste umschalten. Der vorherige Weg zaehlt dabei nicht erneut.
+        // Shift also switches in the middle of a gesture, but the previous path does not count again.
         {
             auto* dial = e->resDial;
             const auto start = dial->getLocalBounds().toFloat().getCentre();
@@ -351,7 +352,7 @@ int main (int argc, char** argv)
                && std::abs (e->resDial->currentValue() - raw ("resonance")) < 0.0001f, "Drehregler folgen der Filterkurve");
         set ("cutoff", cutoffBefore); set ("resonance", resBefore);
 
-        // Der Hall muss sichtbar und angeordnet sein, bevor seine Zellen getroffen werden.
+        // The reverb must be visible and arranged before its cells are hit.
         click (&e->tabs, e->tabs.getLocalBounds().toFloat().getCentre());
         check (e->tab == 2 && e->revMode->isVisible() && e->revMode->getWidth() > 0, "Hall-Tab per Maus geoeffnet");
         click (e->revMode, e->revMode->cell (3).getCentre());
@@ -367,7 +368,7 @@ int main (int argc, char** argv)
         e->hallPresets.onChoose (3);
         check (std::abs (raw ("revMix") - 0.15f) < 1.0e-4f, "Hall-Preset waehlen bei Mix 15 %: der Mix bleibt, wie er war");
 
-        // Fenstergroesse: Seitenverhaeltnis und Grenzen, Treffer bei skalierter Flaeche, Breite im Zustand
+        // Window aspect ratio, size limits, scaled hit testing and width persistence
         check (e->getWidth() == 1100 && e->getHeight() == 828, "Fenster oeffnet in der Entwurfsgroesse (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
         e->setBoundsConstrained ({ 0, 0, 1650, 700 });
         const double ratio = (double) e->getWidth() / (double) e->getHeight();
@@ -377,7 +378,7 @@ int main (int argc, char** argv)
         e->setBoundsConstrained ({ 0, 0, 5000, 4000 });
         check (e->getWidth() == 2200 && e->getHeight() == 1656, "groesser als 200 % geht nicht (" + juce::String (e->getWidth()) + " mal " + juce::String (e->getHeight()) + ")");
         e->setBoundsConstrained ({ 0, 0, 1650, 1242 });
-        e->setVisible (true);       // ohne das findet getComponentAt nichts (ein Fenster gibt es hier nicht)
+        e->setVisible (true);       // without this, getComponentAt will not find anything (there is no window here)
         const auto inGain = e->gain->getLocalBounds().toFloat().getCentre();
         const auto inWindow = e->getLocalPoint (e->gain, inGain);
         const auto inCanvas = e->gain->getBounds().toFloat().getCentre();
@@ -393,7 +394,7 @@ int main (int argc, char** argv)
             check (second->getWidth() == 1650 && second->getHeight() == 1242, "eine zweite Instanz aus dem Zustand oeffnet in derselben Groesse (" + juce::String (second->getWidth()) + " mal " + juce::String (second->getHeight()) + ")");
             other.editorBeingDeleted (second.get());
         }
-        // Equalizer: Punkte greifen, ziehen, Mausrad, Doppelklick
+        // Equalizer: grab points, drag, mouse wheel, double click
         {
             e->tabs.mouseDown (event (&e->tabs, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, { (float) e->tabs.getWidth() * 0.9f, 10.0f }, false));
             check (e->tab == 4 && e->eqView.isVisible() && ! e->lanes.isVisible() && e->eqView.getWidth() > 600, "Klick auf den fuenften Tab zeigt den EQ");
@@ -403,7 +404,7 @@ int main (int argc, char** argv)
             auto& view = e->eqView;
             view.tick();
             const auto plotArea = view.plot();
-            const auto start = view.node (1);                   // Band 2: Bell bei 500 Hz, 0 dB
+            const auto start = view.node (1);                   // Band 2: Bell at 500 Hz, 0 dB
             const float freqBefore = raw ("eq2Freq");
             click (&view, start);
             check (raw ("eq2Freq") == freqBefore && std::abs (freqBefore - 500.0f) < 0.01f && raw ("eq2Gain") == 0.0f, "Klick auf einen Punkt ohne Ziehen aendert nichts (" + juce::String (freqBefore, 3) + " Hz)");
@@ -422,7 +423,7 @@ int main (int argc, char** argv)
             view.mouseDoubleClick (event (&view, to, to, false));
             check (raw ("eq2Gain") == 0.0f && std::abs (raw ("eq2Freq") / 500.0f - std::sqrt (10.0f)) < 0.02f, "Doppelklick setzt den Gain auf 0, die Frequenz bleibt");
 
-            set ("eq1Type", 1.0f);                              // Low Cut hat keinen Gain
+            set ("eq1Type", 1.0f);                              // Low Cut has no gain
             e->timerCallback();
             const auto cutNode = view.node (0);
             view.mouseDown (event (&view, cutNode, cutNode, false));
@@ -442,7 +443,7 @@ int main (int argc, char** argv)
             e->timerCallback();
             check (e->eqGain[0]->isVisible() && e->eqGain[0]->isEnabled() && raw ("eq1Gain") == 5.0f, "Bell: Gain wieder da");
 
-            // EQ-Presets: waehlen stellt die Baender und schaltet ein, verstellen zeigt "Eigene Einstellung"
+            // EQ presets: select sets the bands and switches on, adjust shows "own setting"
             check (proc.matchingEqPreset() == -1, "verstellte Baender passen zu keinem EQ-Preset");
             set ("eqOn", 0.0f);
             e->eqPresets.onChoose (2);
@@ -455,7 +456,7 @@ int main (int argc, char** argv)
             check (raw ("eqOn") < 0.5f, "die Grundeinstellung schaltet den EQ nicht ein");
         }
 
-        // MIDI-Datei auf das Fenster ziehen
+        // Drag MIDI file to the window
         {
             const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("filterlabor_preview_midi", "").getChildFile ("Probe.mid");
             writeDemoMidi (file);
@@ -475,8 +476,8 @@ int main (int argc, char** argv)
             e->showTab (0);
         }
 
-        // Der letzte Block der FX-Vorschau hat einen Pegel von etwa 0,5.
-        // Bei konstanter Spitze darf die Anzeige nicht zwischen -6 und -7 dB pendeln.
+        // The last block of the FX preview has a level of about 0.5.
+        // With a constant peak, the indicator shall not oscillate between -6 and -7 dB.
         if (fx)
         {
             proc.inPeak.store (0.5f);
@@ -490,7 +491,8 @@ int main (int argc, char** argv)
             check (steady, "Konstanter FX-Eingang bleibt bei -6 dB ohne Neuzeichnen");
         }
 
-        // Schaltung: die Zahlen bei Drive und Rueckkopplung folgen dem Regler auch ohne Klang (ohne Saettigung leuchtet nichts)
+        // Circuit: the numbers in Drive and feedback follow the control even without sound (nothing lights up without
+        // saturation)
         {
             proc.inPeak.store (0.0f);
             for (auto& level : proc.stageSat) level.store (0.0f);
@@ -510,7 +512,7 @@ int main (int argc, char** argv)
             b->mouseDown (event (b, at, at, false)); b->mouseDrag (event (b, at, at, true)); b->mouseUp (event (b, at, at, false));
         };
 
-        // Saturation im Lab und die Detailseiten im Drone-Tab
+        // Saturation in the Lab and the detailed pages in the Drone tab
         {
             auto reset = [&] (ParamBar* b) { const auto t = b->track(); const juce::Point<float> at { t.getCentreX(), 0.5f * (float) b->getHeight() }; b->mouseDoubleClick (event (b, at, at, false)); };
 

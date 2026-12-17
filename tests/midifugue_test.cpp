@@ -1,4 +1,5 @@
-// Test der eigenen Fuge aus MIDI-Noten, ohne JUCE: Tonart, Melodie, Akkorde, Text fuer den Zustand, Uebergabe an den Drone.
+// Test of your own fugue from MIDI notes, without JUCE: key, melody, chords, text for the condition, transfer to the
+// drone.
 //   cmake --build build --target midifugue_test && ./build/midifugue_test
 #include "../Source/DroneEngine.h"
 #include <chrono>
@@ -26,7 +27,7 @@ std::string num (double v, int digits = 2)
 
 using Notes = std::vector<bach::MidiNote>;
 
-/** Haengt eine Stimme an: Tonhoehen und Laengen in Vierteln, ab einer Startzeit. */
+/** Append a voice using pitches and durations in quarter notes from a given start time. */
 void voice (Notes& notes, double start, std::initializer_list<std::pair<int, double>> line, double gate = 1.0)
 {
     double t = start;
@@ -70,14 +71,16 @@ bool sameMusic (const bach::UserFugue& a, const bach::UserFugue& b)
     return true;
 }
 
-/** Ein kleiner zweistimmiger Satz in C-Dur: Kadenz C, F, G7, C mit Melodie darueber. transpose verschiebt alles. */
+/**
+    A small two-part movement in C major: Kadenz C, F, G7, C with melody above it. transposes everything.
+*/
 Notes cadence (int transpose)
 {
     Notes notes;
-    // Oberstimme
+    // High voice
     voice (notes, 0.0, { { 72, 1 }, { 76, 1 }, { 79, 1 }, { 76, 1 },   { 77, 1 }, { 81, 1 }, { 84, 1 }, { 81, 1 },
                          { 79, 1 }, { 77, 1 }, { 74, 1 }, { 71, 1 },   { 72, 4 } });
-    // Mittelstimmen
+    // Intermediate votes
     voice (notes, 0.0, { { 64, 4 }, { 65, 4 }, { 65, 4 }, { 64, 4 } });
     voice (notes, 0.0, { { 67, 4 }, { 69, 4 }, { 62, 4 }, { 67, 4 } });
     // Bass
@@ -92,7 +95,7 @@ int main()
 {
     const int before = bach::UserFugue::alive.load();
 
-    // --- 1. Ein Satz in C-Dur: Tonart, Melodie, Akkorde ---
+    // --- 1. A movement in C major: key, melody, chords ---
     {
         std::unique_ptr<bach::UserFugue> f (bach::fromNotes (cadence (0), "Kadenz"));
         check (f != nullptr && f->tonic == 0 && ! f->minor, std::string ("Kadenz in C-Dur: erkannt als ") + (f ? bach::keyName (*f) : "nichts"));
@@ -111,7 +114,7 @@ int main()
         }
     }
 
-    // --- 2. Dieselbe Musik in allen zwoelf Tonarten ergibt dieselben Tabellen ---
+    // The same music in all twelve keys gives the same tables--
     {
         std::unique_ptr<bach::UserFugue> reference (bach::fromNotes (cadence (0), "ref"));
         int wrongKey = 0, different = 0;
@@ -127,7 +130,7 @@ int main()
                                                     + std::to_string (wrongKey) + " falsche Tonarten, " + std::to_string (different) + " Abweichungen)");
     }
 
-    // --- 3. Moll: das Thema der Kunst der Fuge in d-Moll, mit Bass ---
+    // --- 3rd minor: the theme of the art of fugue in d minor, with bass ---
     {
         Notes notes;
         voice (notes, 0.0, { { 62, 2 }, { 69, 2 }, { 65, 2 }, { 62, 2 }, { 61, 2 }, { 62, 1 }, { 64, 1 }, { 65, 2.5 }, { 67, 0.5 }, { 65, 0.5 }, { 64, 0.5 }, { 62, 2 } });
@@ -138,17 +141,18 @@ int main()
                std::string ("Kunst der Fuge in d-Moll: erkannt als ") + (f ? bach::keyName (*f) : "nichts") + ", Melodie wie in der eingebauten Tabelle: " + melody);
     }
 
-    // --- 4. Abgesetzt gespielte Oberstimme faellt nicht auf die Begleitung, Pausen gehoeren zum Ton davor ---
+    // --- 4. Deposed upper voice does not fall on the accompaniment, breaks are part of the tone before it ---
     {
         Notes notes;
-        voice (notes, 0.0, { { 72, 1 }, { 74, 1 }, { 76, 1 }, { -1, 1 }, { 77, 1 }, { 76, 1 }, { 74, 1 }, { 72, 1 } }, 0.93);     // staccato, mit einer Pause
+        voice (notes, 0.0, { { 72, 1 }, { 74, 1 }, { 76, 1 }, { -1, 1 }, { 77, 1 }, { 76, 1 }, { 74, 1 }, { 72, 1 } }, 0.93);     // staccato, with a break
         voice (notes, 0.0, { { 48, 8 } });
         std::unique_ptr<bach::UserFugue> f (bach::fromNotes (notes, "staccato"));
         const std::string melody = f ? melodyText (*f) : "";
         check (melody == "0/24 2/24 4/48 5/24 4/24 2/24 0/24",
                "abgesetzte Toene (93 % der Laenge) und ein Viertel Pause: die Melodie faellt nicht auf die Begleitung: " + melody);
 
-        // schweigt die Oberstimme laenger, uebernimmt die Stimme darunter: sofort, wenn sie neu einsetzt, sonst nach zwei Vierteln
+        // If the upper voice remains silent for longer, the voice takes over under it: immediately when it restarts,
+        // otherwise after two quarters
         Notes two;
         voice (two, 0.0, { { 72, 2 }, { -1, 6 }, { 74, 2 } });
         voice (two, 0.0, { { 60, 4 }, { 64, 2 }, { 65, 4 } });
@@ -158,7 +162,7 @@ int main()
                "Oberstimme pausiert sechs Viertel: ihr Ton bleibt liegen, bis die Stimme darunter neu einsetzt: " + second);
     }
 
-    // --- 5. Lange Toene werden geteilt, Unbrauchbares abgewiesen ---
+    // Long tones are shared, useless rejected ---
     {
         Notes notes;
         voice (notes, 0.0, { { 60, 40 }, { 67, 2 } });
@@ -171,7 +175,7 @@ int main()
                "keine Noten oder nur unbrauchbare (Laenge 0, Tonhoehe 300, NaN): abgewiesen");
     }
 
-    // --- 6. Text fuer den Zustand: hin und zurueck, kaputter Text wird abgewiesen ---
+    // --- 6. text for the state: back and forth, broken text is rejected ---
     {
         std::unique_ptr<bach::UserFugue> f (bach::fromNotes (cadence (3), "Kadenz in Es"));
         const std::string text = bach::encode (*f);
@@ -191,7 +195,7 @@ int main()
                                   + std::to_string (rejected) + " von 8 abgewiesen");
     }
 
-    // --- 7. Sehr lange Datei: gekappt, beide Listen bleiben gleich lang ---
+    // Very long file: capped, both lists remain the same length ---
     {
         Notes notes;
         for (int i = 0; i < 12000; ++i)
@@ -211,8 +215,8 @@ int main()
                    + " Akkorde, beide " + std::to_string (f ? f->total : 0) + " Einheiten lang");
     }
 
-    // --- 7b. Sehr viele sehr lange Toene: die Arbeit waechst nicht mit Anzahl mal Laenge ---
-    // (200000 Toene ueber 20000 Viertel brauchten vor der Korrektur rund 50 s und hielten die Oberflaeche auf)
+    // --- 7b. Very many very long notes: the work does not wane with number times length --- (200000 notes over 20000
+    // quarters took about 50 seconds before the correction and stopped the interface)
     {
         Notes notes;
         for (int i = 0; i < 200000; ++i)
@@ -225,7 +229,7 @@ int main()
         check (f != nullptr && ! f->empty() && seconds < 2.0, text);
     }
 
-    // --- 8. Im Drone: die eigene Fuge spielt, laesst sich im Lauf ersetzen und entfernen ---
+    // --- 8. in the drone: playing its own fugue, can be replaced and removed in the run ---
     {
         const double fs = 192000.0;
         auto engine = std::make_unique<DroneEngine>();
@@ -265,28 +269,28 @@ int main()
         std::string text;
         for (int v : heard)
             text += std::to_string (v) + " ";
-        // ein Durchlauf von 8 s: die Schicht Hoch spielt das Thema eine Oktave ueber dem Grundton
+        // a pass of 8 s: the layer High plays the theme an octave above the root note
         const std::vector<int> wanted { 12, 16, 19, 16, 17, 21, 24, 21, 19, 17, 14, 11, 12 };
         bool follows = heard.size() >= wanted.size();
         for (size_t i = 0; follows && i < wanted.size(); ++i)
             follows = heard[heard.size() - wanted.size() + i] == wanted[i] || heard[i] == wanted[i];
         check (finite && follows, "geladen: die Schicht Hoch folgt der Melodie der Datei (" + text + ")");
 
-        // im Lauf ersetzen, mehrmals hintereinander, dann entfernen
+        // Replace them several times in a row, then remove
         for (int i = 0; i < 5; ++i)
         {
             engine->offerUserFugue (bach::fromNotes (cadence (i), "neu"));
             run (0.05, nullptr);
         }
         engine->offerUserFugue (bach::fromNotes (cadence (1), "a"));
-        engine->offerUserFugue (bach::fromNotes (cadence (2), "b"));       // ohne dass der Drone dazwischen lief
+        engine->offerUserFugue (bach::fromNotes (cadence (2), "b"));       // Without the drone in between
         run (0.5, nullptr);
         const bool playing = engine->fugueNoteNow.load() > 0;
-        engine->offerUserFugue (new bach::UserFugue());                     // leer = entfernen
+        engine->offerUserFugue (new bach::UserFugue());                     // empty = remove
         run (0.5, nullptr);
         check (finite && playing && engine->fugueNoteNow.load() == 0, "sieben Mal im Lauf ersetzt, dann entfernt: laeuft weiter, danach wieder die Stimmung");
 
-        // Rechenzeit mit einer langen Datei gegen eine eingebaute Fuge
+        // Calculation time with a long file against a built-in joint
         auto timeFor = [&] (int choice)
         {
             p.fugue = choice;
@@ -308,11 +312,12 @@ int main()
                                                         + std::to_string (bach::maxUserEntries) + " Toenen: " + num (own) + " s");
     }
 
-    // Review vom 14.12.2026: ein Ton, der beim Runden genau auf der Obergrenze des Rasters landet, bringt nichts durcheinander
+    // Review of 14.12.2026: a tone that lands exactly on the upper limit of the grid during rounding does not confuse
+    // anything
     {
         Notes notes;
         voice (notes, 0.0, { { 60, 1.0 }, { 62, 1.0 }, { 64, 2.0 } });
-        const double edge = 20000.0 - 0.4 / 24.0;       // 0,4 Rasterschritte vor der Grenze: wird auf die Grenze gerundet
+        const double edge = 20000.0 - 0.4 / 24.0;       // 0,4 grid steps forward of the border: rounded to the border
         notes.push_back ({ edge, edge + 1.0, 67 });
         notes.push_back ({ 19999.0, 19999.5, 65 });
         std::unique_ptr<bach::UserFugue> f (bach::fromNotes (notes, "Grenze"));

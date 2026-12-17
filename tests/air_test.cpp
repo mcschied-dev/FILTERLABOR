@@ -1,6 +1,6 @@
-// Test der Luft-Schicht:  c++ -O2 -std=c++20 tests/air_test.cpp -o air_test && ./air_test
-// Gemessen werden Pegel bei drei Abtastraten, Lage des Rauschbands, Verwandtschaft der Kanaele, die hohen Linien,
-// das Verhalten bei Luft 0, beim Wechsel des Grundtons und beim Verstummen des Drones.
+// Test of the air layer: c++ -O2 -std=c++20 tests/air_test.cpp -o air_test && ./air_test Levels are measured at three
+// sampling rates, position of the noise band, relationship of the channels, the high lines, the behavior at air 0,
+// when changing the root note and when the drone is silenced.
 #include "../Source/AirLayer.h"
 #include <complex>
 #include <cstdio>
@@ -38,7 +38,9 @@ void fft (std::vector<std::complex<double>>& a)
     }
 }
 
-/** Leistung je Frequenzzeile (Hann, gemittelt), so skaliert, dass die Summe aller Zeilen dem mittleren Quadrat entspricht. */
+/**
+    Power per frequency line (Hann, averaged) scaled so that the sum of all lines is equal to the mean square.
+*/
 std::vector<double> spectrum (const std::vector<float>& x, size_t n = 65536)
 {
     std::vector<double> power (n / 2, 0.0);
@@ -83,7 +85,7 @@ double rms (const std::vector<float>& v, size_t from = 0)
 
 int main()
 {
-    // 1. Luft 0: der Puffer bleibt unberuehrt
+    // Air 0: the buffer remains unaffected
     {
         std::vector<float> base (1000);
         for (size_t i = 0; i < base.size(); ++i) base[i] = 0.3f * (float) std::sin (0.05 * (double) i);
@@ -96,7 +98,7 @@ int main()
         check (! render (48000.0, 2.0, silent, &base).touched, "Luft 100 % ohne Drone: nichts kommt dazu");
     }
 
-    // 2. Pegel des Rauschens bei drei Abtastraten (ohne Linien): 26 dB unter dem Drone
+    // Level of noise at three sampling rates (without lines): 26 dB under the drone
     {
         bool level = true;
         for (double fs : { 44100.0, 48000.0, 96000.0 })
@@ -115,7 +117,7 @@ int main()
         check (std::fabs (rel + 32.0) < 0.5, "Rauschen: halbe Luft ist 6 dB leiser");
     }
 
-    // 3. Lage des Bands und Verwandtschaft der Kanaele
+    // Location of the belt and relatedness of the channels
     {
         const double fs = 48000.0;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = 0.0; p.width = 1.0f;
@@ -129,7 +131,7 @@ int main()
             if (f < 2000.0) low += s[k];
             if (f >= 4000.0 && f <= 14000.0) band += s[k];
         }
-        // Schwerpunkt des Bands in Terzbreite gesucht
+        // Focus of the band sought in thirds width
         for (double f = 1000.0; f < 20000.0; f *= 1.06)
         {
             double e = 0;
@@ -151,7 +153,7 @@ int main()
         check (wide > 0.15 && wide < 0.45 && mono > 0.99, "Rauschen: breit, aber nicht voellig getrennt, bei Breite 0 mono");
     }
 
-    // 4. Die hohen Linien: Oktaven und Quinten des Grundtons
+    // The High Lines: Octaves and Fifths of the Root Tone
     {
         const double fs = 48000.0, base = 146.83;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = base;
@@ -180,7 +182,7 @@ int main()
         check (10.0 * std::log10 (total) < -27.0 && 10.0 * std::log10 (total) > -40.0, "Linien: zusammen 27 bis 40 dB unter dem Drone");
     }
 
-    // 5. Wechsel des Grundtons und Verstummen des Drones
+    // Changing the root note and silencing the drone
     {
         const double fs = 48000.0;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = 146.83;
@@ -207,7 +209,7 @@ int main()
         check (! touched && rest == 0.0 && silentAt > 0, "ohne Drone endet die Luft in exakter Stille und ruht dann");
     }
 
-    // 6. Rechenzeit grob
+    // 6 Calculation time roughly
     {
         const double fs = 48000.0;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = 146.83;
@@ -218,7 +220,8 @@ int main()
         check (ns < 400.0, "Rechenzeit unter 400 ns je Sample");
     }
 
-    // Review vom 14.12.2026: dieselbe Instanz liefert nach derselben Vorbereitung dasselbe (die Phasen der Linien beginnen neu)
+    // Review of 14.12.2026: same instance delivers the same after the same preparation (the phases of the lines start
+    // again)
     {
         AirLayer air;
         AirParams p; p.amount = 1.0f; p.drive = 0.1f; p.baseHz = 110.0; p.width = 0.7f;
@@ -240,8 +243,8 @@ int main()
         check (diff == 0.0 && rms (first, 48000) > 1.0e-4, "gleiche Vorbereitung, gleiches Ergebnis");
     }
 
-    // Glanz (14.12.2026): eigener Pegel der Linien. "folgt" ist wie bisher, Glanz gleich Luft ergibt dasselbe,
-    // Luft 0 mit Glanz bringt nur Linien, Luft mit Glanz 0 nur das Rauschband.
+    // Sparkle (14.12.2026): own level of the lines. "follows" is as before, Sparkle equals air gives the same thing,
+    // Air 0 with Sparkle brings only lines, Air with Sparkle 0 only the noise band.
     {
         const double fs = 48000.0;
         AirParams follow; follow.amount = 0.6f; follow.drive = 0.1f; follow.baseHz = 110.0; follow.width = 0.7f;
@@ -251,8 +254,8 @@ int main()
         for (size_t i = 0; i < a.l.size() && equal; ++i) equal = a.l[i] == b.l[i] && a.r[i] == b.r[i];
         check (equal, "Glanz gleich Luft: bitgenau dasselbe wie \"folgt\"");
 
-        // Energie in schmalen Fenstern um die drei tiefsten Linien (1760, 2640, 3520 Hz bei Grundton 110 Hz) und im
-        // Rauschband zwischen 8 und 11 kHz, wo keine Linie liegt
+        // Energy in narrow windows around the three lowest lines (1760, 2640, 3520 Hz at root 110 Hz) and in the
+        // noise band between 8 and 11 kHz where no line lies
         auto shares = [fs] (const std::vector<float>& x, double& atLines, double& inBand) {
             const auto p = spectrum (std::vector<float> (x.begin() + (long) (4 * fs), x.end()));
             atLines = inBand = 0.0;
@@ -276,7 +279,7 @@ int main()
         check (std::fabs (0.5 * dB (fullAt / lineAt)) < 0.5 && std::fabs (0.5 * dB (fullBand / noiseBand)) < 0.5,
                "beide zusammen: Linien und Rauschen so laut wie einzeln");
 
-        // beide auf 0: klingt aus und ruht dann (der Puffer bleibt wieder unberuehrt)
+        // both to 0: fades out and then rests (the buffer remains unaffected again)
         AirLayer air; air.prepare (fs);
         std::vector<float> l (256), r (256);
         bool touchedLate = false;

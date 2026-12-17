@@ -1,7 +1,7 @@
 #pragma once
 #include <cmath>
 
-/** Einfacher bandbegrenzter Oszillator (polyBLEP). Laeuft im ueberabgetasteten Takt. */
+/** Simple band-limited oscillator (polyBLEP) in oversampled clock. */
 class Oscillator
 {
 public:
@@ -33,7 +33,7 @@ public:
 private:
     static double wrap (double t) noexcept   { return t >= 1.0 ? t - 1.0 : t; }
 
-    // Glaettet den Sprung der Wellenform ueber zwei Samples
+    // Smooth the jump of the waveform over two samples
     double blep (double t) const noexcept
     {
         if (inc <= 0.0)

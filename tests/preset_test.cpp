@@ -1,5 +1,5 @@
-// Test der Drone-Presets:  g++ -O2 -std=c++17 tests/preset_test.cpp -o preset_test && ./preset_test
-// Jedes Preset laeuft 40 s durch Drone-Generator, Fett-Stufe, Luft, Hall und seinen Equalizer. Geprueft werden Wertebereiche, Pegel und Spitzen.
+// Test of the drone presets: g++ -O2 -std=c++17 tests/preset_test.cpp -o preset_test && ./preset_test Each preset
+// runs for 40 seconds through drone generator, fat stage, air, reverb and its equalizer.
 #include "../Source/DronePresets.h"
 #include "../Source/Fattener.h"
 #include "../Source/AirLayer.h"
@@ -19,7 +19,7 @@ int main()
 
     bool ranges = true, names = true, finite = true, peaks = true, loudness = true, binauralPure = true;
 
-    // die EQ-Presets selbst: Namen einmalig, Werte im Bereich der Regler, kein Gain bei Arten ohne Gain
+    // the EQ presets themselves: names unique, values in the range of regulators, no gain for species without gain
     bool eqRanges = true, eqNames = true, eqGains = true;
     for (int i = 0; i < eqPresets::count; ++i)
     {
@@ -36,11 +36,12 @@ int main()
     }
     double quietest = 0.0, loudest = -200.0;
 
-    // RMS und Spitze gelten vor dem EQ: darauf gleicht tools/pegel.py ab (der Pegelregler sitzt vor der Fett-Stufe,
-    // ein Ausgleich fuer den EQ wuerde die Saettigung verstellen). Dahinter steht, was der EQ des Presets daraus macht.
+    // RMS and peak apply before the EQ: on this, tools/level.py balances (the level control sits before the Fat
+    // stage, a compensation for the EQ would change the saturation).
     bool eqLevels = true;
     double eqMost = 0.0;
-    // Die Messung je Preset laeuft parallel (jedes Preset hat seine eigenen Bausteine), ausgewertet wird danach der Reihe nach.
+    // The measurement for each preset runs in parallel (each preset has its own building blocks), and is then
+    // evaluated in sequence.
     struct Measured { double rmsDb = 0.0, peak = 0.0, eqDb = 0.0, eqPeak = 0.0; bool finite = true; };
     auto measure = [fs] (const DronePreset& p)
     {
@@ -54,7 +55,7 @@ int main()
         Equalizer equalizer; equalizer.prepare (fs / 4.0);
         const EqParams eqParams = p.eqParams();
 
-        // wie im Plugin: Drone und Fett im vierfachen Takt, dann herunter (hier schlicht gemittelt), dann Luft, Hall und EQ
+        // as in the plugin: Drone and fat in four times, then down (simply averaged here), then air, reverb and EQ
         std::vector<float> l (512), r (512), dl (128), dr (128);
         double sum = 0.0, peak = 0.0, eqSum = 0.0, eqPeak = 0.0; long n = 0;
         for (long pos = 0; pos < (long) (40.0 * fs); pos += 512)
@@ -69,7 +70,7 @@ int main()
             }
             AirParams airParams;
             airParams.amount = params.air; airParams.drive = drone.airDrive(); airParams.baseHz = drone.airBaseHz(); airParams.width = params.width;
-            airParams.lines = params.airLines;      // Glanz: fehlte hier, ein Preset mit eigenem Glanz waere anders gemessen worden
+            airParams.lines = params.airLines;      // Sparkle: missing here, a preset with its own glory had been measured differently
             air.process (dl.data(), dr.data(), 128, airParams);
             reverb.process (dl.data(), dr.data(), 128, reverbParams);
             for (int s = 0; s < 128; ++s)
@@ -125,7 +126,7 @@ int main()
                && p.eq >= 0 && p.eq <= eqPresets::count
                && within (p.ensemble.density, 0.0f, 1.0f) && within (p.ensemble.seconds, 8.0f, 180.0f)
                && within (p.thin, 0.0f, 1.0f) && within (p.saturation, 0.0f, 1.0f) && within (p.detune, 0.0f, 1.0f)
-               // Schwinden und Glanz: ein Wert im Bereich oder genau der Wert fuer "folgt"
+               // Fade and shine: a value in the range or exactly the value for "follows"
                && (p.fade == drone::follows || within (p.fade, 0.0f, 3.0f))
                && (p.airLines == drone::follows || within (p.airLines, 0.0f, 1.0f));
         if (p.binauralHz > 0.0f && p.eq != 0) binauralPure = false;
@@ -137,7 +138,7 @@ int main()
         const double rmsDb = m.rmsDb, peak = m.peak, eqDb = m.eqDb, eqPeak = m.eqPeak;
         if (! m.finite) finite = false;
         std::printf ("%-34s %8.1f %8.3f   %10.1f %8.3f  %s\n", p.name, rmsDb, peak, eqDb, eqPeak, p.eq > 0 ? eqPresets::get (p.eq).name : "aus");
-        if (p.eq == 0 && (eqDb != rmsDb || eqPeak != peak)) eqLevels = false;      // EQ aus: bitgenau durchgereicht
+        if (p.eq == 0 && (eqDb != rmsDb || eqPeak != peak)) eqLevels = false;      // EQ from: bit-exactly passed through
         if (std::fabs (eqDb - rmsDb) > 2.5 || eqPeak > 0.9) eqLevels = false;
         eqMost = std::fmax (eqMost, std::fabs (eqDb - rmsDb));
         quietest = std::fmin (quietest, rmsDb); loudest = std::fmax (loudest, rmsDb);

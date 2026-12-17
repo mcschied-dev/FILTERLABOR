@@ -4,8 +4,8 @@
 
 namespace found
 {
-// Nur der Lader erzeugt und entsorgt Daten. Der Audio-Thread liest jeweils
-// einen Ausschnitt und blendet beim Wechsel oder Schließen kurz aus.
+// Only the ladder generates and disposes of data. The audio thread reads a section each time and hides out briefly
+// when changing or closing.
 class Preview
 {
 public:

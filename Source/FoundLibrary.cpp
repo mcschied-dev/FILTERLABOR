@@ -24,7 +24,10 @@ bool isAudioFile (const juce::File& f)
     return f.hasFileExtension ("ogg;wav;aif;aiff;flac;mp3") && ! f.isHidden();
 }
 
-/** Die Angaben zu den geladenen Klaengen eines Topfs: Liste von Objekten mit file, id, name, username, license, url. */
+/**
+    The information about the loaded sounds of a category: List of objects with file, id, name, username,
+    license, url.
+*/
 juce::Array<juce::var> readMeta (const juce::File& categoryFolder)
 {
     const auto parsed = juce::JSON::parse (categoryFolder.getChildFile (metaName));
@@ -112,7 +115,7 @@ juce::String FoundLibrary::licenseName (const juce::String& url)
 }
 
 //==============================================================================
-/** Liest die Ordner, dekodiert Ausschnitte und reicht sie dem Mischer. */
+/** Read the folders, decode cutouts and hand them to the mixer. */
 class FoundLibrary::Feeder final : public juce::Thread
 {
 public:
@@ -165,8 +168,7 @@ private:
         bool favourite = false;
     };
 
-    // Lange, ruhige Feldaufnahmen statt zufälliger Sprache, Schritte und
-    // Impulse. IDs sind nur eine Präferenz innerhalb eines CC0-Ordners.
+    // Prefer long, quiet field recordings over speech, footsteps and transients in the CC0 selection.
     static bool preferred (int id)
     {
         static constexpr int ids[] = {
@@ -218,8 +220,8 @@ private:
                 if (e.license == "CC0") pool.push_back (e);
                 list.push_back (std::move (e));
             }
-            // Auf einem anderen Rechner ohne die Favoriten funktioniert dieselbe Auswahl
-            // mit anderen CC0-Aufnahmen der Kategorie.
+            // On another computer without the favorites, the same selection works with other CC0 recordings of the
+            // category.
             const auto starred = [&] (const Entry& e) { return stars.contains (e.file.getFileName()); };
             if (std::any_of (pool.begin(), pool.end(), starred))
                 std::erase_if (pool, [&] (const Entry& e) { return ! starred (e); });
@@ -239,7 +241,7 @@ private:
             owner.imports[slot].file = juce::File();
         }
         if (job.file == juce::File()) return;
-        // Dateien aus der Bibliothek direkt zuweisen. So bleiben die Quellen erhalten.
+        // Assign files from the library directly, so the sources remain.
         for (int c = 0; c < found::numCategories; ++c)
             if (job.file.getParentDirectory() == categoryFolder (c)) job.category = c;
         const auto dir = categoryFolder (job.category);
@@ -307,7 +309,7 @@ private:
             }
             return;
         }
-        // Toepfe, die angehakt sind und etwas enthalten
+        // Selected non-empty categories
         const unsigned selection = owner.allowed.load (std::memory_order_relaxed);
         const bool linked = (selection & linkedFlag) != 0;
         const auto mask = found::channelMask (selection, linked, slot);
@@ -319,7 +321,7 @@ private:
         if (candidates.empty())
             return;
 
-        // ein paar Versuche: zuletzt gespielte und unlesbare Dateien ueberspringen
+        // a few attempts: skip last played and unreadable files
         for (int attempt = 0; attempt < 6; ++attempt)
         {
             const int c = candidates[(size_t) random.nextInt ((int) candidates.size())];
@@ -348,12 +350,12 @@ private:
         }
     }
 
-    /** Dekodiert einen zufaelligen Ausschnitt von 20 bis 45 s und gleicht den Pegel an. */
+    /** Decodes an additional section of 20 to 45 s and adjusts the level. */
     found::Sample* decode (const Entry& entry, int category, bool fixed = false)
     {
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (entry.file));
         if (reader == nullptr || reader->sampleRate < 8000.0 || reader->lengthInSamples < (juce::int64) reader->sampleRate)
-            return nullptr;                                         // unlesbar oder kuerzer als 1 s
+            return nullptr;                                         // Unreadable or shorter than one second
 
         const double seconds = (double) reader->lengthInSamples / reader->sampleRate;
         const double window = juce::jmin (seconds, fixed ? 120.0 : 20.0 + 25.0 * random.nextDouble());
@@ -380,13 +382,13 @@ private:
         }
         const double rms = std::sqrt (sum / ((double) channels * length));
         if (rms < 1.0e-5 || peak <= 0.0f)
-            return nullptr;                                         // Stille
+            return nullptr;                                         // Silence
 
         auto* sample = new found::Sample();
         sample->sampleRate = reader->sampleRate;
         sample->category = category;
         sample->token = ++owner.nextToken;
-        // Ziel: RMS 0,05 (-26 dB). Leise Aufnahmen hoechstens 30 dB anheben, die Spitze bleibt unter 0,9.
+        // Aim: RMS 0.05 (-26 dB). Quietly lift up to 30 dB, the peak remains below 0.9.
         sample->gain = (float) juce::jmin (0.05 / rms, 31.6, 0.9 / (double) peak);
         sample->left.assign (buffer.getReadPointer (0), buffer.getReadPointer (0) + length);
         if (channels == 2)
@@ -406,7 +408,7 @@ private:
 };
 
 //==============================================================================
-/** Ein Lauf: je Topf suchen, ein paar neue Klaenge laden, Quellen fortschreiben. */
+/** One run: searching for each category, loading a few new sounds, updating sources. */
 class FoundLibrary::Fetcher final : public juce::Thread
 {
 public:
@@ -447,7 +449,7 @@ private:
         if (key.isEmpty())
             return U ("Kein Schlüssel: die Datei ") + FoundLibrary::keyFile().getFileName() + " fehlt im Ordner Filterlabor.";
 
-        // --- 1. je Topf suchen und auswaehlen, was geladen werden soll ---
+        // --- 1. search for each category and select what should be loaded ---
         std::vector<Job> jobs;
         auto known = savedSounds();
         juce::StringArray notes;
@@ -478,7 +480,7 @@ private:
             if (const auto problem = problemText (status, result); problem.isNotEmpty())
                 return problem;
 
-            // Mit der Sammlung wächst auch der Suchbereich.
+            // With the collection, the search area also grows.
             const int count = (int) result["count"];
             const int pages = juce::jlimit (1, 3 + have / pageSize, (count + pageSize - 1) / pageSize);
             if (const int page = 1 + random.nextInt (pages); page > 1)
@@ -497,7 +499,7 @@ private:
                 continue;
             }
 
-            // mischen, dann die ersten nehmen, die noch nicht im Ordner liegen
+            // mix, then take the first ones that are not yet in the folder
             for (int i = hits.size() - 1; i > 0; --i)
                 hits.swap (i, random.nextInt (i + 1));
 
@@ -521,7 +523,7 @@ private:
                 notes.add (juce::String (cat.label) + ": nichts Neues gefunden");
         }
 
-        // --- 2. laden, vier Dateien gleichzeitig: freesound.org drosselt jede Verbindung auf rund 90 kB/s ---
+        // --- 2. load, four files at once: freesound.org throttles each connection to around 90 kB/s ---
         const int total = (int) jobs.size();
         std::atomic<int> next { 0 }, done { 0 }, added { 0 };
         std::array<std::atomic<int>, found::numCategories> perTopf {};
@@ -603,7 +605,7 @@ private:
                              .withParameter ("page_size", juce::String (pageSize))
                              .withParameter ("page", juce::String (page));
 
-        // Der Schluessel steht im Kopf der Anfrage, nicht in der Adresse
+        // Send the API key in the request header.
         status = 0;
         const auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                  .withExtraHeaders ("Authorization: Token " + key)
@@ -650,7 +652,7 @@ private:
             juce::int64 total = 0;
             while (! stream->isExhausted())
             {
-                if (threadShouldExit() || total > 12 * 1024 * 1024)         // Abbruch, oder groesser als jede Vorhoerfassung von 2 min
+                if (threadShouldExit() || total > 12 * 1024 * 1024)         // Cancelled or larger than a two-minute preview.
                 {
                     out.flush();
                     part.deleteFile();
@@ -673,7 +675,7 @@ private:
     }
 
 public:
-    /** Quellen.txt: alle geladenen Klaenge mit Urheber, Lizenz und Adresse. */
+    /** Quellen.txt lists each downloaded sound, creator, licence and URL. */
     static void writeCredits()
     {
         juce::String text;
@@ -734,7 +736,7 @@ bool FoundLibrary::fetch (unsigned mask, int license, int perCategory, int targe
     if (fetching.exchange (true))
         return false;
 
-    fetcher.reset();                                    // ein frueherer Lauf ist fertig, sein Thread wird hier abgeraeumt
+    fetcher.reset();                                    // Clean up the previous worker once it has finished.
     if ((mask & 0xfffu) == 0u)
     {
         setStatus ("Kein Topf angehakt.");

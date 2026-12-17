@@ -1,7 +1,7 @@
 #pragma once
 
-// Native Browseransicht. Die Suche und das Dekodieren laufen in FoundLibrary.
-// Nur die gewählte Kategorie wird durchsucht. Erst "Laden" schreibt in die Bibliothek.
+// Native browser view. Search and decoding runs in FoundLibrary.
+// Only the selected category will be searched. First "Load" writes to the library.
 class SampleBrowser final : public juce::Component
 {
 public:

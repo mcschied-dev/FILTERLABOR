@@ -6,51 +6,44 @@
 #include "EqPresets.h"
 
 /**
-    Presets fuer den Drone-Generator. Reines C++ ohne JUCE (siehe tests/preset_test.cpp).
-
-    Ein Preset stellt alles, was den Klang des Drones bestimmt: die Regler des Drone-Panels, vom
-    Filter A Cutoff, Resonance, Drive, Slope und Bass-Kompensation, dazu Fett und Farbe. Gain,
-    Solver und die Regler der gespielten Stimmen bleiben, wie sie sind.
-
-    Seit dem 14.12.2026 bringt ein Preset auch den Equalizer mit (letztes Feld: Nummer des EQ-Presets, 0 = EQ aus).
-    Nur 12 der ersten 31 Presets haben eine Kurve: wo die Messung keinen Grund zeigt, bleibt der EQ aus
-    (docs/codex-eq-2026-12-14.md).
-    Der Pegel (levelDb) ist ohne den EQ abgeglichen: der Regler sitzt vor der Fett-Stufe, ein Ausgleich fuer den EQ
-    wuerde also die Saettigung verstellen.
-
-    Die Werte sind nach Messungen abgestimmt (Pegel, Spitzen, siehe Test), nicht nach Gehoer.
+    Presets for the drone generator. Pure C++ without JUCE (see tests/preset_test.cpp). A preset provides
+    everything that determines the sound of the drone: the controls of the drone panel, the filter A Cutoff,
+    Resonance, Drive, Slope and Bass compensation, plus bold and color. Gain, Solver and the controls of the
+    played voices remain as they are. Since 14.12.2026, a preset also brings the equalizer with it (last
+    field: number of the EQ preset, 0 = EQ off). Only 12 of the first 31 presets have a curve: where the
+    measurement shows no reason, the EQ is not shown (docs/codex-eq-2026-12-14.md).
 */
 struct DronePreset
 {
     const char* name;                           // UTF-8
 
-    int   root, octave, mood, wave;             // Indizes wie die Parameter droneRoot, droneOct, droneMood, droneWave
-    int   src[5];                               // Tongenerator je Schicht (drone::Source): Sub, Grund, Mitte, Hoch, Luft
+    int   root, octave, mood, wave;             // Indices such as droneRoot, droneOct, droneMood, droneWave
+    int   src[5];                               // generator per layer (drone::Source): sub, ground, middle, high, air
     float move, tempo, beat, drift, filterMove, width, noise, noiseColor, levelDb;
-    float layer[5];                             // Sub, Grund, Mitte, Hoch, Luft
-    int   fugue, fugueMode;                     // 0 = keine Fuge, sonst 1..bach::numFugues
+    float layer[5];                             // Sub, ground, middle, high, air
+    int   fugue, fugueMode;                     // 0 = no fugue, otherwise 1..bach::numFugues
     float fugueCycle;
 
     float cutoff, resonance, driveDb;           // Filter A
     int   slope;
     float bassComp;
     float fat, fatColor;
-    float binauralHz, binauralDb;               // binaurale Schwebung, 0 Hz = aus
-    int   reverb;                               // Hall-Preset: 0 = kein Hall, sonst 1..reverbPresets::count
+    float binauralHz, binauralDb;               // binaural beat, 0 Hz = off
+    int   reverb;                               // Reverb preset, 0 = off, otherwise 1..reverbPresets::count
     float reverbMix;
-    int   lift = 0;                             // Lage der oberen drei Schichten in Oktaven (0 bis 2)
-    float smooth = 0.0f, air = 0.0f;            // Glaette und Luft
-    int   eq = 0;                               // EQ-Preset: 0 = EQ aus (Baender in Grundeinstellung), sonst 1..eqPresets::count
-    // Umbauten vom 14.12.2026, Grundstellung: wie bisher. Eine Zeile ohne diese Felder behaelt damit ihren Klang.
-    float thin = 0.0f;                          // Entflechten 0..1
-    float saturation = 1.0f;                    // Saettigung des Ladders 0..1 (1 = Transistor-Kennlinie, 0 = linear)
-    float detune = 1.0f;                        // Verstimmung der Teiltoene 0..1
-    float fade = drone::follows;                // Schwinden 0..3, drone::follows = folgt der Schwebung
-    float airLines = drone::follows;            // Glanz 0..1, drone::follows = folgt der Luft
+    int   lift = 0;                             // Location of the upper three layers in octaves (0 to 2)
+    float smooth = 0.0f, air = 0.0f;            // Smooth and air
+    int   eq = 0;                               // EQ preset: 0 = EQ off (bands in default setting), otherwise 1..eqPresets::count
+    // Modifications from 14.12.2026, basic position: as before. A line without these fields thus retains its sound.
+    float thin = 0.0f;                          // Unmask 0..1
+    float saturation = 1.0f;                    // Saturation of the ladder 0..1 (1=transistor characteristic, 0=linear)
+    float detune = 1.0f;                        // Detuning of the partials 0..1
+    float fade = drone::follows;                // Fade 0..3, drone::follows = follows the beat
+    float airLines = drone::follows;            // Sparkle 0..1, drone::follows = follows the air
     drone::EnsembleParams ensemble {};
     found::Soundscape soundscape {};
 
-    /** Ruft fn (Parameter-ID, Wert) fuer jeden Parameter auf, den das Preset stellt. */
+    /** Calls fn (parameter ID, value) for each parameter that the preset sets. */
     template <typename Function>
     void forEach (Function&& fn) const
     {
@@ -89,7 +82,7 @@ struct DronePreset
         eqPresets::get (eq).forEach (fn);
     }
 
-    /** Dieselbe Umrechnung wie im Processor, fuer den Test ohne JUCE. */
+    /** The same conversion as in the processor, for the test without JUCE. */
     DroneParams params() const noexcept
     {
         DroneParams p;
@@ -116,26 +109,27 @@ struct DronePreset
         return p;
     }
 
-    /** Der Hall, den das Preset mitbringt. */
+    /** Apply the reverb settings included in the preset. */
     ReverbParams reverbParams() const noexcept     { return reverbPresets::get (reverb).params (reverb > 0 ? reverbMix : 0.0f); }
 
-    /** Der Equalizer, den das Preset mitbringt (bei 0 ist er aus). */
+    /** Apply the EQ settings included in the preset (0 = off). */
     EqParams eqParams() const noexcept             { return eqPresets::get (eq).params (eq > 0); }
 };
 
 namespace dronePresets
 {
-    // Kuerzel, damit die Tabelle lesbar bleibt
-    enum { C, Cis, D, Dis, E, F, Fis, G, Gis, A, Ais, H };                                 // Grundton
-    enum { Grund, Quinte, Moll, Dur, Sus2, Sus4, Dunkel, Moll7, DurMaj7, Dom7, Vermindert, DurAdd9 };   // Stimmung
-    enum { Saw, Square, Tri, Sine };                                                       // Welle
-    enum { Pol1, Pol2, Pol3, Pol4 };                                                       // Abgriff 6, 12, 18, 24 dB
+    // Short aliases keep the table readable.
+    enum { C, Cis, D, Dis, E, F, Fis, G, Gis, A, Ais, H };                                 // fundamental
+    enum { Grund, Quinte, Moll, Dur, Sus2, Sus4, Dunkel, Moll7, DurMaj7, Dom7, Vermindert, DurAdd9 };   // Mood
+    enum { Saw, Square, Tri, Sine };                                                       // Waves
+    enum { Pol1, Pol2, Pol3, Pol4 };                                                       // tapping 6, 12, 18, 24 dB
     enum { Kl = drone::classic, Schw = drone::swarm, Ober = drone::overtones, Atem = drone::breath,
-           Chor = drone::choir, Schale = drone::bowl };                                    // Tongenerator
+           Chor = drone::choir, Schale = drone::bowl };                                    // generator
 
     inline constexpr int count = 195;
 
-    //   Name                                 Ton  Okt Stimmung  Welle    Quelle je Schicht                Bew.   Tempo Schweb. Drift FiltBew Breite Rausch Farbe  Pegel   Sub    Grund  Mitte  Hoch   Spitze   Fuge Art            Durchl.  Cutoff  Res    Drive Abgriff BassK  Fett   Farbe  Binaural Hz, dB  Hall, Mix, Lage, Glaette, Luft, EQ
+    //   Name, root, octave, chord, waveform, layer sources, motion, tempo, beating, drift, filter motion, width, noise,
+    //   colour, layer levels and effects.
     inline constexpr DronePreset all[count] = {
         { "Tiefer Grund",                     D,   1, Quinte,   Sine,   { Kl, Ober, Kl, Atem, Atem },      0.31f, 0.50f, 0.28f, 2.0f, 0.30f, 0.46f, 0.025f, 380.0f,  1.6f, { 0.86f, 0.76f, 0.28f, 0.18f, 0.00f }, 0, bach::both,        60.0f,  450.0f, 0.09f, -4.0f, Pol4, 0.35f, 0.0f,  0.0f,  0.0f, -24.0f, 6,  0.21f, 1, 0.90f, 0.06f, 0 },
         { "Kathedrale",                       C,   1, Quinte,   Sine,   { Kl, Ober, Chor, Chor, Atem },    0.48f, 0.44f, 0.50f, 2.5f, 0.50f, 0.82f, 0.035f, 1100.0f, 0.5f, { 0.32f, 0.70f, 0.38f, 0.82f, 0.29f }, 0, bach::both,        60.0f, 1550.0f, 0.13f, -2.0f, Pol3, 0.35f, 0.0f,  0.0f,  0.0f, -24.0f, 7,  0.36f, 1, 0.30f, 0.15f, 2 },
@@ -151,28 +145,28 @@ namespace dronePresets
         { "Passacaglia in der Tiefe",         C,   1, Quinte,   Sine,   { Kl, Ober, Kl, Ober, Atem },      0.32f, 0.43f, 0.32f, 1.5f, 0.28f, 0.56f, 0.015f, 500.0f,  0.7f, { 0.64f, 0.52f, 0.17f, 0.70f, 0.19f }, 7, bach::both,       120.0f,  780.0f, 0.10f, -3.0f, Pol4, 0.40f, 0.0f,  0.0f,  0.0f, -24.0f, 6,  0.23f, 0, 0.76f, 0.00f, 0 },
         { "Königliches Thema über Bordun",    C,   1, Quinte,   Tri,    { Kl, Ober, Atem, Chor, Ober },    0.42f, 0.50f, 0.48f, 2.5f, 0.40f, 0.78f, 0.035f, 1200.0f, -0.5f, { 0.56f, 0.57f, 0.22f, 0.79f, 0.39f }, 6, bach::melodyOnly, 240.0f, 1600.0f, 0.13f, -1.5f, Pol3, 0.38f, 0.0f,  0.0f,  0.0f, -24.0f, 5,  0.27f, 0, 0.46f, 0.10f, 0 },
         { "Toccata-Flimmern",                 D,   2, Grund,    Tri,    { Kl, Kl, Kl, Schale, Kl },        0.46f, 1.00f, 0.32f, 2.0f, 0.55f, 0.86f, 0.015f, 2500.0f, 0.7f, { 0.27f, 0.47f, 0.00f, 0.85f, 0.22f }, 5, bach::melodyOnly,  24.0f, 2350.0f, 0.15f, -2.0f, Pol3, 0.35f, 0.0f,  0.0f,  0.0f, -24.0f, 12, 0.16f, 0, 0.62f, 0.13f, 9 },
-        // mit binauraler Schwebung: nur ueber Kopfhoerer, Schwebung und Drift der Schichten sind klein gehalten
+        // with binaural beat: only via headphones, beat and drift of the layers are kept small
         { "Delta 2 Hz (Kopfhörer)",          D,   1, Quinte,   Sine, { Kl, Kl, Kl, Kl, Kl },    0.25f, 0.3f, 0.2f,   0.0f, 0.4f,  0.6f,  0.1f,  300.0f, -11.2f, { 0.9f,  0.8f,  0.5f,  0.3f,  0.1f }, 0, bach::both,        60.0f,  500.0f, 0.15f,  0.0f, Pol4, 0.6f, 0.0f,  0.3f, 2.0f, -20.0f, 0, 0.0f, 0, 0.0f, 0.0f, 0 },
         { "Theta 6 Hz (Kopfhörer)",           A,   1, Sus2,     Sine,   { Kl, Kl, Kl, Kl, Kl },            0.32f, 0.40f, 0.18f, 0.8f, 0.30f, 0.66f, 0.05f,  900.0f,  -4.3f, { 0.38f, 0.66f, 0.46f, 0.32f, 0.13f }, 0, bach::both,        60.0f, 1050.0f, 0.08f, -3.0f, Pol4, 0.30f, 0.0f,  0.0f,  6.0f, -20.0f, 0,  0.00f, 1, 0.00f, 0.00f, 0 },
         { "Alpha 10 Hz (Kopfhörer)",          E,   1, Quinte,   Sine,   { Kl, Kl, Kl, Kl, Kl },            0.32f, 0.50f, 0.20f, 1.0f, 0.35f, 0.72f, 0.04f, 1500.0f,  -5.5f, { 0.32f, 0.66f, 0.24f, 0.55f, 0.34f }, 0, bach::both,        60.0f, 1300.0f, 0.08f, -3.0f, Pol4, 0.30f, 0.0f,  0.0f, 10.0f, -20.0f, 0,  0.00f, 0, 0.00f, 0.00f, 0 },
         { "Beta 18 Hz (Kopfhörer)",           G,   1, Quinte,   Tri,    { Kl, Kl, Kl, Kl, Kl },            0.40f, 0.70f, 0.20f, 1.0f, 0.42f, 0.80f, 0.04f, 2000.0f,  -3.4f, { 0.23f, 0.69f, 0.50f, 0.36f, 0.22f }, 0, bach::both,        60.0f, 1700.0f, 0.10f, -2.0f, Pol3, 0.32f, 0.0f,  0.0f, 18.0f, -20.0f, 0,  0.00f, 1, 0.78f, 0.00f, 0 },
         { "Gamma 40 Hz (Kopfhörer)",          C,   2, Sus2,     Sine,   { Kl, Kl, Kl, Kl, Kl },            0.44f, 0.80f, 0.19f, 1.0f, 0.35f, 0.87f, 0.04f, 3500.0f,  -4.5f, { 0.18f, 0.57f, 0.52f, 0.40f, 0.26f }, 0, bach::both,        60.0f, 2400.0f, 0.08f, -2.5f, Pol3, 0.30f, 0.0f,  0.0f, 40.0f, -20.0f, 0,  0.00f, 1, 0.00f, 0.00f, 0 },
-        // gebaut um die neuen Tongeneratoren. Neue Presets immer hinten anhaengen: die Nummer steht in gespeicherten Projekten
+        // Append only. Saved projects refer to presets by index.
         { "Ferner Bordun",                    C,   1, Moll7,    Sine,   { Kl, Ober, Ober, Atem, Chor },    0.48f, 0.47f, 0.43f, 2.0f, 0.36f, 0.72f, 0.02f,  600.0f,  2.6f, { 0.76f, 0.57f, 0.23f, 0.35f, 0.29f }, 0, bach::both,        60.0f,  920.0f, 0.09f, -3.0f, Pol4, 0.33f, 0.0f,  0.0f,  0.0f, -24.0f, 9,  0.36f, 2, 0.67f, 0.08f, 0 },
         { "Klangschalen",                     D,   2, Sus2,     Sine,   { Kl, Kl, Schale, Schale, Kl },    0.52f, 0.56f, 0.58f, 1.6f, 0.30f, 0.91f, 0.00f, 2000.0f,   -0.7f, { 0.22f, 0.39f, 0.89f, 0.67f, 0.00f }, 0, bach::both,        60.0f, 3100.0f, 0.07f, -1.5f, Pol2, 0.30f, 0.0f,  0.0f,  0.0f, -24.0f, 16, 0.35f, 0, 0.42f, 0.00f, 0 },
         { "Atemraum",                         F,   1, Quinte,   Sine,   { Atem, Kl, Atem, Atem, Atem },    0.59f, 0.60f, 0.50f, 2.0f, 0.42f, 0.85f, 0.11f, 1600.0f,   1.0f, { 0.12f, 0.38f, 0.75f, 0.61f, 0.32f }, 0, bach::both,        60.0f, 2450.0f, 0.08f, -1.5f, Pol2, 0.32f, 0.0f,  0.0f,  0.0f, -24.0f, 8,  0.34f, 1, 0.68f, 0.32f, 0 },
         { "Obertongesang",                    A,   1, Grund,    Sine,   { Kl, Ober, Ober, Ober, Ober },    0.79f, 0.86f, 0.52f, 1.5f, 0.35f, 0.84f, 0.00f,  800.0f,  2.4f, { 0.23f, 0.85f, 0.64f, 0.56f, 0.27f }, 0, bach::both,        60.0f, 3100.0f, 0.09f, -2.0f, Pol2, 0.28f, 0.0f,  0.0f,  0.0f, -24.0f, 7,  0.29f, 1, 0.32f, 0.00f, 10 },
         { "Mönchschor",                       D,   1, Quinte,   Sine,   { Kl, Chor, Kl, Chor, Atem },      0.52f, 0.47f, 0.43f, 2.0f, 0.31f, 0.74f, 0.015f, 500.0f,   -0.7f, { 0.35f, 0.50f, 0.16f, 0.98f, 0.35f }, 0, bach::both,        60.0f, 1700.0f, 0.09f, -1.5f, Pol3, 0.32f, 0.0f,  0.0f,  0.0f, -24.0f, 16, 0.37f, 0, 0.55f, 0.12f, 2 },
         { "Schwarmlicht",                     G,   1, DurAdd9,  Tri,    { Kl, Ober, Schw, Kl, Atem },      0.49f, 0.83f, 0.18f, 1.7f, 0.43f, 0.98f, 0.02f, 2500.0f,   -1.7f, { 0.12f, 0.56f, 0.98f, 0.17f, 0.42f }, 0, bach::both,        60.0f, 2700.0f, 0.09f, -1.5f, Pol3, 0.30f, 0.0f,  0.0f,  0.0f, -24.0f, 11, 0.24f, 1, 0.79f, 0.29f, 0 },
-        // leicht und luftig (14.12.2026): wenig Bass, die oberen Schichten eine oder zwei Oktaven hoeher, wenige Teiltoene,
-        // kaum Resonanz, 12 dB Abgriff weit offen, dazu Luft.
+        // Light and airy (14.12.2026): little bass, the upper layers one or two octaves higher, few partials, hardly
+        // any resonance, 12 dB tap wide open, plus air.
         { "Lichtung",                         D,   2, Quinte,   Sine,   { Kl, Ober, Ober, Atem, Ober },    0.50f, 0.60f, 0.60f, 3.0f, 0.50f, 1.00f, 0.00f,  800.0f,  -1.5f, { 0.25f, 0.90f, 0.70f, 0.80f, 0.35f }, 0, bach::both,        60.0f, 4200.0f, 0.12f, -1.5f, Pol2, 0.50f, 0.0f,  0.0f,  0.0f, -24.0f, 15, 0.28f, 1, 0.60f, 0.50f, 5 },
         { "Hauch",                            A,   1, Sus2,     Sine,    { Kl, Atem, Atem, Atem, Atem },  0.6f,  0.6f, 0.7f,   3.0f, 0.5f,  1.0f,  0.0f,  800.0f,  -3.7f, { 0.2f,  0.8f,  0.7f,  0.8f,  0.4f }, 0, bach::both,        60.0f, 3800.0f, 0.1f,   0.0f, Pol2, 0.5f, 0.0f,  0.1f, 0.0f, -24.0f, 15, 0.32f, 1, 0.7f, 0.7f, 0 },
         { "Glasharfe",                        E,   2, Quinte,   Sine,    { Kl, Schale, Ober, Schale, Schale }, 0.5f, 0.5f, 0.35f, 2.0f, 0.4f, 1.0f, 0.0f,  800.0f,  -2.3f, { 0.2f,  0.75f, 0.6f,  0.8f,  0.45f }, 0, bach::both,        60.0f, 4200.0f, 0.1f,   0.0f, Pol2, 0.5f, 0.0f,  0.1f, 0.0f, -24.0f, 15, 0.35f, 1, 0.5f, 0.4f, 5 },
         { "Morgennebel",                      F,   2, DurMaj7,  Sine,   { Kl, Ober, Atem, Chor, Atem },    0.56f, 0.50f, 0.48f, 2.0f, 0.44f, 1.00f, 0.00f,  800.0f,   0.7f, { 0.25f, 0.90f, 0.76f, 0.38f, 0.34f }, 0, bach::both,        60.0f, 2600.0f, 0.09f, -1.5f, Pol2, 0.35f, 0.0f,  0.0f,  0.0f, -24.0f, 15, 0.32f, 1, 0.80f, 0.60f, 9 },
         { "Hohe Weite",                       C,   2, Quinte,   Sine,    { Kl, Ober, Ober, Ober, Atem },  0.5f,  0.5f, 0.6f,   2.0f, 0.4f,  1.0f,  0.0f,  800.0f,  0.9f, { 0.25f, 0.7f,  0.6f,  0.4f,  0.15f }, 0, bach::both,        60.0f, 3800.0f, 0.1f,   0.0f, Pol2, 0.5f, 0.0f,  0.1f, 0.0f, -24.0f, 8, 0.3f, 2, 0.5f, 0.5f, 2 },
         { "Kunst der Fuge, licht",            D,   2, Quinte,   Sine,   { Kl, Ober, Ober, Atem, Ober },    0.40f, 0.50f, 0.43f, 1.5f, 0.40f, 0.90f, 0.00f,  800.0f,  -0.5f, { 0.25f, 0.77f, 0.39f, 1.00f, 0.25f }, 1, bach::both,       150.0f, 4200.0f, 0.10f, -1.5f, Pol2, 0.40f, 0.0f,  0.0f,  0.0f, -24.0f, 15, 0.27f, 1, 0.67f, 0.40f, 0 },
-        // Sanfte Entwürfe
+        // Gentle designs
         { "Segelflug",      E, 2, Sus4,   Sine,   { Kl, Kl, Kl, Kl, Kl },       0.26f, 0.65f, 0.18f, 0.8f, 0.10f, 0.94f, 0.0f,  800.0f, 0.8f, { 0.0f,  0.32f, 0.67f, 0.39f, 0.13f }, 0, bach::both,        60.0f, 4600.0f, 0.00f, -3.0f, Pol1, 0.0f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.32f, 1, 0.00f, 0.32f, 0 },
         { "Birkenholz",     A, 2, Grund,  Square, { Kl, Ober, Kl, Kl, Atem },   0.34f, 0.80f, 0.24f, 1.2f, 0.35f, 0.57f, 0.0f,  800.0f, 0.4f, { 0.0f,  0.70f, 0.52f, 0.20f, 0.0f  }, 0, bach::both,        60.0f, 1350.0f, 0.09f, -3.0f, Pol3, 0.4f, 0.03f, 0.02f, 0.0f, -24.0f,  2, 0.17f, 1, 0.92f, 0.13f, 0 },
         { "Vokalfaden",     H, 2, Quinte, Sine,   { Kl, Chor, Kl, Kl, Kl },     0.64f, 0.85f, 0.33f, 1.0f, 0.22f, 0.76f, 0.0f,  800.0f,  0.0f, { 0.08f, 0.98f, 0.0f,  0.42f, 0.26f }, 0, bach::both,        60.0f, 2900.0f, 0.06f, -1.5f, Pol2, 0.3f, 0.00f, 0.00f, 0.0f, -24.0f,  7, 0.29f, 0, 0.72f, 0.20f, 9 },
@@ -181,7 +175,7 @@ namespace dronePresets
         { "Dünengras",      C, 2, Sus2,   Sine,   { Kl, Kl, Atem, Atem, Atem }, 0.57f, 0.72f, 0.52f, 2.0f, 0.42f, 0.98f, 0.16f, 2600.0f, 1.7f, { 0.0f,  0.32f, 0.94f, 0.36f, 0.12f }, 0, bach::both,        60.0f, 3200.0f, 0.03f, -1.5f, Pol2, 0.2f, 0.00f, 0.00f, 0.0f, -24.0f,  8, 0.30f, 2, 0.88f, 0.40f, 2 },
         { "Leere Saite",    F, 2, Quinte, Saw,    { Kl, Ober, Kl, Ober, Atem }, 0.52f, 0.94f, 0.19f, 1.0f, 0.58f, 0.83f, 0.0f,  800.0f, -0.8f, { 0.0f,  0.0f,  0.87f, 0.80f, 0.30f }, 0, bach::both,        60.0f, 1900.0f, 0.13f, -1.0f, Pol4, 0.5f, 0.06f, 0.00f, 0.0f, -24.0f, 17, 0.22f, 1, 0.70f, 0.17f, 9 },
         { "Wasserstufen",   C, 2, Grund,  Sine,   { Kl, Kl, Kl, Kl, Atem },     0.30f, 0.70f, 0.16f, 0.7f, 0.12f, 0.80f, 0.0f,  800.0f, -1.4f, { 0.0f,  0.22f, 0.52f, 0.68f, 0.14f }, 2, bach::melodyOnly, 144.0f, 3100.0f, 0.04f, -2.0f, Pol2, 0.3f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.21f, 1, 0.78f, 0.18f, 4 },
-        // Unter dem Fels
+        // Under the rock
         { "Basaltbett",         C,   1, Grund,  Sine, { Ober, Kl, Kl, Kl, Kl }, 0.04f, 0.15f, 0.04f, 0.0f, 0.0f, 0.10f, 0.0f, 800.0f, 1.1f, { 0.98f, 0.065f, 0.0f, 0.0f, 0.0f }, 0, bach::both, 60.0f, 210.0f, 0.0f, -5.0f, Pol4, 0.0f, 0.0f, 0.0f, 0.0f, -24.0f, 0, 0.0f, 0, 1.00f, 0.0f, 0 },
         { "Kupferader",         Fis, 1, Quinte, Sine, { Kl, Ober, Ober, Kl, Kl }, 0.16f, 0.38f, 0.04f, 0.18f, 0.07f, 0.14f, 0.0f, 800.0f, -3.7f, { 0.95f, 0.30f, 0.20f, 0.0f, 0.0f }, 0, bach::both, 60.0f, 365.0f, 0.025f, -7.5f, Pol3, 0.08f, 0.0f, 0.0f, 0.0f, -24.0f, 0, 0.0f, 1, 0.97f, 0.0f, 0 },
         { "Im Salzstock",       D,   1, Sus4,   Sine, { Ober, Kl, Kl, Atem, Kl }, 0.21f, 0.42f, 0.13f, 0.53f, 0.10f, 0.35f, 0.0f, 800.0f, 2.9f, { 0.93f, 0.0f, 0.0f, 0.15f, 0.0f }, 0, bach::both, 60.0f, 340.0f, 0.02f, -4.5f, Pol3, 0.06f, 0.0f, 0.0f, 0.0f, -24.0f, 16, 0.12f, 1, 0.98f, 0.0f, 0 },
@@ -197,7 +191,7 @@ namespace dronePresets
         { "Weicher Tuff",       Ais, 1, Moll,   Sine, { Ober, Kl, Kl, Atem, Kl }, 0.27f, 0.65f, 0.17f, 0.76f, 0.14f, 0.44f, 0.0f, 800.0f, 4.4f, { 0.98f, 0.0f, 0.0f, 0.145f, 0.0f }, 0, bach::both, 60.0f, 375.0f, 0.02f, -4.0f, Pol3, 0.08f, 0.0f, 0.0f, 0.0f, -24.0f, 2, 0.15f, 0, 0.93f, 0.0f, 0 },
         { "Im Flöz",            E,   1, Quinte, Sine, { Kl, Ober, Ober, Kl, Kl }, 0.17f, 0.58f, 0.04f, 0.72f, 0.16f, 0.29f, 0.0f, 800.0f, -2.8f, { 0.92f, 0.27f, 0.17f, 0.0f, 0.0f }, 0, bach::both, 60.0f, 305.0f, 0.04f, -6.5f, Pol4, 0.12f, 0.0f, 0.0f, 0.0f, -24.0f, 2, 0.08f, 1, 0.95f, 0.0f, 0 },
         { "Fels im Schlaf",     C,   1, Sus4,   Sine, { Ober, Kl, Kl, Kl, Kl }, 0.11f, 0.26f, 0.06f, 0.14f, 0.12f, 0.32f, 0.0f, 800.0f, 1.4f, { 1.00f, 0.0f, 0.0f, 0.032f, 0.0f }, 0, bach::both, 60.0f, 220.0f, 0.01f, -4.0f, Pol4, 0.03f, 0.0f, 0.0f, 0.0f, -24.0f, 16, 0.135f, 0, 0.99f, 0.0f, 0 },
-        // Lange Gezeiten
+        // Long tides
         { "Ebbe am Kai",        A,   0, Grund,  Sine, { Kl, Ober, Kl, Kl, Atem },     0.28f, 0.25f, 0.13f, 0.6f, 0.36f, 0.43f, 0.000f, 420.0f, 2.3f, { 0.0f, 0.97f, 0.15f, 0.21f, 0.00f }, 0, bach::both,        60.0f, 470.0f, 0.030f, -3.5f, Pol4, 0.25f, 0.0f, 0.0f, 0.0f, -24.0f,  2, 0.13f, 1, 1.00f, 0.021f, 0 },
         { "Erste Dünung",       D,   1, Quinte, Sine, { Kl, Kl, Atem, Atem, Kl },     0.46f, 0.48f, 0.15f, 0.9f, 0.45f, 0.53f, 0.008f, 570.0f, 2.7f, { 0.0f, 0.78f, 0.52f, 0.00f, 0.14f }, 0, bach::both,        60.0f, 720.0f, 0.064f, -5.2f, Pol3, 0.21f, 0.0f, 0.0f, 0.0f, -24.0f,  6, 0.22f, 1, 0.95f, 0.046f, 0 },
         { "Grünes Fahrwasser",  F,   1, Dur,    Sine, { Kl, Ober, Ober, Atem, Atem }, 0.39f, 0.63f, 0.26f, 1.3f, 0.39f, 0.50f, 0.006f, 840.0f, 3.7f, { 0.0f, 0.94f, 0.30f, 0.37f, 0.00f }, 0, bach::both,        60.0f, 845.0f, 0.064f, -3.1f, Pol3, 0.26f, 0.0f, 0.0f, 0.0f, -24.0f,  2, 0.17f, 1, 0.86f, 0.067f, 0 },
@@ -213,7 +207,7 @@ namespace dronePresets
         { "Außenriff",          C,   1, Quinte, Sine, { Kl, Ober, Ober, Atem, Atem }, 0.44f, 0.55f, 0.23f, 1.2f, 0.37f, 0.45f, 0.005f, 730.0f, 4.0f, { 0.0f, 0.94f, 0.49f, 0.00f, 0.14f }, 0, bach::both,        60.0f, 755.0f, 0.069f, -3.0f, Pol3, 0.30f, 0.0f, 0.0f, 0.0f, -24.0f,  6, 0.19f, 1, 0.94f, 0.049f, 3 },
         { "Gezeitenbogen",      E,   1, Dur,    Tri,  { Kl, Kl, Kl, Kl, Atem },       0.55f, 0.85f, 0.14f, 1.7f, 0.50f, 0.61f, 0.000f, 800.0f, 5.5f, { 0.0f, 0.78f, 0.30f, 0.38f, 0.00f }, 0, bach::both,        60.0f, 850.0f, 0.090f, -4.6f, Pol3, 0.27f, 0.0f, 0.0f, 0.0f, -24.0f,  2, 0.15f, 2, 0.85f, 0.058f, 0 },
         { "Die letzte Fähre",   A,   0, Sus2,   Sine, { Kl, Ober, Ober, Atem, Atem }, 0.36f, 0.46f, 0.20f, 1.0f, 0.34f, 0.46f, 0.000f, 610.0f, 2.4f, { 0.0f, 1.00f, 0.15f, 0.38f, 0.00f }, 0, bach::both,        60.0f, 660.0f, 0.034f, -3.0f, Pol3, 0.26f, 0.0f, 0.0f, 0.0f, -24.0f,  8, 0.23f, 1, 0.97f, 0.041f, 0 },
-        // Holz und Filz
+        // Wood and felt
         { "Erlenkern",         C,   2, Quinte, Tri,    { Ober, Ober, Kl, Ober, Ober },   0.24f, 0.52f, 0.16f, 0.7f, 0.21f, 0.38f, 0.003f,  760.0f, 2.5f, { 0.66f, 0.00f, 0.49f, 0.00f, 0.12f }, 0, bach::both, 60.0f, 1060.0f, 0.06f, -3.0f, Pol3, 0.25f, 0.010f, 0.02f, 0.0f, -24.0f,  2, 0.16f, 0, 0.98f, 0.06f, 0 },
         { "Filzhammer",        E,   2, Grund,  Square, { Ober, Ober, Kl, Ober, Atem },   0.18f, 0.68f, 0.12f, 0.5f, 0.13f, 0.36f, 0.011f,  820.0f, 2.3f, { 0.61f, 0.44f, 0.28f, 0.00f, 0.00f }, 0, bach::both, 60.0f,  875.0f, 0.05f, -3.6f, Pol4, 0.22f, 0.000f, 0.00f, 0.0f, -24.0f,  1, 0.10f, 1, 1.00f, 0.04f, 0 },
         { "Runde Bohrung",     D,   2, Sus4,   Square, { Ober, Ober, Ober, Kl, Atem },   0.32f, 0.61f, 0.21f, 1.2f, 0.30f, 0.48f, 0.008f,  960.0f, 4.0f, { 0.66f, 0.15f, 0.54f, 0.23f, 0.00f }, 0, bach::both, 60.0f, 1290.0f, 0.10f, -3.3f, Pol3, 0.30f, 0.012f, 0.02f, 0.0f, -24.0f,  2, 0.19f, 0, 0.92f, 0.07f, 0 },
@@ -229,7 +223,7 @@ namespace dronePresets
         { "Weicher Kork",      F,   2, Moll,   Tri,    { Ober, Ober, Ober, Ober, Ober }, 0.29f, 0.57f, 0.25f, 1.1f, 0.24f, 0.50f, 0.000f,  880.0f, 2.6f, { 0.57f, 0.18f, 0.61f, 0.41f, 0.07f }, 0, bach::both, 60.0f, 1020.0f, 0.07f, -2.7f, Pol4, 0.24f, 0.000f, 0.00f, 0.0f, -24.0f, 17, 0.18f, 0, 0.97f, 0.06f, 0 },
         { "Eichendiele",       Cis, 2, Dom7,   Tri,    { Ober, Ober, Ober, Kl, Ober },   0.27f, 0.65f, 0.14f, 0.8f, 0.20f, 0.43f, 0.004f,  700.0f, 2.3f, { 0.74f, 0.50f, 0.25f, 0.45f, 0.055f }, 0, bach::both, 60.0f, 1190.0f, 0.07f, -3.1f, Pol4, 0.33f, 0.018f, 0.02f, 0.0f, -24.0f,  1, 0.14f, 1, 0.98f, 0.05f, 0 },
         { "Die alte Truhe",    Dis, 2, Quinte, Square, { Ober, Ober, Kl, Atem, Atem },   0.39f, 0.86f, 0.18f, 1.4f, 0.42f, 0.53f, 0.013f,  740.0f, 4.4f, { 0.68f, 0.45f, 0.32f, 0.00f, 0.00f }, 0, bach::both, 60.0f, 1080.0f, 0.09f, -2.8f, Pol4, 0.30f, 0.020f, 0.02f, 0.0f, -24.0f,  2, 0.22f, 1, 0.93f, 0.08f, 0 },
-        // Stimmen im Hof
+        // Voices in the Court
         { "Am Torbogen",           D,   2, Quinte,  Sine, { Kl, Chor, Kl, Kl, Kl },       0.48f, 0.62f, 0.28f, 1.1f, 0.19f, 0.80f, 0.000f, 1200.0f, 4.0f, { 0.00f, 1.00f, 0.00f, 0.00f, 0.105f }, 0, bach::both,        60.0f, 2480.0f, 0.045f, -1.8f, Pol2, 0.22f, 0.00f, 0.00f, 0.0f, -24.0f,  7, 0.31f, 0, 0.69f, 0.15f, 0 },
         { "Ein Mund voll Nacht",   C,   2, Moll,    Sine, { Kl, Chor, Kl, Atem, Kl },     0.41f, 0.46f, 0.23f, 0.8f, 0.17f, 0.61f, 0.009f,  900.0f, 6.0f, { 0.00f, 1.00f, 0.00f, 0.085f, 0.00f }, 0, bach::both,        60.0f, 1750.0f, 0.030f, -1.5f, Pol3, 0.18f, 0.00f, 0.00f, 0.0f, -24.0f,  6, 0.28f, 1, 0.73f, 0.08f, 0 },
         { "Ruf vom Brunnen",       G,   2, Sus4,    Sine, { Kl, Kl, Chor, Atem, Kl },     0.57f, 0.74f, 0.20f, 0.6f, 0.28f, 0.71f, 0.005f, 1470.0f, 3.3f, { 0.00f, 0.18f, 0.94f, 0.085f, 0.00f }, 0, bach::both,        60.0f, 2730.0f, 0.075f, -2.5f, Pol2, 0.23f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.26f, 0, 0.71f, 0.16f, 0 },
@@ -245,7 +239,7 @@ namespace dronePresets
         { "Kleines Gebet",         F,   2, Sus4,    Sine, { Ober, Chor, Kl, Kl, Kl },     0.43f, 0.58f, 0.24f, 0.8f, 0.14f, 0.72f, 0.000f, 1100.0f, 5.0f, { 0.115f, 1.00f, 0.00f, 0.065f, 0.00f }, 0, bach::both,        60.0f, 2210.0f, 0.036f, -1.6f, Pol3, 0.20f, 0.00f, 0.00f, 0.0f, -24.0f,  7, 0.34f, 0, 0.78f, 0.12f, 0 },
         { "Eine Stimme bleibt",    A,   2, Grund,   Sine, { Kl, Chor, Kl, Kl, Kl },       0.66f, 0.77f, 0.35f, 1.5f, 0.20f, 0.48f, 0.006f, 1520.0f, 3.4f, { 0.045f, 1.00f, 0.00f, 0.00f, 0.00f }, 0, bach::both,        60.0f, 2660.0f, 0.025f, -1.8f, Pol2, 0.12f, 0.00f, 0.00f, 0.0f, -24.0f,  2, 0.17f, 0, 0.65f, 0.13f, 0 },
         { "Abendlied ohne Worte",  D,   2, Moll,    Sine, { Kl, Ober, Chor, Atem, Kl },   0.52f, 0.44f, 0.27f, 1.0f, 0.21f, 0.76f, 0.011f, 1060.0f, 1.5f, { 0.00f, 0.29f, 0.94f, 0.13f, 0.00f }, 0, bach::both,        60.0f, 1900.0f, 0.045f, -2.1f, Pol3, 0.26f, 0.00f, 0.00f, 0.0f, -24.0f,  6, 0.32f, 0, 0.84f, 0.10f, 0 },
-        // Wandelgänge
+        // Passages
         { "Der erste Bogen",       D,   2, Quinte, Sine, { Kl, Kl, Kl, Kl, Kl },           0.18f, 0.46f, 0.11f, 0.4f, 0.06f, 0.65f, 0.000f,  800.0f, -1.3f, { 0.00f, 0.36f, 0.19f, 0.70f, 0.00f }, 1, bach::melodyOnly, 216.0f, 2450.0f, 0.015f, -3.6f, Pol2, 0.14f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.18f, 0, 0.92f, 0.00f, 0 },
         { "Säulenfolge",           F,   2, Grund,  Sine, { Kl, Kl, Ober, Ober, Ober },     0.26f, 0.53f, 0.16f, 0.7f, 0.13f, 0.61f, 0.000f,  800.0f,  2.0f, { 0.12f, 0.34f, 0.49f, 0.59f, 0.10f }, 1, bach::chordsOnly, 288.0f, 2360.0f, 0.035f, -2.8f, Pol3, 0.28f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.14f, 0, 0.91f, 0.00f, 0 },
         { "Licht auf Stufen",      G,   2, Dur,    Tri,  { Kl, Ober, Kl, Kl, Atem },       0.35f, 0.79f, 0.19f, 0.9f, 0.21f, 0.76f, 0.004f, 1480.0f,  0.9f, { 0.00f, 0.43f, 0.27f, 0.76f, 0.11f }, 2, bach::melodyOnly, 192.0f, 3150.0f, 0.045f, -2.4f, Pol2, 0.18f, 0.00f, 0.00f, 0.0f, -24.0f,  2, 0.19f, 0, 0.80f, 0.08f, 0 },
@@ -261,7 +255,7 @@ namespace dronePresets
         { "Weg ins Freie",         Ais, 2, Sus4,   Sine, { Kl, Kl, Ober, Ober, Atem },     0.42f, 0.90f, 0.23f, 1.4f, 0.28f, 0.78f, 0.000f,  800.0f,  2.6f, { 0.00f, 0.26f, 0.00f, 0.92f, 0.00f }, 7, bach::melodyOnly, 144.0f, 3450.0f, 0.060f, -1.7f, Pol2, 0.14f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.21f, 1, 0.70f, 0.12f, 0 },
         { "Stein um Stein",        Cis, 2, Grund,  Sine, { Kl, Kl, Kl, Kl, Kl },           0.27f, 0.51f, 0.12f, 0.6f, 0.11f, 0.63f, 0.000f,  800.0f,  0.8f, { 0.00f, 0.44f, 0.35f, 0.44f, 0.00f }, 7, bach::chordsOnly, 192.0f, 2510.0f, 0.025f, -3.0f, Pol2, 0.27f, 0.00f, 0.00f, 0.0f, -24.0f,  2, 0.18f, 1, 0.92f, 0.00f, 4 },
         { "Rückkehr zur Pforte",   E,   2, Grund,  Sine, { Kl, Ober, Kl, Atem, Ober },     0.16f, 0.39f, 0.20f, 0.4f, 0.07f, 0.48f, 0.003f, 1150.0f,  2.4f, { 0.05f, 0.46f, 0.29f, 0.53f, 0.08f }, 1, bach::both,        96.0f, 2310.0f, 0.030f, -2.5f, Pol3, 0.24f, 0.00f, 0.00f, 0.0f, -24.0f,  1, 0.15f, 0, 0.90f, 0.00f, 0 },
-        // Seidenzüge
+        // Silk trails
         { "Lose Litze",           C,   2, Quinte,  Tri,  { Kl, Ober, Schw, Kl, Kl },      0.23f, 0.78f, 0.151f, 0.8f, 0.24f, 0.89f, 0.000f, 1650.0f, 1.5f, { 0.00f, 0.32f, 0.96f, 0.00f, 0.00f }, 0, bach::both,        60.0f, 2580.0f, 0.055f, -1.8f, Pol2, 0.26f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.22f, 1, 0.87f, 0.17f, 0 },
         { "Weißer Kettfaden",     E,   2, Grund,   Sine, { Kl, Ober, Schw, Kl, Kl },      0.19f, 0.65f, 0.055f, 0.4f, 0.13f, 0.84f, 0.000f, 1750.0f, 3.4f, { 0.00f, 0.24f, 0.90f, 0.00f, 0.00f }, 0, bach::both,        60.0f, 2820.0f, 0.025f, -3.0f, Pol2, 0.18f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.26f, 1, 0.97f, 0.15f, 0 },
         { "Wogender Saum",        F,   2, Sus4,    Tri,  { Kl, Kl, Schw, Atem, Kl },      0.43f, 1.24f, 0.176f, 1.4f, 0.44f, 0.99f, 0.012f, 1560.0f, 0.5f, { 0.03f, 0.22f, 1.00f, 0.16f, 0.00f }, 0, bach::both,        60.0f, 2190.0f, 0.088f, -1.6f, Pol3, 0.31f, 0.00f, 0.00f, 0.0f, -24.0f,  6, 0.27f, 1, 0.81f, 0.22f, 0 },
@@ -277,7 +271,7 @@ namespace dronePresets
         { "Faltenwurf",           E,   2, Moll,    Sine, { Kl, Kl, Kl, Schw, Kl },        0.45f, 1.38f, 0.159f, 1.6f, 0.33f, 0.92f, 0.000f, 1550.0f, -0.4f, { 0.00f, 0.20f, 0.00f, 0.92f, 0.09f }, 0, bach::both,        60.0f, 2280.0f, 0.058f, -2.3f, Pol3, 0.30f, 0.00f, 0.00f, 0.0f, -24.0f, 17, 0.25f, 0, 0.94f, 0.18f, 0 },
         { "Spule im Lauf",        G,   2, Sus2,    Tri,  { Kl, Kl, Schw, Ober, Kl },      0.28f, 1.49f, 0.081f, 0.7f, 0.31f, 0.86f, 0.007f, 1850.0f, 1.2f, { 0.00f, 0.24f, 0.96f, 0.22f, 0.00f }, 0, bach::both,        60.0f, 2730.0f, 0.092f, -1.4f, Pol2, 0.32f, 0.00f, 0.00f, 0.0f, -24.0f, 17, 0.21f, 1, 0.83f, 0.19f, 0 },
         { "Offenes Gewebe",       F,   2, Quinte,  Sine, { Ober, Kl, Kl, Schw, Atem },    0.37f, 0.89f, 0.110f, 1.1f, 0.26f, 1.00f, 0.000f, 2000.0f, 0.3f, { 0.045f, 0.23f, 0.00f, 0.93f, 0.17f }, 0, bach::both,        60.0f, 3110.0f, 0.038f, -2.5f, Pol2, 0.22f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.26f, 1, 0.89f, 0.25f, 0 },
-        // Porzellan
+        // Porcelain
         { "Blauer Teller",         F,   2, Quinte,     Sine, { Kl, Kl, Schale, Kl, Kl },   0.28f, 0.47f, 0.28f, 0.7f, 0.13f, 0.97f, 0.0f, 800.0f, 0.8f, { 0.0f, 0.21f, 0.99f, 0.0f, 0.0f }, 0, bach::both,        60.0f, 3480.0f, 0.021f, -2.8f, Pol2, 0.10f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.31f, 1, 0.59f, 0.00f, 0 },
         { "Kleine Kuppel",         H,   2, Grund,      Sine, { Kl, Kl, Schale, Kl, Kl },   0.34f, 0.65f, 0.33f, 0.5f, 0.09f, 0.70f, 0.0f, 800.0f, 2.2f, { 0.0f, 0.0f, 0.96f, 0.095f, 0.0f }, 0, bach::both,        60.0f, 3720.0f, 0.036f, -2.5f, Pol2, 0.12f, 0.00f, 0.00f, 0.0f, -24.0f, 17, 0.21f, 1, 0.53f, 0.00f, 0 },
         { "Wasser in der Schale",  D,   2, Sus2,       Sine, { Kl, Kl, Kl, Schale, Kl },   0.51f, 0.42f, 0.16f, 1.3f, 0.27f, 0.93f, 0.0f, 800.0f, 2.9f, { 0.0f, 0.22f, 0.0f, 0.94f, 0.0f }, 0, bach::both,        60.0f, 3180.0f, 0.027f, -2.5f, Pol2, 0.16f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.34f, 0, 0.57f, 0.00f, 0 },
@@ -293,7 +287,7 @@ namespace dronePresets
         { "Matte Perle",           E,   2, Grund,      Sine, { Kl, Kl, Schale, Kl, Kl },   0.24f, 0.39f, 0.23f, 0.4f, 0.07f, 0.74f, 0.0f, 800.0f, 2.2f, { 0.0f, 0.0f, 1.00f, 0.03f, 0.0f }, 0, bach::both,        60.0f, 3150.0f, 0.009f, -3.2f, Pol3, 0.04f, 0.00f, 0.00f, 0.0f, -24.0f, 17, 0.19f, 1, 0.74f, 0.00f, 7 },
         { "Leeres Gefäß",          H,   2, Moll,       Sine, { Kl, Kl, Kl, Schale, Kl },   0.21f, 0.32f, 0.18f, 0.3f, 0.08f, 0.89f, 0.0f, 800.0f, 0.8f, { 0.0f, 0.0f, 0.0f, 0.94f, 0.0f }, 0, bach::both,        60.0f, 3590.0f, 0.000f, -2.0f, Pol2, 0.00f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.37f, 0, 0.61f, 0.00f, 0 },
         { "Der letzte Tropfen",    G,   2, Sus4,       Sine, { Kl, Ober, Kl, Schale, Kl }, 0.49f, 0.51f, 0.17f, 0.8f, 0.19f, 0.91f, 0.0f, 800.0f, 2.1f, { 0.0f, 0.12f, 0.0f, 0.94f, 0.0f }, 0, bach::both,        60.0f, 4380.0f, 0.016f, -2.3f, Pol2, 0.06f, 0.00f, 0.00f, 0.0f, -24.0f, 15, 0.32f, 0, 0.45f, 0.00f, 0 },
-        // Saiten im Licht
+        // Strings in the Light
         { "Am Steg",               D,   2, Quinte,  Saw,    { Ober, Ober, Kl, Ober, Ober },    0.42f, 0.85f, 0.16f, 0.9f, 0.36f, 0.83f, 0.0f, 800.0f,  1.5f, { 0.0f, 0.00f, 0.84f, 0.68f, 0.23f }, 0, bach::both, 60.0f, 2580.0f, 0.070f, -2.5f, Pol4, 0.16f, 0.01f, 0.00f, 0.0f, -24.0f, 17, 0.19f, 1, 0.84f, 0.22f, 9 },
         { "Heller Knoten",         A,   2, Grund,   Sine,   { Kl, Kl, Kl, Kl, Kl },            0.25f, 0.58f, 0.09f, 0.4f, 0.18f, 0.78f, 0.0f, 800.0f,  1.3f, { 0.0f, 0.00f, 0.71f, 0.46f, 0.17f }, 0, bach::both, 60.0f, 4050.0f, 0.025f, -3.5f, Pol2, 0.00f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.25f, 1, 0.78f, 0.19f, 0 },
         { "Dritte Teilung",        C,   2, Quinte,  Sine,   { Kl, Ober, Ober, Kl, Atem },      0.36f, 0.73f, 0.18f, 0.7f, 0.27f, 0.87f, 0.0f, 800.0f,  3.1f, { 0.0f, 0.00f, 1.00f, 0.29f, 0.14f }, 0, bach::both, 60.0f, 3100.0f, 0.045f, -2.0f, Pol2, 0.12f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.22f, 1, 0.68f, 0.25f, 0 },
@@ -309,7 +303,7 @@ namespace dronePresets
         { "Saite ohne Boden",      F,   2, Sus2,    Tri,    { Kl, Ober, Ober, Kl, Atem },      0.35f, 0.91f, 0.15f, 1.1f, 0.35f, 0.81f, 0.0f, 800.0f,  2.2f, { 0.0f, 0.00f, 0.93f, 0.49f, 0.00f }, 0, bach::both, 60.0f, 3520.0f, 0.060f, -2.0f, Pol2, 0.20f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.24f, 2, 0.73f, 0.29f, 0 },
         { "Federkiel",             E,   2, DurAdd9, Saw,    { Ober, Ober, Ober, Kl, Ober },    0.58f, 1.23f, 0.12f, 1.2f, 0.51f, 0.89f, 0.0f, 800.0f, -0.3f, { 0.0f, 0.00f, 0.87f, 0.85f, 0.06f }, 0, bach::both, 60.0f, 3010.0f, 0.075f, -1.5f, Pol3, 0.20f, 0.00f, 0.00f, 0.0f, -24.0f, 17, 0.17f, 2, 0.87f, 0.20f, 9 },
         { "Sonnenfäden",           A,   2, Dur,     Sine,   { Kl, Ober, Ober, Atem, Kl },      0.49f, 0.75f, 0.22f, 1.3f, 0.39f, 0.97f, 0.0f, 800.0f,  -0.3f, { 0.0f, 0.00f, 1.00f, 0.53f, 0.19f }, 0, bach::both, 60.0f, 3980.0f, 0.050f, -1.5f, Pol2, 0.17f, 0.00f, 0.00f, 0.0f, -24.0f, 15, 0.30f, 1, 0.60f, 0.36f, 0 },
-        // Schilfwind
+        // Reed wind
         { "Silberhalm",        D,   2, Quinte,  Sine, { Kl, Kl, Kl, Atem, Kl },        0.43f, 0.68f, 0.31f, 0.8f, 0.29f, 0.97f, 0.061f, 3100.0f, -0.1f, { 0.00f, 0.13f, 0.45f, 0.68f, 0.00f }, 0, bach::both, 60.0f, 4640.0f, 0.015f, -1.7f, Pol2, 0.04f, 0.00f, 0.00f, 0.0f, -24.0f, 15, 0.26f, 1, 0.91f, 0.41f, 0 },
         { "Luft im Rohr",      E,   2, Grund,   Sine, { Kl, Kl, Atem, Atem, Kl },      0.51f, 0.55f, 0.38f, 1.3f, 0.46f, 0.81f, 0.115f, 1400.0f, 2.2f, { 0.00f, 0.19f, 0.94f, 0.46f, 0.00f }, 0, bach::both, 60.0f, 3280.0f, 0.055f, -2.3f, Pol3, 0.18f, 0.00f, 0.00f, 0.0f, -24.0f,  5, 0.24f, 1, 0.80f, 0.30f, 0 },
         { "Südwind am Teich",  G,   2, Dur,     Sine, { Kl, Kl, Atem, Ober, Kl },      0.58f, 0.74f, 0.42f, 1.5f, 0.38f, 1.00f, 0.081f, 2150.0f, 3.2f, { 0.00f, 0.21f, 1.00f, 0.33f, 0.00f }, 0, bach::both, 60.0f, 3710.0f, 0.025f, -1.5f, Pol2, 0.13f, 0.00f, 0.00f, 0.0f, -24.0f,  8, 0.35f, 1, 0.88f, 0.36f, 0 },
@@ -325,7 +319,7 @@ namespace dronePresets
         { "Offenes Ufer",      E,   2, DurAdd9, Sine, { Kl, Ober, Ober, Atem, Kl },    0.59f, 0.85f, 0.35f, 1.2f, 0.39f, 0.95f, 0.068f, 2920.0f, 3.2f, { 0.00f, 0.24f, 0.49f, 0.68f, 0.04f }, 0, bach::both, 60.0f, 4800.0f, 0.016f, -1.1f, Pol2, 0.05f, 0.00f, 0.00f, 0.0f, -24.0f, 16, 0.26f, 2, 0.94f, 0.43f, 0 },
         { "Über dem Deich",    D,   2, Sus2,    Sine, { Kl, Kl, Atem, Atem, Atem },    0.69f, 0.61f, 0.45f, 2.3f, 0.62f, 0.98f, 0.165f, 2420.0f, 5.4f, { 0.00f, 0.20f, 0.83f, 0.51f, 0.22f }, 0, bach::both, 60.0f, 3530.0f, 0.037f, -2.1f, Pol3, 0.12f, 0.00f, 0.00f, 0.0f, -24.0f,  8, 0.34f, 2, 0.89f, 0.31f, 7 },
         { "Fern im Ried",      F,   2, Quinte,  Sine, { Kl, Kl, Atem, Kl, Kl },        0.44f, 0.39f, 0.27f, 0.8f, 0.28f, 0.93f, 0.048f, 1580.0f, -0.9f, { 0.00f, 0.19f, 1.00f, 0.14f, 0.00f }, 0, bach::both, 60.0f, 3240.0f, 0.016f, -1.3f, Pol3, 0.08f, 0.00f, 0.00f, 0.0f, -24.0f,  9, 0.37f, 1, 0.95f, 0.30f, 0 },
-        // Über den Wolken
+        // Above the clouds
         { "Himmelsfenster",       C,   2, Quinte,  Sine, { Kl, Kl, Kl, Kl, Kl },    0.19f, 0.47f, 0.088f, 0.45f, 0.04f, 0.84f, 0.0f, 800.0f, -0.5f, { 0.0f, 0.00f, 0.68f, 0.49f, 0.00f }, 0, bach::both, 60.0f, 6100.0f, 0.006f, -3.3f, Pol1, 0.00f, 0.0f, 0.0f, 0.0f, -24.0f, 15, 0.31f, 2, 0.00f, 0.56f, 0 },
         { "Blasse Sichel",        Fis, 2, Moll,    Sine, { Kl, Kl, Kl, Ober, Kl },  0.26f, 0.53f, 0.070f, 0.57f, 0.11f, 0.76f, 0.0f, 800.0f, 1.0f, { 0.0f, 0.12f, 0.79f, 0.24f, 0.00f }, 0, bach::both, 60.0f, 4700.0f, 0.017f, -3.0f, Pol2, 0.08f, 0.0f, 0.0f, 0.0f, -24.0f, 16, 0.34f, 2, 0.84f, 0.48f, 0 },
         { "Flügel aus Licht",     E,   2, Sus4,    Sine, { Kl, Kl, Kl, Kl, Atem },  0.37f, 0.82f, 0.124f, 0.98f, 0.18f, 0.98f, 0.0f, 800.0f, 1.3f, { 0.0f, 0.00f, 0.69f, 0.38f, 0.085f }, 0, bach::both, 60.0f, 5200.0f, 0.012f, -3.5f, Pol2, 0.04f, 0.0f, 0.0f, 0.0f, -24.0f, 15, 0.36f, 2, 0.86f, 0.69f, 9 },
@@ -341,7 +335,7 @@ namespace dronePresets
         { "Weite über Eis",       E,   2, DurAdd9, Sine, { Kl, Kl, Kl, Kl, Kl },    0.42f, 0.78f, 0.140f, 1.05f, 0.14f, 0.91f, 0.0f, 800.0f, 2.5f, { 0.0f, 0.00f, 0.40f, 0.65f, 0.025f }, 0, bach::both, 60.0f, 5900.0f, 0.011f, -3.4f, Pol2, 0.03f, 0.0f, 0.0f, 0.0f, -24.0f, 15, 0.38f, 2, 0.00f, 0.66f, 0 },
         { "Fast durchsichtig",    A,   2, Grund,   Sine, { Kl, Kl, Kl, Atem, Kl },  0.17f, 0.41f, 0.097f, 0.40f, 0.05f, 0.77f, 0.0f, 800.0f, 2.3f, { 0.0f, 0.00f, 0.83f, 0.14f, 0.00f }, 0, bach::both, 60.0f, 5100.0f, 0.014f, -3.2f, Pol1, 0.04f, 0.0f, 0.0f, 0.0f, -24.0f, 16, 0.35f, 1, 0.83f, 0.52f, 0 },
         { "Wo die Luft endet",    D,   2, Quinte,  Sine, { Kl, Kl, Kl, Kl, Kl },    0.15f, 0.34f, 0.052f, 0.20f, 0.00f, 0.83f, 0.0f, 800.0f, 4.3f, { 0.0f, 0.00f, 0.62f, 0.27f, 0.00f }, 0, bach::both, 60.0f, 6450.0f, 0.000f, -3.1f, Pol1, 0.00f, 0.0f, 0.0f, 0.0f, -24.0f, 16, 0.29f, 2, 0.00f, 0.78f, 0 },
-        // Eigene Ambient-Outpost-Variationen mit dem Ensemble. Keine externen Aufnahmen.
+        // Own ambient-outpost variations with the ensemble. No external recordings.
         { "Polarnacht", E, 1, Sus4, Tri, { Kl, Schw, Ober, Atem, Chor }, 0.65f, 0.86f, 1.12f, 3.5f, 0.46f, 0.98f, 0.32f, 940.0f, 5.9f, { 0.29f, 0.84f, 0.74f, 0.62f, 0.54f }, 0, bach::both, 60.0f, 860.0f, 0.12f, -1.2f, Pol3, 0.32f, 0.0f, 0.0f, 0.0f, -24.0f, 8, 0.40f, 0, 0.65f, 0.16f, 0, 0.36f, 0.48f, 0.88f, 1.23f, 0.025f, { true, 0.64f, 21.0f }, { found::sources (found::ice, found::roomTone, found::thunder), -8.0f, 0.84f, 2300.0f, 0.50f } },
         { "Treibende Küste", C, 1, Moll7, Sine, { Kl, Schw, Ober, Atem, Chor }, 0.73f, 0.95f, 0.93f, 4.6f, 0.58f, 0.98f, 0.51f, 780.0f, 2.5f, { 0.35f, 0.84f, 0.85f, 0.60f, 0.52f }, 0, bach::both, 60.0f, 1030.0f, 0.11f, -2.5f, Pol3, 0.34f, 0.02f, 0.0f, 0.0f, -24.0f, 9, 0.35f, 0, 0.72f, 0.50f, 0, 0.50f, 0.58f, 0.90f, 1.6f, 0.015f, { true, 0.75f, 37.0f }, { found::sources (found::hydrophone, found::thunder, found::underwater), -4.0f, 0.93f, 3400.0f, 0.29f } },
         { "Erstes Licht", D, 1, DurAdd9, Sine, { Kl, Ober, Atem, Chor, Schale }, 0.49f, 0.54f, 0.42f, 2.4f, 0.35f, 0.96f, 0.035f, 1650.0f, 5.9f, { 0.22f, 0.70f, 0.52f, 0.79f, 0.59f }, 0, bach::both, 60.0f, 1860.0f, 0.15f, -2.0f, Pol3, 0.35f, 0.0f, 0.0f, 0.0f, -24.0f, 7, 0.38f, 1, 0.57f, 0.15f, 0, 0.41f, 0.65f, 0.62f, 0.83f, 0.085f, { true, 0.57f, 26.0f }, { found::sources (found::geophone, found::roomTone, found::thunder), -8.0f, 0.79f, 4600.0f, 0.32f } },
@@ -350,8 +344,10 @@ namespace dronePresets
         { "Eisstation", Fis, 1, Sus2, Sine, { Kl, Schw, Chor, Schale, Atem }, 0.46f, 0.65f, 0.35f, 1.7f, 0.25f, 0.98f, 0.26f, 1580.0f, 6.0f, { 0.33f, 0.84f, 0.58f, 0.35f, 0.59f }, 0, bach::both, 60.0f, 1620.0f, 0.14f, -3.0f, Pol3, 0.34f, 0.00f, 0.0f, 0.0f, -24.0f, 11, 0.37f, 1, 0.76f, 0.21f, 0, 0.29f, 0.41f, 0.55f, 0.56f, 0.075f, { true, 0.48f, 48.0f }, { found::sources (found::ice, found::metal, found::bunker), -6.0f, 0.85f, 3800.0f, 0.45f } },
     };
 
-    /** Gruppen fuer das Menue: Nummern ab 1, beide Grenzen einschliesslich. Die Gruppen decken die Tabelle lueckenlos ab
-        (prueft tests/preset_test.cpp). Kommt ein Preset dazu, waechst die letzte Gruppe oder es entsteht eine neue. */
+    /**
+        Groups for the menu: Numbers from 1, including both boundaries. The groups cover the table without
+        gaps (check tests/preset_test.cpp).
+    */
     struct Group { const char* name; int first, last; };
 
     inline constexpr Group groups[] = {

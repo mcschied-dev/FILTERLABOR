@@ -1,4 +1,4 @@
-// Eigenstaendiger Test des Filterkerns:  g++ -O2 -std=c++17 tests/ladder_test.cpp -o ladder_test && ./ladder_test
+// Test of the filter core: g++ -O2 -std=c++17 tests/ladder_test.cpp -o ladder_test && ./ladder_test
 #include "../Source/LadderFilter.h"
 #include <cstdio>
 #include <vector>
@@ -6,7 +6,7 @@
 
 static const double PI = 3.14159265358979323846;
 
-// Amplitude eines Sinus hinter dem Filter (eingeschwungen), kleiner Pegel = linearer Bereich
+// Amplitude of a sine behind the filter (swinging in), small level = linear range
 static double gainAt (double f, double fc, double k, double fs, double level, int tap = 3)
 {
     LadderFilter lf; lf.setIterations (2);
@@ -24,11 +24,11 @@ static double gainAt (double f, double fc, double k, double fs, double level, in
 
 int main()
 {
-    const double fs = 192000.0;   // 4x Oversampling bei 48 kHz
+    const double fs = 192000.0;   // 4x oversampling at 48 kHz
     int fails = 0;
     auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "OK  " : "FAIL", what); if (! ok) ++fails; };
 
-    // 1) Linearer Bereich, k = 0: -12.04 dB am Cutoff (4 Pole je -3.01 dB), 24 dB/Oktave darueber
+    // 1) Linear range, k = 0: -12.04 dB at the cutoff (4 poles per -3.01 dB), 24 dB/octave above
     {
         const double d1 = 20 * std::log10 (gainAt (1000, 1000, 0, fs, 1e-3));
         const double d2 = 20 * std::log10 (gainAt (8000, 1000, 0, fs, 1e-3));
@@ -40,14 +40,14 @@ int main()
         check (std::fabs (t1 + 3.01) < 0.05, "Abgriff Stufe 1 hat -3 dB am Cutoff (6 dB/Okt)");
     }
 
-    // 2) Bassverlust: Gleichanteil faellt mit 1/(1+k)
+    // 2) Bass loss: DC component is 1/(1+k)
     {
         const double d = gainAt (20, 2000, 3.0, fs, 1e-3);
         std::printf ("k=3: Tiefenpegel %.3f (Theorie %.3f)\n", d, 1.0 / 4.0);
         check (std::fabs (d - 0.25) < 0.01, "Bassverlust entspricht 1/(1+k)");
     }
 
-    // 3) Selbstoszillation: bei k > 4 schwingt das Filter ohne Eingang auf der Cutoff-Frequenz
+    // 3) Self-oscillation: at k > 4, the filter oscillates without input on the cutoff frequency
     for (double fc : { 110.0, 1000.0, 5000.0, 12000.0 })
     {
         LadderFilter lf; lf.setIterations (2);
@@ -67,7 +67,7 @@ int main()
         check (std::fabs (cents) < 35.0, "Stimmung der Selbstoszillation");
     }
 
-    // 4) Stabilitaet: hartes Rauschen, extremer Drive, schnelle Cutoff-Spruenge, k bis 4.3
+    // Stability: hard noise, extreme drive, fast cutoff spray, k to 4.3
     {
         LadderFilter lf; lf.setIterations (1);
         std::mt19937 rng (42); std::uniform_real_distribution<double> d (-1.0, 1.0);
@@ -83,7 +83,7 @@ int main()
         check (finite && peak < 100.0, "bleibt unter Extrembedingungen endlich und begrenzt");
     }
 
-    // 5) Saettigung: grosser Pegel wird komprimiert (Ausgang waechst weniger als Eingang)
+    // 5) Saturation: large level is compressed (output much less than input)
     {
         const double small = gainAt (200, 2000, 0, fs, 0.01);
         const double big   = gainAt (200, 2000, 0, fs, 4.0);
@@ -91,7 +91,7 @@ int main()
         check (big < 0.6 * small, "Saettigung komprimiert hohe Pegel");
     }
 
-    // 6) Regelbare Saettigung, s = 1: bitgenau die bisherige Rechnung (hier als Kopie der alten Fassung)
+    // 6) Controllable saturation, s = 1: the previous invoice (here as a copy of the old version)
     {
         struct Old
         {
@@ -134,7 +134,7 @@ int main()
                "groesste Rueckkopplung: 4,3 mit Saettigung, 2,5 linear");
     }
 
-    // Amplitude eines Sinus und Mischtoene bei waehlbarer Saettigung
+    // Amplitude of a sine and mixed tones at selectable saturation
     auto lineAt = [&] (double s, double k, double fc, double f1, double a1, double f2, double a2, double probe)
     {
         LadderFilter lf; lf.setIterations (2); lf.setSaturation (s);
@@ -150,14 +150,14 @@ int main()
         return 2.0 * std::sqrt (re * re + im * im) / cnt;
     };
 
-    // 7) s = 0: linear. Die Verstaerkung haengt nicht am Pegel, und zwei Toene erzeugen keinen Mischton
+    // 7) s = 0: linear. The amplification does not depend on the level, and two pitches do not produce a mixed tone
     {
         const double small = lineAt (0.0, 1.5, 2000, 200, 0.01, 0, 0, 200) / 0.01;
         const double big   = lineAt (0.0, 1.5, 2000, 200, 8.0, 0, 0, 200) / 8.0;
         std::printf ("linear: Verstaerkung bei Pegel 0,01: %.9f, bei Pegel 8: %.9f\n", small, big);
         check (std::fabs (big / small - 1.0) < 1e-9, "Saettigung 0: Verstaerkung unabhaengig vom Pegel");
 
-        // 330 und 370 Hz, kraeftig angesteuert: Differenzton 40 Hz und der Mischton 2 f1 - f2 = 290 Hz
+        // 330 and 370 Hz, triggered by a force: differential tone 40 Hz and the mixed tone 2 f1 - f2 = 290 Hz
         const double lin40 = lineAt (0.0, 1.0, 3000, 330, 1.0, 370, 1.0, 40), lin290 = lineAt (0.0, 1.0, 3000, 330, 1.0, 370, 1.0, 290);
         const double sat290 = lineAt (1.0, 1.0, 3000, 330, 1.0, 370, 1.0, 290), half290 = lineAt (0.5, 1.0, 3000, 330, 1.0, 370, 1.0, 290);
         const double tone = lineAt (1.0, 1.0, 3000, 330, 1.0, 370, 1.0, 330);
@@ -167,7 +167,7 @@ int main()
         check (sat290 > 1e-3 && half290 < sat290 && half290 > 1e-4, "mit Saettigung entsteht der Mischton, bei 50 % schwaecher als bei 100 %");
     }
 
-    // 8) s = 0: Frequenzgang nach der Formel 1 / ((1 + j x)^4 + k), groesste Rueckkopplung 2,5
+    // 8) s = 0: Frequency response according to formula 1 /((1 + j x)^4 + k), maximum feedback 2.5
     {
         const double k = LadderFilter::maxFeedback (0.0);
         double worst = 0.0, top = 0.0;
@@ -183,8 +183,8 @@ int main()
         check (worst < 0.01, "Saettigung 0: Frequenzgang liegt auf der Formel");
         (void) top;
 
-        // Der Gipfel liegt unter dem Cutoff, zwischen den sieben Frequenzen von oben (dort standen 9,6 dB: zu wenig,
-        // Befund von Codex am 14.12.2026). Dichtes Raster ueber die Formel, alle vier Abgriffe, der vierte am Filter gemessen.
+        // The peak lies below the cutoff, between the seven frequencies from above (there were 9.6 dB: too little,
+        // Codex found on 14.12.2026).
         double peakDb[4] = { 0, 0, 0, 0 }, peakHz[4] = { 0, 0, 0, 0 };
         for (double f = 300.0; f <= 1500.0; f += 0.25)
         {
@@ -203,7 +203,7 @@ int main()
         check (peakDb[0] < 19.0 && peakDb[0] > peakDb[1] && peakDb[1] > peakDb[2] && peakDb[2] > peakDb[3], "Saettigung 0: an den flacheren Abgriffen ist der Gipfel hoeher, hoechstens 18,8 dB");
     }
 
-    // 9) s = 0: ein Durchlauf des Loesers ist schon exakt (drei Durchlaeufe ergeben dasselbe)
+    // 9) s = 0: one pass of the looser is already exact (three passes give the same thing)
     {
         LadderFilter one, three; one.setIterations (1); three.setIterations (3); one.setSaturation (0.0); three.setSaturation (0.0);
         std::mt19937 rng (11); std::uniform_real_distribution<double> d (-1.0, 1.0);
@@ -216,8 +216,8 @@ int main()
         check (same, "Saettigung 0: Solver Fast und Precise liefern dasselbe");
     }
 
-    // 10) jede Saettigung mit ihrer groessten Rueckkopplung: nach einem kraeftigen Stoss bleibt die Amplitude begrenzt,
-    //     und unterhalb der Schwelle (k < 4) klingt das Filter aus
+    // 10) each saturation with its greatest feedback: after a violent shock, the amplitude remains limited,
+    //     and below the threshold (k < 4), the filter will sound off
     {
         bool bounded = true, decays = true;
         for (double s : { 0.0, 0.25, 0.5, 0.75, 0.83, 0.85, 0.9, 0.95, 0.99, 1.0 })
@@ -243,7 +243,7 @@ int main()
         check (decays, "unterhalb der Schwelle klingt das Filter aus");
     }
 
-    // 11) Saettigung im laufenden Ton verstellen (in 20 ms von 100 auf 0 % und zurueck): kein Sprung
+    // 11) Adjust saturation in the current tone (from 100 to 0% and back in 20 ms): no jump
     {
         LadderFilter lf; lf.setIterations (2);
         const double g = LadderFilter::coefficient (1500.0, fs);
@@ -271,7 +271,7 @@ int main()
         check (worst < 3.0 * ownStep, "Saettigung verstellen im laufenden Ton: kein Knacken");
     }
 
-    // 12) Stresstest mit wechselnder Saettigung, alle Loeserdurchlaeufe, Pegel 40 (Drive am Anschlag sind rund 32)
+    // 12) Stress test with changing saturation, all Loeser passages, level 40 (Drive at the stop are around 32)
     {
         bool finite = true; double peak = 0;
         for (int passes = 1; passes <= 3 && finite; ++passes)
@@ -292,9 +292,10 @@ int main()
         check (finite && peak < 400.0, "bleibt auch linear unter Extrembedingungen endlich und begrenzt");
     }
 
-    // 13) die Kennlinie begrenzt bei jeder Saettigung ueber 0: volle Rueckkopplung 4,3 (mehr, als der Regler zulaesst)
-    //     und ein Dauerton mit Pegel 30 bleiben begrenzt. Das Filter mit s ist das volle Filter bei kleinerem Pegel:
-    //     ein Ton mit Pegel 1 bei s = 0,25 ergibt dasselbe wie Pegel 0,5 bei s = 1, mal 2.
+    // 13) the characteristic curve delimits at each saturation above 0: full feedback 4.3 (more than the control
+    // allows)
+    //     and a continuous tone with level 30 remain limited. The filter with s is the full filter at lower level:
+    //     a tone with level 1 at s = 0.25 is the same as level 0.5 at s = 1, times 2.
     {
         bool bounded = true; double worstPeak = 0.0;
         for (double s : { 0.02, 0.1, 0.5, 0.84, 0.9, 0.99 })

@@ -1,4 +1,4 @@
-// Test der Saettigungsstufe:  g++ -O2 -std=c++17 tests/fattener_test.cpp -o fattener_test && ./fattener_test
+// Test of saturation level: g++ -O2 -std=c++17 tests/fattener_test.cpp -o fattener_test && ./fattener_test
 #include "../Source/Fattener.h"
 #include <cstdio>
 #include <vector>
@@ -9,7 +9,7 @@ int main()
     int fails = 0;
     auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "OK  " : "FAIL", what); if (! ok) ++fails; };
 
-    // Testsignal: Saegezahn-Akkord mit an- und abschwellendem Pegel
+    // Sawtooth chord with rising and falling level
     auto make = [&] (float level) {
         std::vector<float> v ((size_t) n);
         for (int i = 0; i < n; ++i)

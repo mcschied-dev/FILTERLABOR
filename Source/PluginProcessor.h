@@ -9,7 +9,7 @@
 #include "Equalizer.h"
 #include "AirLayer.h"
 
-// Die Effekt-Fassung ("Filterlabor FX") ist dasselbe Plugin mit einem Stereo-Eingang: CMake setzt FILTERLABOR_FX=1
+// The effect version ("FILTERLABOR FX") is the same plugin with a stereo input: CMake sets FILTERLABOR_FX=1
 #ifndef FILTERLABOR_FX
  #define FILTERLABOR_FX 0
 #endif
@@ -17,7 +17,7 @@
 class FilterlaborProcessor final : public juce::AudioProcessor
 {
 public:
-    /** effectVersion: mit Stereo-Eingang, fremdes Audio laeuft durch Filter, Fett-Stufe, Hall und EQ. */
+    /** effectVersion routes stereo input through the filter, Fat stage, reverb and EQ. */
     explicit FilterlaborProcessor (bool effectVersion = FILTERLABOR_FX != 0);
     ~FilterlaborProcessor() override = default;
 
@@ -49,101 +49,106 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    // Eine eigene Vorhoerstimme, damit das Loslassen einer Taste im Lab keine
-    // gleich hohe MIDI-Note des Hosts beendet. 0 bedeutet loslassen.
+    // A dedicated listening voice so that releasing a key in the lab does not end an equally high MIDI note of the
+    // host. 0 means releasing.
     void previewNote (int note) noexcept { previewRequest.store (note, std::memory_order_relaxed); }
 
-    // --- Daten fuer die Oberflaeche (vom Audio-Thread geschrieben, von der Oberflaeche gelesen) ---
-    std::array<std::atomic<float>, 4> stageSat {};            // Saettigung je Stufe, 0..1
-    std::atomic<float> fatActivity { 0.0f };                  // wie stark die Fett-Stufe begrenzt, 0..1
-    DroneEngine drone;                                        // Anzeige liest drone.layerNow und drone.cutoffNow
-    std::atomic<float> reverbLevel { 0.0f };                  // Pegel des Halls (Spitze)
-    std::atomic<float> outPeak { 0.0f };                      // hoechste Spitze am Ausgang im letzten Block
-    std::atomic<float> inPeak { 0.0f };                       // Effekt: hoechste Spitze am Eingang im letzten Block (vor dem Regler)
-    std::atomic<float> outGuard { 0.0f };                     // 1, wenn der Schutz am Ausgang im letzten Block eingegriffen hat
-    /** Fuer die Anzeige: hoechste Spitze und Schutz seit dem letzten Abholen (zwischen zwei Bildern liegen viele Bloecke). */
+    // --- data for the interface (written by the audio thread, read by the interface) ---
+    std::array<std::atomic<float>, 4> stageSat {};            // Saturation per stage, 0..1
+    std::atomic<float> fatActivity { 0.0f };                  // how much the Fat stage is limited, 0..1
+    DroneEngine drone;                                        // Read drone.layerNow and drone.cutoffNow
+    std::atomic<float> reverbLevel { 0.0f };                  // Level of the reverb (top)
+    std::atomic<float> outPeak { 0.0f };                      // Highest peak at the exit in the last block
+    std::atomic<float> inPeak { 0.0f };                       // Effect: Highest peak at the input in the last block (in front of the control)
+    std::atomic<float> outGuard { 0.0f };                     // 1, if the protection at the output has intervened in the last block
+    /**
+        For the display: highest tip and protection since the last pickup (there are many blocks between two
+        pictures).
+    */
     float takeOutPeak() noexcept                              { return outPeakHold.exchange (0.0f, std::memory_order_relaxed); }
     bool  takeOutGuard() noexcept                             { return outGuardHold.exchange (false, std::memory_order_relaxed); }
-    // Fundklaenge: der Mischer (Audio-Thread) und die Bibliothek dazu (Ordner, Hintergrund-Threads, freesound.org).
-    // Reihenfolge wichtig: die Bibliothek wird zuerst abgebaut, ihre Threads greifen auf den Mischer zu.
+    // Found Sounds: the mixer (audio thread) and the library (folder, background threads, freesound.org).
+    // Order important: the library is mined first, its threads access the mixer.
     found::Mixer foundMixer;
     FoundLibrary foundLibrary { foundMixer };
-    unsigned foundCategoryMask() const;                       // welche Toepfe angehakt sind (Bit je Topf)
+    unsigned foundCategoryMask() const;                       // Bit mask of selected sample categories
     inline static constexpr const char* stripIds[3][5] {
         { "sample1Gain", "sample1HP", "sample1LP", "sample1Send", "sample1Random" },
         { "sample2Gain", "sample2HP", "sample2LP", "sample2Send", "sample2Random" },
         { "sample3Gain", "sample3HP", "sample3LP", "sample3Send", "sample3Random" }
     };
     static constexpr int scopeSize = 16384;
-    /** Holt neue Ausgangssamples fuer das Spektrum ab (nur von der Oberflaeche aufrufen, ein Leser). Liefert die Anzahl. */
+    /** Pick up new samples for the spectrum (call only from the interface, one reader). */
     int readScope (float* dest, int maxSamples);
-    /** Dasselbe fuer beide Kanaele einzeln (ein nur rechts anliegendes Signal fehlt sonst im Spektrum). */
+    /** The same for both channels individually (an only right-handed signal is missing in the spectrum). */
     int readScope (float* destLeft, float* destRight, int maxSamples);
 
-    // --- Drone-Presets (nur vom Message-Thread aufrufen) ---
-    /** Werkspreset laden: 0 = Grundeinstellung (Standardwerte), 1..dronePresets::count = Preset. Stellt die Regler um. */
+    // --- Drone presets (call only from the message thread) ---
+    /** Load factory preset: 0 = default settings, 1..dronePresets::count = preset. */
     void applyDronePreset (int choice, bool switchDroneOn);
-    int  dronePresetChoice() const;                           // zuletzt geladenes Werkspreset (0, solange ein eigenes gewaehlt ist)
-    bool dronePresetChanged();                                // wurde seit dem Laden an den Reglern gedreht?
-    static juce::StringArray dronePresetNames();              // Grundeinstellung und Werkspresets
+    int  dronePresetChoice() const;                           // last loaded factory preset (0, as long as your own is selected)
+    bool dronePresetChanged();                                // has been shot on the regulators since the loading?
+    static juce::StringArray dronePresetNames();              // Basic settings and factory presets
 
-    // --- Hall-Presets (nur vom Message-Thread aufrufen). Kein eigener Zustand: es gilt, was zu den Reglern passt. ---
-    void applyReverbPreset (int choice);                      // 0 = Grundeinstellung, 1..reverbPresets::count. Mix und Halten bleiben.
-    int  matchingReverbPreset() const;                        // Preset, das genau den Reglern entspricht, sonst -1
+    // --- reverb presets (call only from the message thread). No own state: it applies what fits the controls. ---
+    void applyReverbPreset (int choice);                      // 0 = default setting, 1..reverbPresets::count. Mix and hold.
+    int  matchingReverbPreset() const;                        // Preset that corresponds exactly to the controls, otherwise -1
     static juce::StringArray reverbPresetNames();
 
-    void applyEqPreset (int choice);                          // 0 = Grundeinstellung, 1..eqPresets::count. Der Schalter "EQ an" bleibt.
-    int  matchingEqPreset() const;                            // Preset, das genau den Baendern entspricht, sonst -1
+    void applyEqPreset (int choice);                          // 0 = default setting, 1..eqPresets::count.
+    int  matchingEqPreset() const;                            // Preset that exactly corresponds to the bands, otherwise -1
     static juce::StringArray eqPresetNames();
-    ReverbParams currentReverbParams() const;                 // fuer die Anzeige der Nachhallkurve
+    ReverbParams currentReverbParams() const;                 // For displaying the reverberation curve
 
-    /** Eigene Presets: je eine XML-Datei im Ordner userDronePresetFolder(), der Dateiname ist der Name. */
+    /** Own presets: an XML file in the userDronePresetFolder() folder, the filename is the name. */
     static juce::File userDronePresetFolder();
-    static void setUserDronePresetFolder (const juce::File&); // nur fuer Tests
+    static void setUserDronePresetFolder (const juce::File&); // Only for tests
     static juce::StringArray userDronePresetNames();
     static juce::String legalDronePresetName (const juce::String&);
-    bool saveUserDronePreset (const juce::String& name);      // aktuelle Reglerstellung sichern, gleicher Name ueberschreibt
+    bool saveUserDronePreset (const juce::String& name);      // Secure current control position, overwrite the same name
     bool applyUserDronePreset (const juce::String& name, bool switchDroneOn);
-    bool deleteUserDronePreset (const juce::String& name);    // legt die Datei in den Papierkorb
-    juce::String userDronePreset() const;                     // Name des gewaehlten eigenen Presets, sonst leer
-    juce::String dronePresetName() const;                     // Name der aktuellen Auswahl fuer die Anzeige
-    void reapplyDronePreset();                                // Reset: aktuelle Auswahl wieder auf ihre gespeicherten Werte
+    bool deleteUserDronePreset (const juce::String& name);    // Put the file in the trash
+    juce::String userDronePreset() const;                     // Name of the chosen own preset, otherwise empty
+    juce::String dronePresetName() const;                     // Name of the current selection for display
+    void reapplyDronePreset();                                // Reset: current selection back to their stored values
 
-    // --- Eigene Fuge aus einer MIDI-Datei (Eintrag "Eigene MIDI-Datei" bei den Bach-Fugen) ---
+    // --- Own fugue from a MIDI file (entry "Own MIDI file" in the Bach fugues) ---
     struct MidiFugueInfo
     {
-        juce::String name, key;             // Dateiname ohne Endung, erkannte Tonart ("D-Moll")
-        int notes = 0, chords = 0;          // Toene der Melodie und Akkorde nach der Umsetzung
-        int sourceNotes = 0;                // Noten in der Datei
-        double beats = 0.0, seconds = 0.0;  // Laenge in Vierteln und im Tempo der Datei
+        juce::String name, key;             // File name without ending, recognized key ("D minor")
+        int notes = 0, chords = 0;          // Tones of melody and chords after implementation
+        int sourceNotes = 0;                // Notes in the file
+        double beats = 0.0, seconds = 0.0;  // Longitude in quarters and at the pace of the file
         bool truncated = false;
         bool loaded() const noexcept        { return notes > 0; }
     };
-    /** Liest eine MIDI-Datei und macht sie zur eigenen Fuge: waehlt sie aus und stellt den Durchlauf auf ihre Dauer.
-        Vom Message-Thread aufrufen. Liefert false, wenn die Datei nicht lesbar ist oder keine Noten enthaelt,
-        message nennt dann den Grund, sonst was erkannt wurde. Die Noten stehen danach im Zustand des Plugins,
-        die Datei selbst wird nicht mehr gebraucht. */
+    /**
+        Read a MIDI file and make it your own fugue: selects it and sets the pass on its own. Call from the
+        message thread. Delivers false, if the file is not readable or contains no notes, message then
+        indicates the reason, otherwise what was detected. The notes are then in the state of the plugin, the
+        file itself is no longer needed.
+    */
     bool loadMidiFugue (const juce::File&, juce::String& message);
     MidiFugueInfo midiFugueInfo() const;
 
-    EqParams currentEqParams() const;                        // fuer die Anzeige der Kurve
+    EqParams currentEqParams() const;                        // For the display of the curve
 
     static constexpr int numVoices = 8;
-    static constexpr int oversamplingStages = 2;             // 2 Stufen = 4-fach
+    static constexpr int oversamplingStages = 2;             // 2 steps = 4 times
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout (bool effectVersion);
 
-    using PresetValues = std::vector<std::pair<juce::String, float>>;      // Parameter-ID und normierter Wert
+    using PresetValues = std::vector<std::pair<juce::String, float>>;      // Parameter ID and normalized value
     PresetValues factoryPresetValues (int choice, bool withSamples = false) const;
     PresetValues userPresetValues (const juce::String& name) const;
     void applyPresetValues (const PresetValues&, bool switchDroneOn);
-    juce::String cachedUserName;                              // eigenes Preset, dessen Werte gerade im Speicher liegen
+    juce::String cachedUserName;                              // own preset whose values are currently in memory
     PresetValues cachedUserValues;
-    std::atomic<bool> userCacheStale { false };               // nach dem Laden eines Projekts: Werte neu von der Platte holen
+    std::atomic<bool> userCacheStale { false };               // Retrieve preset values from disk after loading a project.
     void readParameters();
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
-    void silence (bool keepDry);                               // Stimmen, Hall und alle Speicher leeren (Audio-Thread)
+    void silence (bool keepDry);                               // Voices, reverb and all memory empty (audio thread)
     void playMidi (const juce::MidiMessageMetadata&);
     float value (const char* id) const                       { return apvts.getRawParameterValue (id)->load(); }
 
@@ -151,38 +156,38 @@ private:
     DroneParams droneParams;
     LabSynth synth;
     LabVoice previewVoice { voiceParams };
-    std::atomic<int> previewRequest { -1 }; // -1 = kein neuer Auftrag
+    std::atomic<int> previewRequest { -1 }; // -1 = no new order
     Fattener fattener;
     Reverb reverb;
     ReverbParams reverbParams;
     found::MixParams foundParams;
-    float foundReverb = 0.0f;                                 // Anteil der Fundklaenge im Hall, 0..1
-    juce::AudioBuffer<float> foundScratch;                    // die Fundklaenge eines Teilblocks, vor dem Hall
-    long foundHallSamples = 0;                                // so lange gilt ihr Hall-Anteil nach dem Ausblenden weiter
-    const bool effect;                                        // Effekt-Fassung mit Stereo-Eingang
-    AirLayer air;                                             // "Luft" des Drones, im Takt des Hosts vor dem Hall
-    juce::AudioBuffer<float> inputScratch;                    // der hochgetaktete Eingang eines Teilblocks
+    float foundReverb = 0.0f;                                 // Share of Found Sounds in reverb, 0..1
+    juce::AudioBuffer<float> foundScratch;                    // the found sounds of a sub-block, in front of the reverb
+    long foundHallSamples = 0;                                // As long as their reverb portion continues after hiding
+    const bool effect;                                        // Effect mount with stereo input
+    AirLayer air;                                             // "Air" of the drone, at the beat of the host in front of the reverb
+    juce::AudioBuffer<float> inputScratch;                    // the high-clocked input of a subblock,
     Equalizer equalizer;
     EqParams eqParams;
-    mutable juce::CriticalSection midiLock;                           // schuetzt midiInfo und die Uebergabe an den Drone (nie im Audio-Thread)
+    mutable juce::CriticalSection midiLock;                           // protects midiInfo and the transfer to the drone (never in the audio thread)
     MidiFugueInfo midiInfo;
-    void restoreMidiFugue();                                  // aus dem Zustand des Plugins
+    void restoreMidiFugue();                                  // from the state of the plugin
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
-    juce::MidiBuffer emptyMidi;                               // bleibt leer: die Ereignisse gehen einzeln an den Synth
+    juce::MidiBuffer emptyMidi;                               // remains empty: the events go individually to the synth
     int maxBlock = 512;
-    float lastGain = -1.0f;                                   // unter 0: der naechste Block uebernimmt Gain ohne Rampe
+    float lastGain = -1.0f;                                   // below 0: the next block takes over Gain without ramp
 
-    // Bypass und Reset. Der Host darf reset() von einem anderen Thread rufen: es wird nur vorgemerkt.
+    // The host is allowed to call reset() from another thread: it is only pre-registered.
     std::atomic<bool> resetPending { false };
-    float bypassMix = 0.0f;                                   // 0 = Plugin, 1 = Bypass, dazwischen wird ueber 10 ms ueberblendet
-    juce::AudioBuffer<float> dryScratch;                      // Effekt: der Eingang des Blocks, um die gemeldete Latenz verzoegert
-    std::array<std::array<float, 32>, 2> dryRing {};          // die letzten Samples des Eingangs
+    float bypassMix = 0.0f;                                   // 0 = plugin, 1 = bypass, in between is overlaid over 10 ms
+    juce::AudioBuffer<float> dryScratch;                      // Effect: the input of the block to delay the reported latency
+    std::array<std::array<float, 32>, 2> dryRing {};          // The last samples of the input
     int dryPos = 0, dryDelay = 4;
-    std::atomic<bool> foundTail { false };                    // der Nachhall der Fundklaenge klingt noch (fuer getTailLengthSeconds)
+    std::atomic<bool> foundTail { false };                    // the reverberation of the Found Sounds still sounds (for getTailLengthSeconds)
     std::atomic<float> outPeakHold { 0.0f };
     std::atomic<bool> outGuardHold { false };
 
-    // Der Audio-Thread schreibt, die Oberflaeche liest. Ist der Puffer voll, verwirft der Audio-Thread die Anzeigedaten.
+    // If the buffer is full, the audio thread discards the display data.
     juce::AbstractFifo scopeFifo { scopeSize };
     std::array<float, scopeSize> scope {}, scopeRight {};
 

@@ -42,7 +42,7 @@ static juce::RangedAudioParameter& parameter (FilterlaborProcessor& p, const cha
     return *param;
 }
 
-// Weiches Licht von links oben. Die Konturen skalieren zusammen mit dem Editor.
+// Soft light from top left. The contours scale together with the editor.
 namespace
 {
 void roundedClip (Graphics& g, Rectangle<float> r, float radius)
@@ -75,7 +75,7 @@ void raised (Graphics& g, Rectangle<float> r, float radius, float lift)
     g.drawRoundedRectangle (r.reduced (0.5f), radius - 0.5f, 1.0f);
 }
 
-// Die Schatten sitzen beim eingelassenen Element innen am oberen und linken Rand.
+// The shadows sit on the inside of the embedded element at the upper and left edge.
 void inset (Graphics& g, Rectangle<float> r, float radius)
 {
     g.setColour (Colour (0xffd3dcd6));
@@ -254,7 +254,7 @@ void ParamBar::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    // nur auf der Bahn greifen: ein Klick auf Namen oder Zahl darf den Wert nicht verstellen
+    // Apply only on the train: a click on name or number must not adjust the value
     const auto t = track();
     if (e.position.x < t.getX() - 10.0f || e.position.x > t.getRight() + 10.0f)
         return;
@@ -372,7 +372,7 @@ void ChoicePills::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
-// Gemeinsames Aussehen und Verhalten der Dropdowns
+// Common Appearance and Behavior of the Dropdowns
 
 static void styleDropMenu (juce::LookAndFeel_V4& look, Colour accent)
 {
@@ -387,7 +387,7 @@ static void paintDropBox (Graphics& g, Rectangle<float> r, const String& text, b
 {
     inset (g, r, r.getHeight() * 0.5f);
 
-    // Marke links: farbig, sobald etwas anderes als der erste Eintrag gewaehlt ist
+    // Mark left: colored as soon as something other than the first entry is selected
     g.setColour (marked ? accent : ui::line);
     g.fillEllipse (r.getX() + 9.0f, r.getCentreY() - 2.5f, 5, 5);
 
@@ -404,11 +404,11 @@ static void paintDropBox (Graphics& g, Rectangle<float> r, const String& text, b
     g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-/** Klappt das Menue unter dem Dropdown auf. chosen bekommt die ID des gewaehlten Eintrags (ab 1). */
+/** Unfolds the menu under the drop-down. selected gets the ID of the selected entry (from 1). */
 static void openDropMenu (juce::Component& owner, juce::LookAndFeel_V4& look, juce::PopupMenu menu, std::function<void (int)> chosen)
 {
     menu.setLookAndFeel (&look);
-    // Das Menue haengt an der skalierten Flaeche des Editors, damit es mit dem Fenster groesser und kleiner wird
+    // The menu hangs on the scaled interface of the editor to make it bigger and smaller with the window
     juce::Component* parent = owner.getTopLevelComponent();
     for (auto* p = owner.getParentComponent(); p != nullptr; p = p->getParentComponent())
         if (p->getComponentID() == "canvas")
@@ -600,10 +600,10 @@ float ResponseView::dbToY (double db) const
     return juce::jlimit (p.getY() + 4.0f, p.getBottom(), p.getY() + p.getHeight() * (float) ((24.0 - db) / 72.0));
 }
 
-// Kleinsignal-Frequenzgang des Ladders am gewaehlten Abgriff, mit Rueckkopplung und Basskompensation
+// Small signal frequency response of the ladder at the selected tap, with feedback and bass compensation
 double ResponseView::responseDb (double hz) const
 {
-    // die groesste Rueckkopplung haengt an der Saettigung: linear bleibt der Gipfel flacher (siehe LadderFilter::maxFeedback)
+    // the greatest feedback depends on saturation: linearly, the peak remains flatter (see LadderFilter::maxFeedback)
     const double k    = juce::jmin (3.9, LadderFilter::maxFeedback ((double) saturation) * (double) resonance);
     const double comp = (double) proc.apvts.getRawParameterValue ("bassComp")->load();
     const int    taps = 1 + (int) proc.apvts.getRawParameterValue ("slope")->load();
@@ -627,12 +627,12 @@ OutputSpectrum::OutputSpectrum()
 
 void OutputSpectrum::update (FilterlaborProcessor& proc)
 {
-    // neue Samples abholen und im eigenen Ring ablegen, das Fenster fuer die FFT daraus aufbauen
+    // pick up new samples and place them in your own ring, build the window for the FFT from them
     const int fresh = proc.readScope (incoming.data(), incomingRight.data(), (int) incoming.size());
     if (fresh == 0)
     {
-        // Kurze Pausen zwischen Host-Bloecken ueberbruecken. Haelt der Host an,
-        // das letzte Bild ausklingen lassen, statt es dauerhaft einzufrieren.
+        // Bridging short pauses between host blocks, keep the host at work, letting the last image fade out instead
+        // of permanently freezing it.
         if (idleTicks >= 42 || ++idleTicks <= 3) return;
         std::fill (recent.begin(), recent.end(), 0.0f);
         std::fill (recentRight.begin(), recentRight.end(), 0.0f);
@@ -645,8 +645,8 @@ void OutputSpectrum::update (FilterlaborProcessor& proc)
         recentRight[(size_t) recentPos] = incomingRight[(size_t) i];
         recentPos = (recentPos + 1) & (fftSize - 1);
     }
-    // beide Kanaele einzeln transformieren und die Leistungen mitteln: ein Signal nur rechts oder gegenphasig
-    // faellt so nicht aus dem Bild (bei gleichen Kanaelen kommt dasselbe heraus wie frueher mit links allein)
+    // transform both channels individually and average the power: a signal only on the right or in phase opposition
+    // does not come out of the picture (for the same channels, the same results as before with left alone)
     for (int ch = 0; ch < 2; ++ch)
     {
         auto& data = ch == 0 ? fftData : fftRight;
@@ -658,18 +658,18 @@ void OutputSpectrum::update (FilterlaborProcessor& proc)
         fft.performFrequencyOnlyForwardTransform (data.data());
     }
 
-    // einseitiges Amplitudenspektrum: das Fenster von JUCE ist schon auf Mittelwert 1 normiert,
-    // ein Sinus mit voller Aussteuerung liegt damit bei 0 dB
+    // One-sided amplitude spectrum: the window of JUCE is already normalized to mean 1, a sine with full drive is
+    // thus 0 dB
     const float norm = 2.0f / (float) fftSize;
     for (size_t i = 0; i < spectrumDb.size(); ++i)
     {
         const float both = std::sqrt (0.5f * (fftData[i] * fftData[i] + fftRight[i] * fftRight[i]));
         const float db = juce::Decibels::gainToDecibels (both * norm, -120.0f);
-        spectrumDb[i] = juce::jmax (db, spectrumDb[i] - 2.5f);     // schneller Anstieg, weiches Abfallen
+        spectrumDb[i] = juce::jmax (db, spectrumDb[i] - 2.5f);     // faster rise, soft fall
     }
 
-    // Tiefe FFT-Bins einzeln verbinden, in den Hoehen je Spalte das Maximum
-    // nehmen, damit schmale Spitzen zwischen zwei Pixeln erhalten bleiben.
+    // Connect deep FFT bins individually, taking the maximum in heights per column so that narrow peaks between two
+    // pixels are preserved.
     const double binHz = (proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0) / fftSize;
     trace.clear();
     float x = 0.0f, peak = -120.0f;
@@ -716,7 +716,7 @@ void ResponseView::paint (Graphics& g)
 {
     const auto p = plot();
 
-    // Kopfzeile
+    // Heading
     auto head = getLocalBounds().toFloat().withHeight (26.0f);
     g.setColour (ui::text);
     g.setFont (ui::font (17.0f, true));
@@ -751,7 +751,7 @@ void ResponseView::paint (Graphics& g)
     g.setColour (ui::legend);
     g.drawText ("0 dB", Rectangle<float> (p.getX() + 6.0f, zeroY - 16.0f, 40.0f, 14.0f), Justification::centred, false);
 
-    // Filterkurve
+    // Filter curve
     juce::Path curve;
     curve.startNewSubPath (p.getX(), dbToY (responseDb (xToFreq (p.getX()))));
     for (float x = p.getX() + 2.0f; x <= p.getRight() + 0.5f; x += 2.0f)
@@ -763,8 +763,8 @@ void ResponseView::paint (Graphics& g)
     g.setColour (ui::orange);
     g.strokePath (curve, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Drone: der Cutoff wandert um die Reglerstellung, die Marke zeigt, wo er gerade steht.
-    // In der Effekt-Fassung gilt dasselbe fuer den Eingang, auch bei ausgeschaltetem Drone.
+    // Drone: the cutoff moves around the control position, the mark shows where it stands.
+    // In the effect version, the same applies to the input, even when the drone is switched off.
     const bool droneRuns = proc.apvts.getRawParameterValue ("droneOn")->load() > 0.5f;
     const bool inputRuns = proc.isEffect() && proc.apvts.getRawParameterValue ("inputOn")->load() > 0.5f;
     if (droneRuns || inputRuns)
@@ -784,7 +784,7 @@ void ResponseView::paint (Graphics& g)
         }
     }
 
-    // Griff auf dem Gipfel
+    // Grip on the summit
     const juce::Point<float> handle (freqToX ((double) cutoff), dbToY (responseDb ((double) cutoff)));
     g.setColour (ui::orange.withAlpha (0.35f));
     g.fillRect (handle.x, handle.y, 1.0f, p.getBottom() - handle.y);
@@ -800,7 +800,7 @@ void ResponseView::paint (Graphics& g)
 
 void ResponseView::setFromMouse (const juce::MouseEvent& e)
 {
-    // relativ zum Punkt des Greifens: ein Klick ohne Bewegung laesst beide Werte, wie sie sind
+    // relative to the point of gripping: a click without movement leaves both values as they are
     const auto p = plot();
     const float dx = (e.position.x - grabPoint.x) / p.getWidth();
     const float dy = (e.position.y - grabPoint.y) / p.getHeight();
@@ -851,7 +851,7 @@ EnvelopeView::EnvelopeView (FilterlaborProcessor& p, const char* prefix, Colour 
 
 juce::Point<float> EnvelopeView::node (int stage) const
 {
-    // Zeitachsen wie bei den Drehreglern. Die Dauer der Haltephase bestimmt die Taste.
+    // Time axes as in the rotary controls. The duration of the holding phase determines the key.
     const auto r = getLocalBounds().toFloat().reduced (9, 8);
     const float sustain = 1.0f - params[2]->getValue();
     const float v = params[(size_t) stage]->getValue();
@@ -970,7 +970,7 @@ bool CircuitView::updateMeters()
         glow[i] = next;
     }
 
-    // Drive und Rueckkopplung stehen als Zahl in der Schaltung: auch ohne Klang (keine Saettigung) nachziehen
+    // Drive and feedback stand as a number in the circuit: even without sound (no saturation) follow
     const float res   = proc.apvts.getRawParameterValue ("resonance")->load();
     const float drive = proc.apvts.getRawParameterValue ("drive")->load();
     if (res != shownRes || drive != shownDrive)
@@ -980,11 +980,11 @@ bool CircuitView::updateMeters()
         changed = true;
     }
 
-    // Effekt-Fassung: Spitze am Eingang (faellt langsam), in ganzen dB, damit nicht jede Kleinigkeit neu zeichnet
+    // Effect version: tip at the input (falling slowly), in whole dB, so not to redraw every little thing
     if (proc.isEffect())
     {
         const float peak = proc.inPeak.load (std::memory_order_relaxed);
-        // Beim Abfallen nie unter den aktuellen Pegel geraten, sonst pendelt die Anzeige.
+        // When dropping, never fall below the current level, otherwise the display commutes.
         inShown = juce::jmax (peak, inShown * 0.93f);
         const int dbNow = inShown > 1.0e-4f ? juce::roundToInt (juce::Decibels::gainToDecibels (inShown)) : -100;
         if (dbNow != inShownDb)
@@ -1014,12 +1014,12 @@ void CircuitView::paint (Graphics& g)
     g.drawText (ui::U ("Stufe anklicken, um den Abgriff zu wählen"),
                 head.withTrimmedLeft (102.0f), Justification::centredLeft, false);
 
-    // Verbindungen
+    // Compounds
     const float midY = l.in.getCentreY();
     g.setColour (ui::line);
     g.fillRect (l.in.getRight(), midY - 1.0f, l.out.getX() - l.in.getRight(), 2.0f);
 
-    // Rueckkopplung: vom Ausgang der vierten Stufe zurueck vor die erste
+    // feedback: from the output of the fourth stage back before the first
     const float tapX = 0.5f * (l.stage[3].getRight() + l.out.getX());
     const float retX = 0.5f * (l.drive.getRight() + l.stage[0].getX());
     const float railY = l.in.getBottom() + 25.0f;
@@ -1115,7 +1115,7 @@ Rectangle<int> DroneLanes::lane (int i) const
 
 void DroneLanes::resized()
 {
-    // je Schicht zwei Zeilen: oben Name, Ton und Pegel, darunter der Tongenerator
+    // per layer two lines: top name, sound and level, including the generator
     for (int i = 0; i < levels.size(); ++i)
     {
         const auto r = lane (i);
@@ -1152,7 +1152,7 @@ void DroneLanes::paint (Graphics& g)
             if (history[i][latest] > (lead < 0 ? 0.01f : history[lead][latest]))
                 lead = i;
 
-    // Die fuenfte Schicht hiess bis zum 14.12.2026 "Luft": seit es den Regler "Luft" gibt, heisst sie "Spitze"
+    // The fifth layer was called "air" until 14.12.2026: since there is the control "air", it is called "top"
     static const char* names[] = { "Sub", "Grund", "Mitte", "Hoch", "Spitze" };
     for (int i = 0; i < 5; ++i)
     {
@@ -1171,7 +1171,7 @@ void DroneLanes::paint (Graphics& g)
                                     : (st > 0 ? "+" : "") + String (st) + " st";
         g.drawText (pitch, top.withTrimmedLeft (60.0f).withWidth (62.0f), Justification::centredLeft, false);
 
-        // Verlauf der letzten Sekunden
+        // Course of the last seconds
         const auto trace = r.withTrimmedLeft (350.0f);
         displayBackground (g, trace, 12);
 
@@ -1242,7 +1242,7 @@ void ReverbView::paint (Graphics& g)
     g.saveState();
     roundedClip (g, p, 16);
 
-    // Achsen: Frequenz 20 Hz bis 20 kHz, Nachhallzeit 0,1 bis 100 s, beide logarithmisch
+    // Axes: frequency 20 Hz to 20 kHz, reverberation time 0.1 to 100 s, both logarithmic
     auto xOf = [p] (double hz)      { return p.getX() + p.getWidth() * (float) (std::log10 (hz / 20.0) / 3.0); };
     auto yOf = [p] (double seconds) { return p.getBottom() - p.getHeight() * (float) juce::jlimit (0.0, 1.0, std::log10 (juce::jmax (0.1, seconds) / 0.1) / 3.0); };
 
@@ -1254,7 +1254,7 @@ void ReverbView::paint (Graphics& g)
     for (const auto& mark : timeMarks)
         g.fillRect (p.getX(), yOf (mark.first), p.getWidth(), 1.0f);
 
-    // Kurve: dieselbe Rechnung wie im Hall selbst (Verstaerkung und Daempfung je Umlauf)
+    // Curve: same calculation as in the reverb itself (strengthening and damping per circulation)
     const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
     const bool active = shown.mix > 0.0f;
     juce::Path curve;
@@ -1299,7 +1299,7 @@ void ReverbView::paint (Graphics& g)
     g.drawText (info, p.reduced (10.0f, 6.0f).withHeight (16.0f), Justification::centredRight, false);
     g.restoreState();
 
-    // Pegel des Halls
+    // reverb level
     g.setColour (ui::muted);
     g.setFont (ui::font (11.0f));
     g.drawText ("Pegel des Halls", meterRow.removeFromLeft (100.0f), Justification::centredLeft, false);
@@ -1379,7 +1379,7 @@ int EqView::bandAt (juce::Point<float> at, float radius) const
 void EqView::tick()
 {
     shown = proc.currentEqParams();
-    repaint();  // das Spektrum bewegt sich auch bei unveraenderten Baendern
+    repaint();  // the spectrum moves even with unchanged bands
 }
 
 void EqView::mouseDown (const juce::MouseEvent& e)
@@ -1389,7 +1389,7 @@ void EqView::mouseDown (const juce::MouseEvent& e)
     if (grabbed < 0)
         return;
 
-    // gegriffen wird relativ: ein Klick ohne Bewegung aendert nichts
+    // grabbed relative: a click without movement does not change anything
     const auto& band = shown.bands[(size_t) grabbed];
     grabPoint = e.position;
     grabFreq = band.freq;
@@ -1500,7 +1500,7 @@ void EqView::paint (Graphics& g)
         g.fillRect (p.getX(), yOf (mark.first), p.getWidth(), 1.0f);
     }
 
-    // Kurven aus derselben Rechnung wie im Equalizer. Ist er aus, steht die Kurve blass da: so klaenge er.
+    // Curves from the same calculation as in the equalizer. If it's off, the curve is pale: so it sounds.
     const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
     const bool active = shown.on;
     auto curveOf = [&] (const EqParams& params)
@@ -1549,7 +1549,7 @@ void EqView::paint (Graphics& g)
     for (const auto& mark : dbMarks)
         g.drawText (mark.second, Rectangle<float> (p.getX() + 6.0f, yOf (mark.first) + 2.0f, 50.0f, 14.0f), Justification::centredLeft, false);
 
-    // Nur wirksame Bandtypen haben einen Griff.
+    // Only effective band types have a grip.
     for (int b = 0; b < Equalizer::numBands; ++b)
     {
         if (shown.bands[(size_t) b].type == Equalizer::off) continue;
@@ -1564,7 +1564,7 @@ void EqView::paint (Graphics& g)
         g.drawText (String (b + 1), dot, Justification::centred, false);
     }
 
-    // oben rechts: das Band unter der Maus, sonst ob der EQ laeuft
+    // upper right: the band under the mouse, otherwise whether the EQ is running
     String info;
     const int band = grabbed >= 0 ? grabbed : hover;
     if (band >= 0)
@@ -1621,7 +1621,7 @@ void CheckRow::paint (Graphics& g)
     g.setFont (ui::font (11.0f));
     g.drawText (detail, textArea.withTrimmedTop (textArea.getHeight() * 0.5f + 1.0f), Justification::topLeft, true);
 
-    // Zahl der Dateien im Ordner dieses Topfs
+    // Number of files in the folder of this category
     g.setFont (ui::mono (11.0f));
     g.setColour (count > 0 ? (on ? ui::tealText : ui::muted) : ui::muted.withAlpha (0.6f));
     const auto summary = files >= 0 ? String (count) + " / " + String (files)
@@ -1705,7 +1705,7 @@ void FoundNow::paint (Graphics& g)
             continue;
         }
 
-        // Fortschritt als Flaeche, ihre Helligkeit folgt der Huellkurve (Ein- und Ausblenden)
+        // Progress as a flat, its brightness follows the envelope curve (in and out)
         g.setColour (ui::cyan.withAlpha (0.06f + 0.16f * line.envelope));
         g.fillRoundedRectangle (r.withWidth (juce::jmax (6.0f, r.getWidth() * juce::jlimit (0.0f, 1.0f, line.progress))), 6.0f);
 
@@ -1753,8 +1753,7 @@ ChoiceDrop& FilterlaborEditor::drop (const char* id, juce::StringArray names, Co
 
 namespace
 {
-// Der Lab-Klang umfasst auch Fett, Farbe und Hall-Mix. Die Ausgangslautstaerke,
-// der FX-Eingang, die Raumparameter, Drone und EQ bleiben beim Wechsel erhalten.
+// Lab presets include Fat, Colour and Reverb mix. Keep output gain, FX input, room settings, drone and EQ unchanged.
 constexpr const char* labNames[] { "Init", "Warmer Bass", "Gläserne Welle", "Puls" };
 struct LabSetting
 {
@@ -1854,7 +1853,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     addAndMakeVisible (presetSave);
     addChildComponent (presetName);
 
-    // Menue der Presets: Grundeinstellung, Werkspresets, eigene Presets, Loeschen
+    // Menu of presets: basic setting, factory presets, own presets, deleting
     enum { firstUserId = 1000, deleteId = 5000 };
     presets.onBuildMenu = [this] (juce::PopupMenu& menu)
     {
@@ -1863,7 +1862,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         const int choice = proc.dronePresetChoice();
 
         menu.addItem (1, factory[0], true, current.isEmpty() && choice == 0);
-        // je Gruppe ein Untermenue: die Tabelle ist zu lang fuer eine einzige Liste
+        // One submenu per group: the table is too long for a single list
         menu.addSectionHeader ("Werkspresets");
         for (const auto& group : dronePresets::groups)
         {
@@ -1889,9 +1888,9 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     };
     presets.onChoose = [this] (int id)
     {
-        // ein Preset schaltet den Drone gleich ein, die Grundeinstellung laesst den Schalter, wie er ist
+        // a preset turns the drone on right away, the default setting leaves the switch as it is
         if (id == deleteId)
-            proc.deleteUserDronePreset (menuDeleteName);        // der Name, der im Menue stand
+            proc.deleteUserDronePreset (menuDeleteName);        // The name that was in the menu
         else if (id >= firstUserId)
             proc.applyUserDronePreset (menuUserPresets[id - firstUserId], true);
         else
@@ -1942,7 +1941,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     cutoffDial = &bar ("cutoff", "Cutoff", "Hz");
     resDial = &bar ("resonance", "Resonance", "%");
     drive     = &bar ("drive", "Drive", "dB");
-    // Saettigung des Ladders: 100 % ist die Transistor-Kennlinie, 0 % rechnet linear (dann ohne Mischtoene)
+    // Saturation of the ladder: 100% is the transistor characteristic, 0% is linear (then without mixed tones)
     saturation = &bar ("saturation", "Saturation", "%");
     saturation->textFor = [] (float s) { return s <= 0.0f ? String ("linear") : ui::format (s, "%"); };
     bassComp  = &bar ("bassComp", "Bass-Komp.", "%");
@@ -2017,7 +2016,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     juce::StringArray fugueNames { "Aus" };
     for (const auto& f : bach::fugues)
         fugueNames.add (f.name);
-    fugueNames.add ("Eigene MIDI-Datei");               // Eintrag bach::userChoice, zeigt nach dem Laden den Namen der Datei
+    fugueNames.add ("Eigene MIDI-Datei");               // Entry bach::userChoice, shows the name of the file after loading
     droneFugue      = &drop ("droneFugue", fugueNames, ui::cyan);
     addAndMakeVisible (midiLoad);
     midiLoad.onClick = [this]
@@ -2049,19 +2048,19 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     droneNoiseColor = &bar ("droneNoiseColor", "Rauschfarbe", "Hz");
     droneLevel      = &bar ("droneLevel", "Pegel", "dB");
 
-    // binaurale Schwebung: der Name zeigt das Band, unter 0,5 Hz ist sie aus
+    // binaural beat: the name shows the band, below 0.5 Hz it is off
     droneBinaural      = &bar ("droneBinaural", "Binaural", "Hz");
     droneBinauralLevel = &bar ("droneBinauralLevel", "Binaural-Pegel", "dB");
     droneBinaural->labelFor = [] (float hz) { return hz < 0.5f ? String ("Binaural") : "Binaural " + String (DroneEngine::binauralBand (hz)); };
     droneBinaural->textFor  = [] (float hz) { return hz < 0.5f ? String ("Aus") : ui::format (hz, "Hz"); };
 
-    // leichter und luftiger: Lage der oberen Schichten, Glaette, Luft
+    // Lighter and more airy: position of upper layers, smoothness, air
     droneLift   = &pills ("droneLift", { "0", "+1", "+2" });
     droneSmooth = &bar ("droneSmooth", "Glätte", "%");
     droneAir    = &bar ("droneAir", "Luft", "%");
 
-    // Klangerzeuger entkoppelt: Glanz (Linien der Luft), Entflechten, Verstimmung, Schwinden.
-    // Glanz und Schwinden stehen am linken Anschlag auf "folgt" (der Luft, der Schwebung): so war es vor dem Umbau.
+    // generator decoupled: shine (lines of air), disentanglement, detuning, dwindling.
+    // Shining and dwindling stand on the left stop on "follows" (the air, the beat): so it was before the renovation.
     droneAirLines = &bar ("droneAirLines", "Glanz", "%");
     droneThin     = &bar ("droneThin", "Entflechten", "%");
     droneDetune   = &bar ("droneDetune", "Verstimmung", "%");
@@ -2074,7 +2073,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
                   droneMove, droneTempo, droneBeat, droneDrift, droneFilterMove, droneWidth, droneNoise, droneNoiseColor, droneLevel,
                   droneBinaural, droneBinauralLevel, droneEnsemble, droneDensity, droneChange, droneHold, &dronePages, &sampleLink };
 
-    // --- Hall ---
+    // --- reverb ---
     revMode      = &pills ("revMode", { "Raum", "Halle", "Platte", "Weite" });
     revDecay     = &bar ("revDecay", "Nachhallzeit", "s");
     revSize      = &bar ("revSize", "Größe", "x");
@@ -2102,7 +2101,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     hallPresets.onChoose = [this] (int id)
     {
         proc.applyReverbPreset (id - 1);
-        // Wer ein Hall-Preset waehlt, will es hoeren: steht der Mix auf Aus, geht er auf 40 %
+        // If you choose a reverb preset, you want to hear it: if the mix is off, it goes to 40%
         if (auto* mix = proc.apvts.getParameter ("revMix"); mix != nullptr && mix->getValue() <= 0.0f)
         {
             mix->beginChangeGesture();
@@ -2112,8 +2111,8 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         updateHallPreset();
     };
 
-    // --- Fundklaenge ---
-    proc.foundLibrary.start();                          // Ordner lesen, auch wenn der Host noch nicht spielt
+    // - Found sounds --
+    proc.foundLibrary.start();                          // Read folders, even if the host is not playing yet
     foundOn      = &pills ("foundOn", { "Aus", "An" });
     foundLink    = &pills ("foundLink", { "Frei", "Mit Drone" });
     foundLink->setTooltip (ui::U ("Mit Drone spielt die CC0-Auswahl gemeinsam mit der Drone. Frei spielt unabhängig aus allen angehakten Ordnern."));
@@ -2230,7 +2229,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
                                      : juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("foundLicense", 0)),
                                      3, proc.apvts.state.getProperty ("foundBatchTarget", FoundLibrary::defaultTarget)))
         {
-            // Wer laedt, will hoeren: Fundklaenge einschalten
+            // Who invites, wants to hear: Turn on Found Sounds
             if (auto* on = proc.apvts.getParameter ("foundOn"); on != nullptr && on->getValue() < 0.5f)
             {
                 on->beginChangeGesture();
@@ -2266,7 +2265,8 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     eqPresets.onChoose = [this] (int id)
     {
         proc.applyEqPreset (id - 1);
-        // Wer eine Kurve waehlt, will sie hoeren: der EQ geht an. Die Grundeinstellung (alles bei 0 dB) laesst den Schalter.
+        // If you choose a curve, you want to hear it: the EQ goes on. The default setting (everything at 0 dB) leaves
+        // the switch.
         if (auto* on = proc.apvts.getParameter ("eqOn"); on != nullptr && id > 1 && on->getValue() < 0.5f)
         {
             on->beginChangeGesture();
@@ -2291,7 +2291,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
             eqOnly.push_back (c);
     }
 
-    // --- in allen Ansichten ---
+    // --- in all views ---
     solver   = &pills ("solver", { "Fast", "Fine", "Precise" });
     fat      = &bar ("fat", "Fett", "%");
     fatColor = &bar ("fatColor", "Farbe", "%");
@@ -2306,7 +2306,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         b->onValueChange = [this] { ampEnvelope.repaint(); };
     revMix->textFor = [] (float mix) { return mix <= 0.0f ? String ("Aus") : ui::format (mix, "%"); };
 
-    // Hilfe dort, wo die Wirkung von einer zweiten Einstellung abhaengt.
+    // Help where the effect depends on a second setting.
     playDrone.setTooltip (ui::U ("Den Dauerton starten oder stoppen. Im Tab Drone stellst du seinen Klang ein."));
     playNote.setTooltip (ui::U ("Spielt eine kurze Note mit den aktuellen Lab-Einstellungen."));
     labPresets.setTooltip (ui::U ("Lab-Klang wählen. Fett, Farbe und Hall-Mix wechseln mit. Gain bleibt gleich."));
@@ -2342,9 +2342,9 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     canvas.setBounds (0, 0, designW, designH);
     showTab (tab);
 
-    // Aufziehbar an der Ecke unten rechts und durch den Host, mit festem Seitenverhaeltnis.
-    // Die Breite steht im Zustand des Plugins und gilt beim naechsten Oeffnen wieder.
-    // (Erst lesen: schon das Setzen der Grenzen aendert die Groesse und schreibt die Breite zurueck.)
+    // Retractable at the bottom right corner and through the host, with fixed aspect ratio.
+    // The width is in the state of the plugin and applies again the next time it opens.
+    // (First read: already setting the boundaries changes the size and writes back the width.)
     const int width = juce::jlimit (minW, maxW, (int) proc.apvts.state.getProperty ("uiWidth", designW));
     setResizable (true, true);
     setResizeLimits (minW, heightFor (minW), maxW, heightFor (maxW));
@@ -2537,7 +2537,7 @@ void FilterlaborEditor::timerCallback()
             const bool on = parameter (proc, "foundOn").getValue() > 0.5f;
             sampleLink.setLabel (on ? (linked ? ui::U ("Samples · mit Drone   ›") : ui::U ("Samples · frei   ›"))
                                     : ui::U ("Samples · aus   ›"));
-            refreshMidiInfo();          // der Host kann jederzeit einen Zustand mit einer anderen Fuge laden
+            refreshMidiInfo();          // the host can load a state with a different fugue at any time
         }
     }
 
@@ -2549,8 +2549,8 @@ void FilterlaborEditor::timerCallback()
         canvas.repaint (fatMeterArea);
     }
 
-    // Spitze am Ausgang (faellt langsam), und ob der Schutz gerade eingreift
-    const float peak = proc.takeOutPeak();          // hoechste Spitze seit dem letzten Bild, nicht nur die des letzten Blocks
+    // peak at the exit (falling slowly), and whether the protection is just intervening
+    const float peak = proc.takeOutPeak();          // Highest peak since last image, not just the last block
     const float shownNext = peak > outShown ? peak : outShown * 0.93f;
     const int holdNext = proc.takeOutGuard() ? 30 : juce::jmax (0, guardHold - 1);
     if (std::abs (shownNext - outShown) > 1.0e-4f || (holdNext > 0) != (guardHold > 0))
@@ -2590,7 +2590,7 @@ void FilterlaborEditor::updateFoundState()
         }
     }
 
-    // Erst sagen, warum gerade nichts zu hoeren waere, sonst was im Ordner liegt
+    // First say why there was nothing to hear, otherwise what is in the folder
     String hint;
     const bool on = proc.apvts.getRawParameterValue ("foundOn")->load() > 0.5f;
     int fixed = 0, empty = 0;
@@ -2630,14 +2630,14 @@ void FilterlaborEditor::updateFoundState()
 
 void FilterlaborEditor::updateEqState()
 {
-    // angezeigt wird das Preset, das zu den Baendern passt (wie beim Hall), sonst "Eigene Einstellung"
+    // displays the preset that matches the bands (as in the reverb), otherwise "Own setting"
     if (const int match = proc.matchingEqPreset(); match != eqPresetShown)
     {
         eqPresetShown = match;
         eqPresets.show (ui::U ("EQ · ") + (match >= 0 ? FilterlaborProcessor::eqPresetNames()[match] : String ("Eigene Kurve")), match > 0);
     }
 
-    // Nur Regler anbieten, die dieser Filtertyp auswertet.
+    // Only offer regulators that evaluate this type of filter.
     for (size_t b = 0; b < eqType.size(); ++b)
     {
         const String id = "eq" + String ((int) b + 1) + "Type";
@@ -2658,8 +2658,10 @@ void FilterlaborEditor::updateEqState()
     }
 }
 
-/** Liest eine MIDI-Datei als eigene Fuge ein. Die Meldung (Tonart und Umfang, oder der Grund des Scheiterns) steht
-    danach ein paar Sekunden neben "Bach-Fuge". */
+/**
+    Read a MIDI file as its own fugue, and the message (key and scope, or the reason for failure) is next to
+    "Bach Fugue" for a few seconds.
+*/
 void FilterlaborEditor::loadMidi (const juce::File& file)
 {
     dronePage = 2;
@@ -2706,11 +2708,11 @@ void FilterlaborEditor::filesDropped (const juce::StringArray& files, int x, int
     if (ambientActive) setAmbient (false);
     int slot = dropSlot (x, y);
     fileDragExit (files);
-    // Bei gemischter Auswahl hat eine MIDI-Fuge wie bisher Vorrang.
+    // In the case of mixed selection, a MIDI fugue has priority as before.
     for (const auto& path : files)
         if (juce::File (path).hasFileExtension ("mid;midi"))
         {
-            // die Meldung steht im Drone-Tab, also dorthin wechseln
+            // The message is in the drone tab, so switch there
             if (tab != 1)
             {
                 tabs.select (1);
@@ -2756,7 +2758,7 @@ void FilterlaborEditor::updateBinauralState()
         canvas.repaint (laneCaptionArea);
     }
 
-    // Entflechten: wie tief gerade abgesenkt wird, in halben dB (steht ueber den Schichten)
+    // Unmask: how low is just lowered, in half dB (stands above the layers)
     const float thin = proc.apvts.getRawParameterValue ("droneThin")->load() > 0.0f
                            ? 0.5f * (float) juce::roundToInt (2.0f * proc.drone.thinDepthNow.load (std::memory_order_relaxed)) : -1.0f;
     if (thin != thinShown)
@@ -2768,12 +2770,12 @@ void FilterlaborEditor::updateBinauralState()
 
 void FilterlaborEditor::updatePresetState()
 {
-    // Stern = seit dem Laden verstellt
+    // Star = adjusted since loading
     presets.show (proc.dronePresetName() + (proc.dronePresetChanged() ? " *" : ""),
                   proc.userDronePreset().isNotEmpty() || proc.dronePresetChoice() > 0);
 }
 
-/** "Speichern": anstelle der Auswahl erscheint ein Feld fuer den Namen. Eingabetaste oder OK sichert, Esc oder Abbruch verwirft. */
+/** "Save": instead of selecting, a field appears for the name Enter or OK backup, Esc or abandon. */
 void FilterlaborEditor::beginPresetNaming()
 {
     namingPreset = true;
@@ -2797,13 +2799,13 @@ void FilterlaborEditor::endPresetNaming (bool save)
     namingPreset = false;
     if (save)
     {
-        // ein eigenes Preset darf nicht wie ein Werkspreset heissen, sonst steht der Name doppelt in der Liste
+        // an own preset may not be called like a factory preset, otherwise the name is double in the list
         auto name = FilterlaborProcessor::legalDronePresetName (presetName.getText());
         if (FilterlaborProcessor::dronePresetNames().contains (name))
             name << " (eigen)";
         if (! proc.saveUserDronePreset (name))
         {
-            // leerer Name oder die Datei liess sich nicht schreiben: Feld bleibt offen, roter Rand
+            // empty name or file could not be written: field remains open, red border
             namingPreset = true;
             presetName.setColour (juce::TextEditor::outlineColourId, Colour (0xffFF6B5E));
             presetName.setColour (juce::TextEditor::focusedOutlineColourId, Colour (0xffFF6B5E));
@@ -2828,7 +2830,7 @@ void FilterlaborEditor::updateFugueState()
     if (fugue != fugueShown || mode != fugueModeShown)
     {
         if (ensembleShown) canvas.repaint (laneCaptionArea);
-        // was gerade nichts bewirkt, tritt zurueck: die Stimmung, sobald die Fuge die Akkorde liefert
+        // which does nothing at the moment, recedes: the mood as soon as the fugue delivers the chords
         const bool active = fugue > 0;
         droneMood->setAlpha (active && mode != bach::melodyOnly ? 0.4f : 1.0f);
         droneFugueMode->setAlpha (active ? 1.0f : 0.4f);
@@ -2850,8 +2852,8 @@ void FilterlaborEditor::updateFugueState()
 void FilterlaborEditor::resized()
 {
     if (ambient && ! ambient->isOnDesktop()) ambient->setBounds (getLocalBounds());
-    // Die Flaeche behaelt ihre Entwurfsgroesse und wird in das Fenster skaliert.
-    // Passt das Seitenverhaeltnis nicht (ein Host, der die Vorgabe uebergeht), sitzt sie mittig.
+    // The interface retains its design size and is scaled into the window.
+    // If the aspect ratio does not fit (a host that passes the default), it sits centrally.
     const float scale = juce::jmin ((float) getWidth() / (float) designW, (float) getHeight() / (float) designH);
     if (scale <= 0.0f)
         return;
@@ -2872,7 +2874,7 @@ void FilterlaborEditor::layout()
     const int rightX = leftX + leftW + gap, rightW = designW - 16 - rightX;
     auto addPanel = [this] (Rectangle<int> r, const char* title) { panels.push_back ({ r, ui::U (title) }); return r; };
 
-    // Kopfzeile
+    // Heading
     tabs.setBounds (186, 22, 288, 34);
     playDrone.setBounds (484, 20, 84, 38);
     playNote.setBounds (569, 20, 70, 38);
@@ -2888,8 +2890,8 @@ void FilterlaborEditor::layout()
     solver->setBounds (890, 22, 180, 34);
     solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
 
-    // Bei den Klangquellen macht der Frequenzgang Platz fuer die laufenden Aufnahmen.
-    // Im EQ steht dessen Kurve oben, Filter A darunter.
+    // In the case of sound sources, the frequency response makes room for the ongoing recordings.
+    // In the EQ, its curve is at the top, filter A below it.
     ensembleShown = tab == 1 && parameter (proc, "droneEnsemble").getValue() > 0.5f;
     const int responseH = tab == 4 ? 244 : tab == 1 ? 270 : 300;
     response.showSpectrum = tab != 4;
@@ -2947,7 +2949,7 @@ void FilterlaborEditor::layout()
         auto f = stack ("Filter A · Transistor-Ladder", (inputOn != nullptr ? 6 : 5) * labRow);
         if (inputOn != nullptr)
         {
-            // Effekt-Fassung: der Eingang, der durch das Filter laeuft
+            // Effect mount: the input running through the filter
             auto row = f.removeFromTop (labRow);
             captions.push_back ({ row.removeFromLeft (64), "Eingang" });
             inputOn->setBounds (row.removeFromLeft (96).withSizeKeepingCentre (96, 22));
@@ -3101,7 +3103,7 @@ void FilterlaborEditor::layout()
         presetSave.setBounds (dronePanel.getRight() - pad - 84, dronePanel.getY() + 2, 84, 34);
         auto d = dronePanel.reduced (pad, 0).withTrimmedTop (titleH);
 
-        // Beschriftung, darunter das Bedienelement
+        // Labelling, including the control
         auto captioned = [this] (juce::Component* c, const char* caption, Rectangle<int> area)
         {
             captions.push_back ({ area.removeFromTop (18), ui::U (caption) });
@@ -3164,14 +3166,14 @@ void FilterlaborEditor::layout()
 
 void FilterlaborEditor::paint (Graphics& g)
 {
-    g.fillAll (ui::ground);         // nur sichtbar, wenn das Fenster nicht das Seitenverhaeltnis der Flaeche hat
+    g.fillAll (ui::ground);         // only visible if the window does not have the aspect ratio of the interface
 }
 
 void FilterlaborEditor::paintCanvas (Graphics& g)
 {
     g.fillAll (ui::ground);
 
-    // Kopfzeile
+    // Heading
     if (g.clipRegionIntersects ({ 0, 0, designW, 80 }))
     {
         raised (g, { 16, 12, designW - 32, 54 }, 25, 10);
@@ -3215,7 +3217,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
                     Rectangle<int> (160, 786, 885, 38), Justification::centredLeft);
     }
 
-    // Spitze am Ausgang, bernsteinfarben, solange der Schutz eingreift
+    // Point at the exit, amber-colored as long as protection intervenes
     {
         g.setColour (guardHold > 0 ? ui::orangeText : ui::muted);
         g.setFont (ui::font (12.0f));
@@ -3223,7 +3225,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         g.drawText ((guardHold > 0 ? "Schutz " : "Spitze ") + peakText, outMeterArea, Justification::centredRight, false);
     }
 
-    // Anzeige, wie stark die Fett-Stufe gerade begrenzt
+    // Indication of how severely the Fat stage is just limited
     {
         auto m = fatMeterArea.toFloat();
         const auto barArea = m.removeFromRight (50.0f).withSizeKeepingCentre (50.0f, 6.0f);
@@ -3281,7 +3283,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         g.drawFittedText (ui::U (help), t, Justification::topLeft, 12, 1.0f);
     }
 
-    // ueber den Schichten: Erklaerung, oder bei binauraler Schwebung die beiden Frequenzen
+    // above the layers: explanation, or in binaural beat the two frequencies
     if (tab == 1)
     {
         if (binauralShown >= 0.5f)
@@ -3313,7 +3315,7 @@ void FilterlaborEditor::paintCanvas (Graphics& g)
         }
     }
 
-    // welcher Ton des Fugenthemas gerade laeuft, nach dem Laden einer MIDI-Datei kurz die Meldung dazu
+    // which tone of the fugue theme is currently running, after loading a MIDI file the message about
     if (tab == 1)
     {
         const bool own = fugueShown == bach::userChoice;

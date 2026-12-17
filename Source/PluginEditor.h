@@ -6,7 +6,7 @@ namespace ui
     const juce::Colour ground { 0xffe0e6e2 }, panel { 0xffe6ebe7 }, line { 0xff98a69f },
                        text { 0xff151e1a }, muted { 0xff46544e }, ink { 0xff291809 },
                        amber { 0xffff7639 }, cyan { 0xff08bfae }, tealText { 0xff006d64 }, orangeText { 0xffa43e05 };
-    // Eigene Palette fuer die dunklen Anzeigen.
+    // Own palette for the dark ads.
     const juce::Colour screen { 0xff14201c }, grid { 0x1affffff }, legend { 0xffe2f5ee },
                        orange { 0xffff9055 }, mint { 0xff70deca };
 
@@ -17,7 +17,7 @@ namespace ui
 }
 
 //==============================================================================
-/** Schieber oder Drehregler. Doppelklick setzt zurueck, Shift verfeinert die Bewegung. */
+/** Double-click resets, shift refines the movement. */
 class ParamBar final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -30,10 +30,10 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    /** Optional: Name und Wertanzeige haengen vom Wert ab (z. B. "Aus" bei 0). */
+    /** Optional: Name and value indicator depend on the value (e.g. "Off" at 0). */
     std::function<juce::String (float)> labelFor, textFor;
 
-    /** Breite der Wertanzeige rechts (schmaler fuer Regler, die zu dritt in einer Zeile stehen). */
+    /** Width of the value indicator to the right (narrower for regulators that are third in a line). */
     int valueWidth = 70;
     float currentValue() const noexcept { return value; }
 
@@ -46,7 +46,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override   { if (rotary) repaint(); }
     std::function<void()> onValueChange;
 
-    /** Breite von Name und Wertanzeige zusammen: was davon uebrig bleibt, ist die Bahn. */
+    /** Broadness of name and value display together: what remains of it is the railway. */
     int fixedWidth() const { return labelWidth + valueWidth; }
 
 private:
@@ -65,7 +65,7 @@ private:
 };
 
 //==============================================================================
-/** Auswahl als Reihe von Schaltflaechen fuer Choice-Parameter. */
+/** Selection as a set of buttons for Choice parameters. */
 class ChoicePills final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -85,7 +85,7 @@ private:
 };
 
 //==============================================================================
-/** Auswahl als Dropdown fuer Choice-Parameter mit vielen Eintraegen. Mausrad blaettert. */
+/** Selection as a drop-down for Choice parameters with many insets. Mouse wheel blares. */
 class ChoiceDrop final : public juce::Component
 {
 public:
@@ -94,7 +94,7 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    void setItem (int i, const juce::String& text);            // Text eines Eintrags aendern (Name der MIDI-Datei)
+    void setItem (int i, const juce::String& text);            // Change text of an entry (name of the MIDI file)
 
 private:
     juce::StringArray items;
@@ -105,7 +105,7 @@ private:
 };
 
 //==============================================================================
-/** Dropdown ohne Parameter: das Menue wird beim Aufklappen gebaut, der Text von aussen gesetzt. Fuer die Presets. */
+/** Dropdown without parameters: the menu is built when unfolded, the text set from the outside. */
 class ActionDrop final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -115,8 +115,8 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void show (const juce::String& newText, bool isMarked);
 
-    std::function<void (juce::PopupMenu&)> onBuildMenu;        // Eintraege mit IDs ab 1
-    std::function<void (int)> onChoose;                         // ID des gewaehlten Eintrags
+    std::function<void (juce::PopupMenu&)> onBuildMenu;        // input with IDs from 1
+    std::function<void (int)> onChoose;                         // ID of the selected entry
 
 private:
     juce::Colour colour;
@@ -126,7 +126,7 @@ private:
 };
 
 //==============================================================================
-/** Einfacher Knopf im Stil der Oberflaeche. */
+/** Simple button in the style of the interface. */
 class TextKnob final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -146,7 +146,7 @@ private:
 };
 
 //==============================================================================
-/** Umschalter ohne Parameter, z. B. fuer die Ansichten. */
+/** Switches without parameters, e.g. for the views. */
 class TabPills final : public juce::Component
 {
 public:
@@ -164,8 +164,10 @@ private:
 };
 
 //==============================================================================
-/** Ein Leser des Stereo-Ringpuffers fuer beide Anzeigen. Die Kurve liegt in
-    normierten Koordinaten vor, X logarithmisch von 20 Hz bis 20 kHz. */
+/**
+    A reader of the stereo ring buffer for both displays. The curve is present in normalized coordinates, X
+    logarithmic from 20 Hz to 20 kHz.
+*/
 class OutputSpectrum
 {
 public:
@@ -179,14 +181,14 @@ private:
     juce::dsp::FFT fft { fftOrder };
     juce::dsp::WindowingFunction<float> window { (size_t) fftSize, juce::dsp::WindowingFunction<float>::hann };
     std::vector<float> fftData, fftRight, spectrumDb;
-    std::vector<float> recentRight, incomingRight;  // dasselbe fuer den rechten Kanal
-    std::vector<float> recent, incoming;        // die letzten fftSize Ausgangssamples und der Abholpuffer
+    std::vector<float> recentRight, incomingRight;  // Same for the right channel
+    std::vector<float> recent, incoming;        // the last fftSize output samples and the pick-up buffer
     int recentPos = 0;
     int idleTicks = 0;
     juce::Path trace;
 };
 
-/** Frequenzgang mit ziehbarem Resonanzgipfel, dahinter das Spektrum des Ausgangs. */
+/** Frequency response with pullable resonance peak, behind the spectrum of the output. */
 class ResponseView final : public juce::Component
 {
 public:
@@ -207,7 +209,7 @@ private:
     float dbToY (double db) const;
     double responseDb (double hz) const;
     void setFromMouse (const juce::MouseEvent&);
-    juce::Point<float> grabPoint;               // Mauspunkt und Werte beim Greifen: gezogen wird relativ dazu
+    juce::Point<float> grabPoint;               // Mouse point and values when gripping: is drawn relative to
     float grabCutoff = 1200.0f, grabResonance = 0.3f;
 
     const OutputSpectrum& spectrum;
@@ -221,8 +223,10 @@ private:
 };
 
 //==============================================================================
-/** Jeder Abschnitt der Huellkurve hat einen Griff. A, D und R bewegen sich
-    waagerecht, der Haltepegel S senkrecht. */
+/**
+    Each section of the envelope has a grip. A, D and R move horizontally and the holding level S
+    perpendicularly.
+*/
 class EnvelopeView final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -244,7 +248,7 @@ private:
 };
 
 //==============================================================================
-/** Die Schaltung als Signalfluss. Stufen leuchten nach Saettigung, Klick waehlt den Abgriff. */
+/** Circuit as a signal flow. levels glow after saturation, click selects the tap. */
 class CircuitView final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -252,7 +256,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
-    /** Zieht Leuchten und Zahlen nach. Liefert, ob neu gezeichnet wird. */
+    /** Draw lights and numbers. Give us if you want to redraw. */
     bool updateMeters();
 
 private:
@@ -266,14 +270,14 @@ private:
     FilterlaborProcessor& proc;
     int slope = 3;
     std::array<float, 4> glow { 0.0f, 0.0f, 0.0f, 0.0f };
-    float shownRes = -1.0f, shownDrive = -1000.0f;      // zuletzt gezeichnete Werte
-    float inShown = 0.0f;                               // Effekt-Fassung: Spitze am Eingang
+    float shownRes = -1.0f, shownDrive = -1000.0f;      // Recently drawn values
+    float inShown = 0.0f;                               // Effect version: tip at the input
     int inShownDb = -100;
     juce::ParameterAttachment slopeAttach;
 };
 
 //==============================================================================
-/** Die fuenf Schichten des Drone-Generators: Pegelregler und der Verlauf ihrer Bewegung. */
+/** The five layers of the drone generator: level control and the course of its movement. */
 class DroneLanes final : public juce::Component
 {
 public:
@@ -284,19 +288,22 @@ public:
     void tick();
 
 private:
-    static constexpr int historySize = 450; // 60 s bei 30 Hz, ein Punkt pro vier Ticks
+    static constexpr int historySize = 450; // 60 s at 30 Hz, one point per four ticks
     juce::Rectangle<int> lane (int i) const;
 
     FilterlaborProcessor& proc;
     juce::OwnedArray<ParamBar> levels;
-    juce::OwnedArray<ChoiceDrop> sources;                      // Tongenerator je Schicht
+    juce::OwnedArray<ChoiceDrop> sources;                      // generator per layer
     std::array<std::array<float, historySize>, 5> history {};
-    std::array<int, 5> shown { -12, 0, 7, 12, 19 };            // Ton je Schicht in Halbtoenen, wie er gerade klingt
+    std::array<int, 5> shown { -12, 0, 7, 12, 19 };            // Tone per layer in semitones, how it sounds straight
     int head = 0, filled = 0, divider = 0;
 };
 
 //==============================================================================
-/** Der Hall als Kurve: Nachhallzeit ueber der Frequenz, wie sie sich aus den Reglern ergibt, dazu der Pegel des Halls. */
+/**
+    The reverb as a curve: reverberation time over the frequency as it results from the controls, plus the
+    level of the reverb.
+*/
 class ReverbView final : public juce::Component
 {
 public:
@@ -313,8 +320,11 @@ private:
 };
 
 //==============================================================================
-/** Der Equalizer als Kurve: Summe der vier Baender, dazu jedes Band fuer sich. Die nummerierten Punkte sind die Regler:
-    waagerecht die Frequenz, senkrecht der Gain (bei Arten mit Gain), das Mausrad stellt den Q, Doppelklick setzt den Gain auf 0. */
+/**
+    The equalizer as a curve: sum of the four bands, plus each band separately. The numbered points are the
+    controls: horizontally the frequency, perpendicularly the gain (for species with gain), the mouse wheel
+    sets the Q, double click sets the gain to 0.
+*/
 class EqView final : public juce::Component
 {
 public:
@@ -346,12 +356,15 @@ private:
     EqParams shown;
     int grabbed = -1, hover = -1;
     bool grabHasGain = false;
-    juce::Point<float> grabPoint;               // Mauspunkt und Werte beim Greifen: gezogen wird relativ dazu
+    juce::Point<float> grabPoint;               // Mouse point and values when gripping: is drawn relative to
     float grabFreq = 1000.0f, grabGain = 0.0f;
 };
 
 //==============================================================================
-/** Eine Zeile mit Haken fuer einen Topf der Fundklaenge: an oder aus, Name, Klangcharakter, Zahl der Dateien im Ordner. */
+/**
+    A line with hooks for a category of Found Sounds: on or off, name, sound character, number of files in the
+    folder.
+*/
 class CheckRow final : public juce::Component
 {
 public:
@@ -376,7 +389,9 @@ private:
 };
 
 //==============================================================================
-/** Zeigt, welche Fundklaenge gerade laufen: Name, Urheber, Lizenz, Fortschritt und Huellkurve je Platz. */
+/**
+    Shows which found sounds are currently running: name, creator, license, progress and envelope per seat.
+*/
 class FoundNow final : public juce::Component
 {
 public:
@@ -418,20 +433,20 @@ public:
     bool keyStateChanged (bool isDown) override;
     void focusLost (FocusChangeType) override;
 
-    // Eine MIDI-Datei, die auf das Fenster gezogen wird, wird zur eigenen Fuge
+    // A MIDI file dragged onto the window becomes its own fugue
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
     void fileDragMove (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
 
-    // Entwurfsgroesse: darauf ist das ganze Layout gesetzt. Das Fenster laesst sich aufziehen (75 bis 200 %),
-    // die Oberflaeche wird dann als Ganzes skaliert, das Seitenverhaeltnis bleibt.
+    // Design size: the whole layout is set on top of it. The window can be wound up (75 to 200%), the interface is
+    // then scaled as a whole, the aspect ratio remains.
     static constexpr int designW = 1100, designH = 828;
-    static constexpr int minW = 825, maxW = 2200;         // 825 mal 621 bis 2200 mal 1656
+    static constexpr int minW = 825, maxW = 2200;         // 825 times 621 to 2200 times 1656
     static int heightFor (int width)    { return (width * designH + designW / 2) / designW; }
 
 private:
-    /** Traegt die ganze Oberflaeche in der Entwurfsgroesse und wird im Fenster skaliert. */
+    /** Carries the entire interface in the design size and is scaled in the window. */
     struct Canvas final : juce::Component
     {
         explicit Canvas (FilterlaborEditor& e) : owner (e)
@@ -444,7 +459,7 @@ private:
     };
     Canvas canvas { *this };
 
-    // Alles, was der Editor aufnimmt, landet auf der skalierten Flaeche
+    // Everything the editor records lands on the scaled interface
     void addAndMakeVisible (juce::Component& c)     { canvas.addAndMakeVisible (c); }
     void addAndMakeVisible (juce::Component* c)     { canvas.addAndMakeVisible (c); }
     void addChildComponent (juce::Component& c)     { canvas.addChildComponent (c); }
@@ -507,12 +522,12 @@ private:
     ActionDrop labPresets;
     void updateLabPreset();
     ActionDrop hallPresets;
-    juce::String menuDeleteName;                // eigenes Preset, das der Eintrag "Loeschen" im offenen Menue meint
+    juce::String menuDeleteName;                // User preset targeted by Delete in the open menu
     void updateHallPreset();
     ActionDrop presets;
     TextKnob presetReset { "Reset" }, presetSave { "Speichern" };
-    juce::TextEditor presetName;                // erscheint anstelle der Auswahl, solange ein Name eingegeben wird
-    juce::StringArray menuUserPresets;          // eigene Presets, wie sie im gerade offenen Menue stehen
+    juce::TextEditor presetName;                // appears instead of the selection as long as a name is entered
+    juce::StringArray menuUserPresets;          // own presets, as they are in the currently open menu
     bool namingPreset = false;
     int presetTick = 0;
     void beginPresetNaming();
@@ -525,7 +540,7 @@ private:
 
     ParamBar *cutoffDial, *resDial;
     ParamBar *drive, *saturation, *bassComp, *keyTrack, *envAmount;
-    ChoicePills* inputOn = nullptr;             // nur in der Effekt-Fassung
+    ChoicePills* inputOn = nullptr;             // Only in the effect version
     ParamBar* inputLevel = nullptr;
     ChoicePills *osc1Wave, *osc2Wave, *solver;
     ParamBar *osc2Semi, *osc2Detune, *oscMix, *subLevel, *noiseLevel;
@@ -534,7 +549,7 @@ private:
     ChoicePills *revMode, *revPitch, *revFreeze, *foundOn, *foundLink;
     ParamBar *foundLevel, *foundDensity, *foundTone, *foundReverb;
 
-    // Equalizer
+    // Equalizers
     ChoicePills* eqOn = nullptr;
     std::array<ChoiceDrop*, 4> eqType {};
     std::array<ParamBar*, 4> eqFreq {}, eqGain {}, eqQ {};
@@ -544,13 +559,13 @@ private:
     int eqPresetShown = -2;
     void updateEqState();
 
-    // eigene Fuge aus einer MIDI-Datei
+    // own fugue from a MIDI file
     TextKnob midiLoad { "MIDI ..." };
     std::unique_ptr<juce::FileChooser> midiChooser;
     FilterlaborProcessor::MidiFugueInfo midiInfo;
-    juce::String midiMessage;                   // was beim Laden erkannt wurde, oder warum es nicht ging
+    juce::String midiMessage;                   // What was detected at the store, or why it did not work
     bool midiMessageBad = false;
-    int midiMessageTicks = 0;                   // so lange steht die Meldung anstelle des laufenden Tons
+    int midiMessageTicks = 0;                   // as long as the message is in place of the current tone
     void loadMidi (const juce::File&);
     void refreshMidiInfo (bool force = false);
     juce::Rectangle<int> fatMeterArea, outMeterArea;
@@ -564,8 +579,8 @@ private:
     ParamBar *droneDensity, *droneChange;
     bool ensembleShown = false;
     ParamBar *droneSmooth, *droneAir;
-    ParamBar *droneAirLines, *droneThin, *droneDetune, *droneFade;      // Glanz, Entflechten, Verstimmung, Schwinden
-    float thinShown = 0.0f;                                             // Entflechten: zuletzt gezeigte groesste Absenkung in dB
+    ParamBar *droneAirLines, *droneThin, *droneDetune, *droneFade;      // Sparkle, Unmask, upsetting, Fade
+    float thinShown = 0.0f;                                             // Unmask: last shown largest decrease in dB
     ChoiceDrop *droneMood, *droneFugue;
     ParamBar *droneMove, *droneTempo, *droneBeat, *droneDrift, *droneFilterMove, *droneWidth, *droneNoise, *droneNoiseColor, *droneLevel;
     ParamBar *droneFugueCycle, *droneBinaural, *droneBinauralLevel;

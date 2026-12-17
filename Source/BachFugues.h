@@ -4,23 +4,17 @@
 #include <cstdint>
 
 /**
-    Themen aus Fugen von J. S. Bach fuer den Drone-Generator. Reines C++ ohne JUCE.
-
-    Melodie: das Fugenthema, Ton fuer Ton in Halbtoenen ueber dem Grundton der Tonart und mit
-    Laenge in Einheiten des kuerzesten Notenwerts. Die Themen sind gegen Notentext geprueft
-    (Notenbeispiele der Wikipedia, BWV 565 gegen die Ausgabe des Mutopia-Projekts). Pausen sind
-    dem Ton davor zugeschlagen, der Schlusston ist etwas verlaengert, damit die Schleife atmet.
-
-    Akkorde: eine Fuge hat keine Akkordfolge, die Harmonik entsteht dort aus den Stimmen. Die
-    Folgen hier sind eine eigene, schlichte Harmonisierung der Themen (Stufen, die das Thema
-    nahelegt), keine Abschrift von Bachs Satz.
+    Bach fugue subjects for the drone generator. Pitches are semitone offsets from the tonic and durations use
+    the shortest note as one unit. Checked against Wikipedia score excerpts and the Mutopia edition for BWV
+    565. Rests extend the previous note and the final note is lengthened for looping. The chord sequences are
+    original simplified harmonisations of the subjects, not transcriptions of Bach’s counterpoint.
 */
 namespace bach
 {
     enum Quality : uint8_t { Dur, Moll, Vermindert, Dom7, Moll7, Verm7 };
 
     struct Note  { int8_t semitones; uint8_t length; };
-    struct Chord { uint8_t length, root, quality, bass; };          // root und bass als Halbton ueber dem Grundton der Tonart, 0..11
+    struct Chord { uint8_t length, root, quality, bass; };          // root and bass as a semitone above the root of the key, 0..11
 
     struct Fugue
     {
@@ -29,24 +23,24 @@ namespace bach
         int          numNotes;
         const Chord* chords;
         int          numChords;
-        int          total;         // Laenge des Themas in Einheiten
+        int          total;         // Subject length in time units
     };
 
-    // Die Kunst der Fuge, Contrapunctus I (d-Moll), Einheit Achtel
+    // The Art of Fugue, Contrapunctus I in D minor, eighth notes
     inline constexpr Note artOfFugueMelody[] = {
         { 0, 4 }, { 7, 4 }, { 3, 4 }, { 0, 4 }, { -1, 4 }, { 0, 2 }, { 2, 2 }, { 3, 5 }, { 5, 1 }, { 3, 1 }, { 2, 1 }, { 0, 4 } };
     inline constexpr Chord artOfFugueChords[] = {
         { 8, 0, Moll, 0 }, { 4, 0, Moll, 3 }, { 4, 0, Moll, 0 }, { 4, 7, Dur, 7 }, { 2, 0, Moll, 0 }, { 2, 7, Dur, 11 },
         { 4, 0, Moll, 0 }, { 2, 0, Moll, 7 }, { 2, 7, Dom7, 7 }, { 4, 0, Moll, 0 } };
 
-    // Wohltemperiertes Klavier I, Fuge C-Dur BWV 846, Einheit Zweiunddreissigstel
+    // The Well-Tempered Clavier I, C major BWV 846, thirty-second notes
     inline constexpr Note wtcCMajorMelody[] = {
         { 0, 4 }, { 2, 4 }, { 4, 4 }, { 5, 6 }, { 7, 1 }, { 5, 1 }, { 4, 4 }, { 9, 4 }, { 2, 4 }, { 7, 6 }, { 9, 2 }, { 7, 2 }, { 5, 2 }, { 4, 4 } };
     inline constexpr Chord wtcCMajorChords[] = {
         { 8, 0, Dur, 0 }, { 4, 0, Dur, 4 }, { 8, 5, Dur, 5 }, { 4, 0, Dur, 4 }, { 4, 9, Moll, 9 }, { 4, 2, Moll, 5 },
         { 6, 7, Dur, 7 }, { 6, 7, Dom7, 7 }, { 4, 0, Dur, 0 } };
 
-    // Wohltemperiertes Klavier I, Fuge c-Moll BWV 847, Einheit Sechzehntel
+    // The Well-Tempered Clavier I, C minor BWV 847, sixteenth notes
     inline constexpr Note wtcCMinorMelody[] = {
         { 0, 1 }, { -1, 1 }, { 0, 2 }, { -5, 2 }, { -4, 2 }, { 0, 1 }, { -1, 1 }, { 0, 2 }, { 2, 2 },
         { -5, 2 }, { 0, 1 }, { -1, 1 }, { 0, 2 }, { 2, 2 }, { -7, 1 }, { -5, 1 }, { -4, 4 }, { -5, 1 }, { -7, 1 }, { -9, 4 } };
@@ -54,7 +48,7 @@ namespace bach
         { 6, 0, Moll, 0 }, { 4, 5, Moll, 8 }, { 2, 0, Moll, 7 }, { 2, 7, Dur, 7 }, { 4, 0, Moll, 0 }, { 2, 0, Moll, 7 },
         { 2, 7, Dur, 7 }, { 6, 5, Moll, 5 }, { 2, 7, Dom7, 7 }, { 4, 0, Moll, 3 } };
 
-    // Fuge g-Moll BWV 578 ("Kleine"), die ersten drei Takte des Themas, Einheit Sechzehntel
+    // Little Fugue in G minor BWV 578, first three bars, sixteenth notes
     inline constexpr Note littleGMinorMelody[] = {
         { 0, 4 }, { 7, 4 }, { 3, 6 }, { 2, 2 },
         { 0, 2 }, { 3, 2 }, { 2, 2 }, { 0, 2 }, { -1, 2 }, { 2, 2 }, { -5, 4 },
@@ -63,7 +57,7 @@ namespace bach
         { 8, 0, Moll, 0 }, { 6, 0, Moll, 3 }, { 2, 7, Dur, 11 }, { 8, 0, Moll, 0 }, { 8, 7, Dur, 7 },
         { 4, 0, Moll, 0 }, { 4, 7, Dur, 7 }, { 4, 0, Moll, 3 }, { 4, 7, Dur, 7 } };
 
-    // Toccata und Fuge d-Moll BWV 565, Fugenthema, Einheit Sechzehntel
+    // Toccata and Fugue d minor BWV 565, Fugue theme, unit sixteenths
     inline constexpr Note toccataDMinorMelody[] = {
         { 7, 1 }, { 5, 1 }, { 7, 1 }, { 3, 1 }, { 7, 1 }, { 2, 1 }, { 7, 1 },
         { 0, 1 }, { 7, 1 }, { -1, 1 }, { 7, 1 }, { 0, 1 }, { 7, 1 }, { 2, 1 }, { 7, 1 }, { 3, 1 },
@@ -72,7 +66,7 @@ namespace bach
         { 9, 0, Moll, 0 }, { 2, 7, Dur, 7 }, { 2, 0, Moll, 0 }, { 2, 7, Dur, 11 }, { 2, 0, Moll, 3 }, { 2, 0, Moll, 7 },
         { 4, 7, Dom7, 7 }, { 2, 0, Moll, 0 } };
 
-    // Musikalisches Opfer BWV 1079, das koenigliche Thema der Ricercare (c-Moll), Einheit Achtel
+    // A Musical Offering BWV 1079, royal theme in C minor, eighth notes
     inline constexpr Note royalThemeMelody[] = {
         { 0, 4 }, { 3, 4 }, { 7, 4 }, { 8, 4 }, { -1, 6 }, { 7, 2 }, { 6, 4 }, { 5, 4 }, { 4, 4 }, { 3, 6 },
         { 2, 2 }, { 1, 2 }, { 0, 2 }, { -1, 2 }, { -3, 1 }, { -5, 1 }, { 0, 2 }, { 5, 2 }, { 3, 4 }, { 2, 4 }, { 0, 4 } };
@@ -81,7 +75,7 @@ namespace bach
         { 4, 7, Dom7, 2 }, { 4, 0, Dom7, 0 }, { 6, 5, Moll7, 8 }, { 2, 7, Dur, 7 }, { 2, 1, Dur, 5 }, { 2, 0, Moll, 7 },
         { 4, 7, Dur, 7 }, { 2, 0, Moll, 3 }, { 2, 5, Moll, 5 }, { 4, 0, Moll, 7 }, { 4, 7, Dom7, 7 }, { 4, 0, Moll, 0 } };
 
-    // Passacaglia und Fuge c-Moll BWV 582: das Bassthema, dessen erste Haelfte das Fugenthema ist. Einheit Viertel
+    // Passacaglia and Fugue C minor BWV 582: the bass theme, the first half of which is the Fugue theme.
     inline constexpr Note passacagliaMelody[] = {
         { 0, 1 }, { 7, 2 }, { 3, 1 }, { 5, 2 }, { 7, 1 }, { 8, 2 }, { 5, 1 }, { 7, 2 },
         { 2, 1 }, { 3, 2 }, { -1, 1 }, { 0, 2 }, { -7, 1 }, { -5, 3 }, { -12, 2 } };
@@ -110,7 +104,7 @@ namespace bach
         make ("Passacaglia c-Moll, BWV 582",  passacagliaMelody,   passacagliaChords),
     };
 
-    /** Melodie und Akkorde jeder Fuge muessen gleich lang sein. */
+    /** The melody and chords of each fugue must be the same length. */
     constexpr bool consistent() noexcept
     {
         for (const auto& f : fugues)
@@ -125,7 +119,7 @@ namespace bach
     }
     static_assert (consistent(), "Melodie und Akkorde einer Fuge sind unterschiedlich lang");
 
-    /** Auswahl wie im Parameter: 0 = aus, 1..numFugues = Fuge. */
+    /** Parameter order, 0 = off, 1..numFugues = fugue. */
     inline const Fugue* fugue (int choice) noexcept
     {
         return choice >= 1 && choice <= numFugues ? &fugues[choice - 1] : nullptr;
@@ -157,7 +151,7 @@ namespace bach
 
     inline int pitchClass (int semitones) noexcept      { return ((semitones % 12) + 12) % 12; }
 
-    /** Toene des Akkords als Bitmaske der Halbtoene 0..11 ueber dem Grundton der Tonart. */
+    /** Tones of the chord as bit mask of the half-tones 0..11 above the root note of the key. */
     inline unsigned tones (const Chord& c) noexcept
     {
         static constexpr int sets[6][4] = {
@@ -169,14 +163,17 @@ namespace bach
         return mask;
     }
 
-    /** Legt einen Ton (0..11) in die Oktave, die der Mitte der Lage am naechsten ist. */
+    /** Place a tone (0..11) in the octave that is closest to the middle of the layer. */
     inline int place (int pc, int centre) noexcept
     {
         const int d = centre - pc + 6;
         return pc + 12 * (d >= 0 ? d / 12 : -((11 - d) / 12));
     }
 
-    /** Waehlt den Akkordton, der der Lage am naechsten liegt. "avoid" wird nach Moeglichkeit gemieden, "soft" als Erstes aufgegeben. */
+    /**
+        Choose the chord tone that is closest to the position. "avoid" is shunned as possible, "soft" is
+        abandoned first.
+    */
     inline int pick (unsigned all, unsigned avoid, unsigned soft, int centre) noexcept
     {
         unsigned mask = all & ~(avoid | soft);
@@ -201,11 +198,10 @@ namespace bach
     enum Mode { chordsOnly = 0, melodyOnly = 1, both = 2 };
 
     /**
-        Intervalle der fuenf Schichten (Sub, Grund, Mitte, Hoch, Luft) an einer Stelle des Themas.
-
-        Akkorde: Bass in Sub und Grund (Oktave), die drei oberen Schichten nehmen Akkordtoene in ihrer Lage.
-        Melodie: Sub, Grund und Mitte halten die Stimmung als Bordun, Hoch spielt das Thema, Luft die Oktave darueber.
-        Beides:  Bass in Sub und Grund, Mitte und Luft fuellen den Akkord, Hoch spielt das Thema.
+        Intervals of the five layers (sub, ground, middle, high, air) at one point on the theme. Chords: bass
+        in sub and ground (octave), the three upper layers take chord notes in their position. Melody: sub,
+        ground and center hold the mood as Bordun, high plays the theme, air plays the octave over it. Both:
+        bass in sub and ground, middle and air fill the chord, high plays the theme.
     */
     inline std::array<int, 5> voicing (const Fugue& f, double position, int mode, const std::array<int, 5>& mood) noexcept
     {

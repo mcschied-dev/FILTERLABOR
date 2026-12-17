@@ -1,4 +1,5 @@
-// Test des Mischers fuer Fundklaenge, ohne JUCE und ohne Dateien: ein Lader im Test legt kuenstliche Klaenge ab.
+// Test of the mixer for found sounds, without JUCE and without files: a loader in the test discards artificial
+// sounds.
 //   cmake --build build --target found_test && ./build/found_test
 #include "../Source/FoundSounds.h"
 #include <cstdio>
@@ -26,7 +27,7 @@ std::string num (double v, int digits = 2)
 
 double db (double gain)    { return 20.0 * std::log10 (std::max (gain, 1.0e-10)); }
 
-/** Ein Sinus als Fundklang: Laenge in Sekunden, Frequenz, Abtastrate, Topf. */
+/** A sine as a source sound: length in seconds, frequency, sampling rate, category. */
 found::Sample* makeTone (double seconds, double hz, double rate, int category, bool stereo, int token)
 {
     auto* s = new found::Sample();
@@ -52,7 +53,7 @@ struct Rig
             delete mixer.collect (i);
     }
 
-    /** Was der Lader tut: Ausgespieltes loeschen, freie Plaetze fuellen. */
+    /** What the loader does: Fuel out played extinguished, free places. */
     void serve()
     {
         for (int i = 0; i < found::Mixer::numSlots; ++i)
@@ -67,7 +68,7 @@ struct Rig
         }
     }
 
-    /** Rendert und ruft fn (links, rechts, Zeit in Samples) je Sample auf. */
+    /** Renders and calls fn (left, right, time in samples) per sample. */
     void render (double seconds, const std::function<void (float, float, long)>& fn = {})
     {
         const int block = 256;
@@ -107,7 +108,7 @@ struct Rig
 
 int main()
 {
-    // Einzeln beschickter Kanal. Die anderen beiden Regler dürfen ihn nicht verändern.
+    // Individually supplied channel. The other two controls must not change it.
     {
         const auto mask = found::sources (found::hydrophone, found::ice, found::thunder);
         auto measure = [mask] (found::Strip strip, bool curated = true, int category = found::ice)
@@ -149,7 +150,7 @@ int main()
                "Stumm, unkuratierte und vertauschte Quellen bleiben stumm");
     }
 
-    // --- 1. Aus: nichts wird angefasst, nichts wird geladen ---
+    // --- 1. Off: nothing is touched, nothing is loaded ---
     {
         Rig rig;
         rig.make = [] (int token) { return makeTone (30.0, 440.0, 48000.0, 0, false, token); };
@@ -159,7 +160,7 @@ int main()
         check (! touched && rig.made == 0, "aus: der Ausgang bleibt unberuehrt, kein Klang wird vorbereitet");
     }
 
-    // --- 2. An: Klaenge blenden weich ein, kein Sprung, alles endlich, alles wird wieder geloescht ---
+    // --- 2nd An: Sounds blend softly, no jump, everything finally, everything is deleted again ---
     {
         const int before = found::Sample::alive.load();
         {
@@ -174,12 +175,12 @@ int main()
             long nEarly = 0, nLater = 0;
             rig.render (120.0, [&] (float l, float, long t)
             {
-                if (t < 24000)                  { early += (double) l * l; ++nEarly; }      // erste halbe Sekunde
-                else if (t > 480000)            { later += (double) l * l; ++nLater; }      // ab 10 s
+                if (t < 24000)                  { early += (double) l * l; ++nEarly; }      // First half a second
+                else if (t > 480000)            { later += (double) l * l; ++nLater; }      // from 10 s
             });
             early = std::sqrt (early / (double) nEarly);
             later = std::sqrt (later / (double) nLater);
-            // groesster Sprung eines Sinus von 400 Hz mit Amplitude 0,5 je Sample: 0,026. Drei Klaenge zusammen: unter 0,1
+            // Maximum jump of a sine of 400 Hz with amplitude 0.5 per sample: 0.026.
             check (rig.finite && rig.jump < 0.1f && rig.peak < 1.6f,
                    "an, Dichte 1: endlich, groesster Sprung von Sample zu Sample " + num (rig.jump, 4) + ", Spitze " + num (rig.peak));
             check (early < 0.02 && later > 0.1, "weiches Einsetzen: erste halbe Sekunde " + num (db (early), 1) + " dB, spaeter " + num (db (later), 1) + " dB");
@@ -188,7 +189,7 @@ int main()
         check (found::Sample::alive.load() == before, "alle Klaenge wieder geloescht (" + std::to_string (found::Sample::alive.load() - before) + " uebrig)");
     }
 
-    // --- 3. Ausschalten blendet aus, danach exakt still. Wieder an: es geht weiter ---
+    // --- 3. Turn off fades, then exactly silent.
     {
         Rig rig;
         rig.make = [] (int token) { return makeTone (60.0, 300.0, 48000.0, 1, false, token); };
@@ -208,7 +209,8 @@ int main()
                "ausschalten: Sprung beim Ausblenden " + num (fadeJump, 4) + ", danach Spitze " + num (after, 6) + ", nach dem Einschalten wieder " + num (again));
     }
 
-    // --- 4. Topf abwaehlen: laufende Klaenge aus dem Topf blenden aus, neue aus dem Topf kommen nicht ---
+    // --- 4 - De-select category: current sounds from the category fade out, new ones from the category do not come
+    // ---
     {
         Rig rig;
         rig.make = [] (int token) { return makeTone (60.0, 300.0, 48000.0, 3, false, token); };
@@ -218,14 +220,14 @@ int main()
         const int tokenBefore = rig.mixer.tokenNow[0].load() + rig.mixer.tokenNow[1].load() + rig.mixer.tokenNow[2].load();
         rig.params.allowed = 0xfffu & ~(1u << 3);
         rig.jump = 0.0f;
-        rig.render (13.0);                              // laengste Blende 12 s
+        rig.render (13.0);                              // longest diaphragm 12 s
         float after = 0.0f;
         rig.render (5.0, [&] (float l, float r, long) { after = std::max (after, std::max (std::abs (l), std::abs (r))); });
         check (tokenBefore > 0 && after < 1.0e-4f && rig.jump < 0.05f,
                "Topf abgewaehlt: nach hoechstens 13 s still (Spitze " + num (after, 6) + "), ohne Sprung (" + num (rig.jump, 4) + ")");
     }
 
-    // --- 5. Dichte: bei 1 klingt fast immer etwas, bei 0 gibt es lange Pausen ---
+    // --- 5th density: at 1 almost always sounds something, at 0 there are long pauses ---
     {
         auto sounding = [] (float density)
         {
@@ -252,18 +254,18 @@ int main()
                "Dichte: bei 1 klingt in " + num (100.0 * dense, 0) + " % der Zeit etwas, bei 0 in " + num (100.0 * sparse, 0) + " %");
     }
 
-    // --- 6. Tonhoehe bleibt bei anderer Abtastrate erhalten, Pegel folgt dem Regler ---
+    // --- 6.Tone level is maintained at a different sampling rate, level follows the control ---
     {
         auto measure = [] (double sourceRate, double engineRate, float level, double& hz)
         {
             Rig rig (engineRate);
-            // nur der erste Klang toent, alle weiteren sind leer und werden uebersprungen: so ueberlagert sich nichts
+            // only the first sound toent, all others are empty and skipped: so nothing superimposes
             rig.make = [sourceRate] (int token) { return makeTone (token == 1 ? 40.0 : 0.0, 1000.0, sourceRate, 0, true, token); };
             rig.params.on = true;
             rig.params.level = level;
             rig.params.density = 1.0f;
             rig.params.toneHz = 20000.0f;
-            rig.render (14.0);                          // ein Klang ist voll eingeblendet, der zweite setzt erst spaeter ein
+            rig.render (14.0);                          // One sound is fully blended in, the second one only sets in later
             double sum = 0.0;
             long crossings = 0, n = 0;
             float last = 0.0f;
@@ -286,7 +288,7 @@ int main()
         check (std::abs (db (half / full) + 6.02) < 0.1 && std::abs (hzB - hzA) < 1.0, "Pegel halbiert: " + num (db (half / full)) + " dB");
     }
 
-    // --- 7. Farbe: der Tiefpass daempft hohe Toene, tiefe Toene unter 60 Hz nimmt der Hochpass weg ---
+    // --- 7th color: the low pass dampens high tones, low tones below 60 Hz takes away the high pass --
     {
         auto level = [] (double hz, float tone)
         {
@@ -303,12 +305,13 @@ int main()
         };
         const double open = level (4000.0, 20000.0f), dark = level (4000.0, 500.0f);
         const double mid = level (600.0, 20000.0f), low = level (15.0, 20000.0f);
-        // erwartet aus den Filtern erster Ordnung: 4 kHz bei Eckfrequenz 500 Hz rund -18 dB, 15 Hz am Hochpass bei 60 Hz -12,3 dB
+        // expected from the first-order filters: 4 kHz at cut-off frequency 500 Hz around -18 dB, 15 Hz on the high
+        // pass at 60 Hz -12.3 dB
         check (std::abs (db (dark / open) + 18.0) < 1.5 && std::abs (db (low / mid) + 12.3) < 1.0,
                "Farbe 500 Hz daempft 4 kHz um " + num (-db (dark / open), 1) + " dB, der Hochpass daempft 15 Hz um " + num (-db (low / mid), 1) + " dB");
     }
 
-    // --- 8. Leere und sehr kurze Klaenge schaden nicht ---
+    // --- 8. emptiness and very short sounds do not harm ---
     {
         const int before = found::Sample::alive.load();
         {
@@ -322,7 +325,7 @@ int main()
         check (found::Sample::alive.load() == before, "auch davon ist nichts uebrig");
     }
 
-    // --- Review vom 14.12.2026: ein laufender Klang behaelt seine Tonhoehe, wenn die Abtastrate wechselt ---
+    // --- Review of 14.12.2026: a running sound retains its pitch when the sampling rate changes ---
     {
         Rig rig (48000.0);
         rig.make = [] (int token) { return makeTone (110.0, 440.0, 48000.0, 0, false, token); };
@@ -337,9 +340,9 @@ int main()
             rig.render (seconds, [&] (float l, float, long) { if (last <= 0.0f && l > 0.0f) ++crossings; last = l; ++n; });
             return (double) crossings * rig.sampleRate / (double) n;
         };
-        rig.render (14.0);                      // alle Plaetze sind eingeblendet
+        rig.render (14.0);                      // All the places are displayed.
         const double before = pitch (2.0);
-        rig.mixer.prepare (96000.0);            // der Host wechselt die Abtastrate
+        rig.mixer.prepare (96000.0);            // The host changes the sampling rate
         rig.sampleRate = 96000.0;
         const double after = pitch (2.0);
         check (std::abs (before - 440.0) < 1.0 && std::abs (after - 440.0) < 1.0,

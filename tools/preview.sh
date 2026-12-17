@@ -1,24 +1,19 @@
 #!/bin/bash
-# Rendert die Oberflaeche ohne Bildschirm in PNG-Dateien und stellt die Maus nach.
+# Render PNGs and simulate mouse input without a display.
 #
-#   tools/preview.sh               alle Tabs ohne Netz (lab, drone, hall, eq, midi, fx) und die nachgestellte Maus
-#   tools/preview.sh lab           nur der Lab-Tab
-#   tools/preview.sh drone [n]     Drone-Tab mit Preset n (Standard 21, "Klangschalen")
-#   tools/preview.sh ambient [n]   Szene und Galerie mit Preset 190 bis 195, inklusive Offline-Test
-#   tools/preview.sh ensemble [n]  Ensemble und drei Ansichten der Klaenge mit der lokalen Bibliothek (Standard 190)
-#   tools/preview.sh hall [n]      Hall-Tab mit Hall-Preset n (Standard 7, "Kathedrale")
-#   tools/preview.sh eq [n]        EQ-Tab mit vier gestellten Baendern, mit n: der EQ, den das Drone-Preset n mitbringt
-#   tools/preview.sh midi [datei]  Drone-Tab mit einer MIDI-Datei als eigener Fuge (ohne Datei: eine kleine Probe in C-Dur)
-#   tools/preview.sh fx            Lab-Tab der Effekt-Fassung "Filterlabor FX" (ein Saegezahn von 110 Hz als Eingang)
-#   tools/preview.sh klaenge       Tab Klaenge: drueckt "Laden" und holt wirklich Klaenge von freesound.org
-#                                  (braucht Netz und den Schluessel, dauert rund eine Minute, Wegwerf-Ordner)
-#   tools/preview.sh tab <n>       nur den Tab n zeigen (0 Lab bis 4 EQ), ohne etwas zu bedienen, zum Beispiel 3 fuer
-#                                  den Tab Klaenge ohne Netz (liest dann den echten Ordner der Fundklaenge)
-#   tools/preview.sh maus          Mausereignisse fuer Instrument und FX, Ergebnis als OK oder FEHLER
+#   tools/preview.sh renders all offline tabs and runs mouse tests. Use lab, drone [n], ambient [n] or ensemble [n] for
+#   a specific view. Default drone preset is 21. Ambient presets start at 190.
+#   hall [n] selects a reverb preset (default 7). eq [n] loads the EQ for drone preset n. midi [file] uses a MIDI file
+#   or a C major example. fx supplies a 110 Hz sawtooth input.
+#   tools/preview.sh klaenge downloads sounds from freesound.org.
+#                                  Requires network access and an API key. Uses a temporary folder.
+#   tools/preview.sh tab <n> displays tab 0 through 4 without interaction.
+#                                  Tab 3 reads the local sample folder without network access.
+#   tools/preview.sh maus runs the instrument and FX mouse tests.
 #
-# Die Bilder liegen danach in build/preview (anderer Ort: Umgebungsvariable FL_OUT).
-# Andere Fenstergroesse: FL_SIZE=<Breite in Pixeln> davor, zum Beispiel  FL_SIZE=825 tools/preview.sh drone
-# Voraussetzung: bash build.sh ist einmal gelaufen (laedt JUCE und legt build/ an).
+# The images are then in build/preview (other location: environment variable FL_OUT).
+# Run bash build.sh once to fetch JUCE and configure build/. Example size override: FL_SIZE=825 tools/preview.sh
+# drone
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,7 +25,7 @@ fi
 OUT="${FL_OUT:-$PWD/build/preview}"
 mkdir -p "$OUT"
 
-# neu konfigurieren, falls das Ziel in einem aelteren build/ noch fehlt
+# Reconfigure if the target is still missing in an older build/
 if ! cmake --build build --target ui_preview > "$OUT/build.log" 2>&1; then
     cmake -S . -B build >> "$OUT/build.log" 2>&1
     if ! cmake --build build --target ui_preview >> "$OUT/build.log" 2>&1; then

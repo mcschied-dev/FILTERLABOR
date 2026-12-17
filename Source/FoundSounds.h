@@ -7,21 +7,19 @@
 #include <cstdint>
 #include <vector>
 
-/** Fundklaenge: Aufnahmen aus einem lokalen Ordner (geladen von freesound.org oder selbst hineingelegt),
-    die langsam ein- und ausgeblendet unter den Klang gemischt werden.
-
-    Diese Datei ist reines C++ ohne JUCE: die Tabelle der Toepfe und der Mischer fuer den Audio-Thread.
-    Laden, Dekodieren und das Netz liegen in FoundLibrary (mit JUCE). Uebergeben wird ohne Sperre:
-    der Lader legt je Platz einen fertigen Klang ab, der Audio-Thread holt ihn ab und gibt ihn nach dem
-    Spielen zurueck, geloescht wird nur im Lader. */
+/**
+    Found Sounds: Recordings from a local folder (loaded by freesound.org or put in it itself) that are slowly
+    mixed in and out of the sound. This file is pure C++ without JUCE: the table of puffs and mixers for the
+    audio thread. Loading, decoding and networking are in FoundLibrary (with JUCE).
+*/
 namespace found
 {
 struct Category
 {
-    const char* folder;         // Ordnername im Cache
-    const char* query;          // Suchwoerter fuer die Suche
-    const char* label;          // Name in der Oberflaeche (UTF-8)
-    const char* character;      // Klangcharakter (UTF-8)
+    const char* folder;         // Folder name in the cache
+    const char* query;          // Search words for search
+    const char* label;          // Name in the interface (UTF-8)
+    const char* character;      // Sound Character (UTF-8)
 };
 
 inline constexpr int numCategories = 12;
@@ -40,7 +38,7 @@ constexpr unsigned sources (CategoryIndex a, CategoryIndex b, CategoryIndex c)
     return (1u << a) | (1u << b) | (1u << c);
 }
 
-// Bei drei gewählten Quellen behält jede ihren Kanal, auch wenn ein Ordner leer ist.
+// With three selected sources, each keeps its channel even if one folder is empty.
 constexpr unsigned channelMask (unsigned allowed, bool linked, int slot)
 {
     const unsigned mask = allowed & ((1u << numCategories) - 1);
@@ -50,7 +48,8 @@ constexpr unsigned channelMask (unsigned allowed, bool linked, int slot)
     return remaining & (0u - remaining);
 }
 
-// Wo der woertliche Suchbegriff mit freier Lizenz fast nichts findet (gemessen am 13.12.2026), sucht die Tabelle breiter.
+// Where the word search term with free license finds almost nothing (measured on 13.12.2026), the table searches
+// wider.
 inline constexpr Category categories[numCategories] = {
     { "hydrophone",            "hydrophone",            "Hydrophone",            "Mystische Unterwasserwelten" },
     { "geophone",              "geophone",              "Geophone",              "Tiefe organische Schwingungen" },
@@ -66,7 +65,7 @@ inline constexpr Category categories[numCategories] = {
     { "underwater-resonance",  "underwater ambience",   "Underwater resonance",  "Abstrakte organische Texturen" },
 };
 
-/** Ein fertig dekodierter Ausschnitt. Wird im Lader angelegt und geloescht, der Audio-Thread liest nur. */
+/** A completely decoded section is created in the loader and deleted, the audio thread only reads. */
 struct Sample
 {
     Sample()    { alive.fetch_add (1, std::memory_order_relaxed); }
@@ -74,15 +73,15 @@ struct Sample
     Sample (const Sample&) = delete;
     Sample& operator= (const Sample&) = delete;
 
-    std::vector<float> left, right;     // right leer = mono
+    std::vector<float> left, right;     // right empty = mono
     double sampleRate = 48000.0;
     int category = 0;
-    bool curated = false;              // aus der CC0-Auswahl des jeweiligen Ordners
+    bool curated = false;              // from the CC0 selection of the respective folder
     int command = 0;
-    int token = 0;                      // Kennung fuer die Anzeige (welcher Klang laeuft), groesser 0
-    float gain = 1.0f;                  // Pegelausgleich aus dem Lader
+    int token = 0;                      // Identifier for the display (which sound is running), greater than 0
+    float gain = 1.0f;                  // Level compensation from the loader
 
-    inline static std::atomic<int> alive { 0 };     // Zaehler fuer Tests: am Ende muss alles wieder geloescht sein
+    inline static std::atomic<int> alive { 0 };     // Test counter for leaked clips
 };
 
 struct Strip
@@ -93,11 +92,11 @@ struct Strip
 struct MixParams
 {
     bool  on = false;
-    float level = 0.5f;                 // linear
-    float density = 0.6f;               // 0 = selten, lange Pausen. 1 = fast immer drei Klaenge gleichzeitig
-    float toneHz = 8000.0f;             // Tiefpass auf der Summe der Fundklaenge
-    unsigned allowed = 0xfffu;          // Bit je Topf: darf gespielt werden
-    bool linked = false;               // an Drone gekoppelt, nur kuratierte CC0-Aufnahmen
+    float level = 0.5f;                 // Linear gain
+    float density = 0.6f;               // 0 = rare, long pauses. 1 = almost always three sounds at once
+    float toneHz = 8000.0f;             // Low-pass on the sum of found sounds
+    unsigned allowed = 0xfffu;          // Bit per category: may be played
+    bool linked = false;               // coupled to drone, only curated CC0 recordings
     std::array<Strip, 3> strip {};
 };
 
@@ -106,7 +105,7 @@ class Mixer
 public:
     static constexpr int numSlots = 3;
 
-    // 0 = Automatik, -1 = leer, darunter neue Zufallsauswahl, positiv = feste Aufnahme.
+    // 0 = automatic, -1 = empty, including new random selection, positive = fixed recording.
     std::array<std::atomic<int>, numSlots> commands {};
     Mixer() = default;
     ~Mixer()    { releaseAll(); }
@@ -114,7 +113,7 @@ public:
     void prepare (double newRate)
     {
         sr = newRate > 1000.0 ? newRate : 48000.0;
-        gateStep = (float) (1.0 / (3.0 * sr));          // Ein- und Ausschalten blendet ueber 3 s
+        gateStep = (float) (1.0 / (3.0 * sr));          // Fade in or out over three seconds.
         highpass = (float) (1.0 - std::exp (-6.283185307179586 * 60.0 / sr));
         lowState = highState = {};
         slew = (float) (1.0 - std::exp (-1.0 / (0.03 * sr)));
@@ -123,13 +122,13 @@ public:
             auto& s = slots[(size_t) i];
             s.high = s.low = {};
             s.init = true;
-            s.pause = (long) (sr * (0.2 + 2.5 * i));                     // gestaffelt einsetzen
+            s.pause = (long) (sr * (0.2 + 2.5 * i));                     // Staggered use
             if (s.current != nullptr)
-                s.step = s.current->sampleRate / sr;                     // laufender Klang: Tonhoehe bleibt bei neuer Abtastrate
+                s.step = s.current->sampleRate / sr;                     // Preserve pitch across sample rate changes.
         }
     }
 
-    /** Nur aufrufen, wenn weder Audio-Thread noch Lader laufen (Ende der Lebenszeit). */
+    /** Call only after both the audio and loader threads have stopped. */
     void releaseAll()
     {
         for (auto& s : slots)
@@ -141,9 +140,9 @@ public:
         }
     }
 
-    // --- Seite des Laders (ein Thread) ---
+    // --- side of the loader (a thread) ---
 
-    /** Der Platz ist frei und braucht in den naechsten Sekunden einen neuen Klang (nicht frueher, das spart Speicher). */
+    /** Prepare a new sound only when the slot will need it within a few seconds. */
     bool wants (int slot) const noexcept
     {
         const auto& s = slots[(size_t) slot];
@@ -151,22 +150,22 @@ public:
             && s.incoming.load (std::memory_order_acquire) == nullptr;
     }
 
-    /** Legt einen Klang ab. Liefert false, wenn der Platz noch belegt ist (dann bleibt der Klang beim Aufrufer). */
+    /** Return false if the slot is occupied. Ownership then remains with the loader. */
     bool offer (int slot, Sample* sample) noexcept
     {
         Sample* expected = nullptr;
         return slots[(size_t) slot].incoming.compare_exchange_strong (expected, sample, std::memory_order_acq_rel);
     }
 
-    /** Holt einen ausgespielten Klang zum Loeschen ab, oder nullptr. */
+    /** Pick up a played sound for deletion, or nullptr. */
     Sample* collect (int slot) noexcept       { return slots[(size_t) slot].retired.exchange (nullptr, std::memory_order_acq_rel); }
 
-    /** Laeuft der Mischer gerade (an oder noch am Ausblenden)? Nur dann lohnt es sich, Klaenge vorzubereiten. */
+    /** Prepare clips only while the mixer is active or fading out. */
     bool active() const noexcept              { return running.load (std::memory_order_relaxed); }
 
-    // --- Audio-Thread ---
+    // --- Audio thread ---
 
-    /** Mischt die Fundklaenge zu left und right dazu. */
+    /** Mix the found sounds to left and right. */
     void process (float* left, float* right, int numSamples, const MixParams& p,
                   float* sendL = nullptr, float* sendR = nullptr) noexcept
     {
@@ -232,7 +231,7 @@ public:
                     }
                 }
 
-            // Hochpass bei 60 Hz (der Bass gehoert dem Drone), danach die Farbe
+            // High pass at 60 Hz (the bass belongs to the drone), then the color
             for (int c = 0; c < 4; ++c)
             {
                 highState[c] += highpass * (mix[c] - highState[c]);
@@ -256,19 +255,19 @@ public:
             publish (i);
     }
 
-    // --- Anzeige (von der Oberflaeche gelesen) ---
-    std::array<std::atomic<int>, numSlots>   tokenNow {};       // welcher Klang laeuft je Platz, 0 = keiner
+    // --- Display (read from the interface) ---
+    std::array<std::atomic<int>, numSlots>   tokenNow {};       // which sound runs per place, 0 = none
     std::array<std::atomic<float>, numSlots> progressNow {};    // 0..1
-    std::array<std::atomic<float>, numSlots> envelopeNow {};    // Huellkurve 0..1
+    std::array<std::atomic<float>, numSlots> envelopeNow {};    // Enveloping curve 0..1
 
 private:
     struct Slot
     {
-        Sample* current = nullptr;                  // gehoert solange dem Audio-Thread
-        std::atomic<Sample*> incoming { nullptr };  // vom Lader abgelegt
-        std::atomic<Sample*> retired { nullptr };   // ausgespielt, wartet auf den Lader
+        Sample* current = nullptr;                  // As long as it belongs to the audio thread
+        std::atomic<Sample*> incoming { nullptr };  // Deposited from the loader
+        std::atomic<Sample*> retired { nullptr };   // Played, waiting for the loader
         std::atomic<bool> idle { true };
-        std::atomic<bool> soon { true };            // die Pause ist fast vorbei
+        std::atomic<bool> soon { true };            // The break is almost over
 
         double pos = 0.0, step = 1.0, end = 0.0, fade = 1.0;
         float gainL = 0.0f, gainR = 0.0f, envelope = 0.0f;
@@ -298,7 +297,10 @@ private:
         envelopeNow[(size_t) i].store (sounding ? s.envelope : 0.0f, std::memory_order_relaxed);
     }
 
-    /** Einmal je Block: fertige Klaenge zurueckgeben, neue abholen, nicht mehr erlaubte frueh ausblenden. */
+    /**
+        Once per block: return finished sounds, pick up new ones, hide the early ones that are no longer
+        allowed.
+    */
     void startAndStop (Slot& s, const MixParams& p, unsigned mask, int command) noexcept
     {
         const bool fixed = command > 0;
@@ -334,7 +336,7 @@ private:
             {
                 s.current = nullptr;
                 s.finished = false;
-                // Pause bis zum naechsten Klang: bei Dichte 1 rund 1 s, bei Dichte 0 rund anderthalb Minuten
+                // Pause until the next sound: at density 1 about 1 s, at density 0 about one and a half minutes
                 const float d = std::min (1.0f, std::max (0.0f, p.density));
                 const double base = 1.0 + 90.0 * (double) ((1.0f - d) * (1.0f - d));
                 s.pause = s.skipped || fixed ? 0 : (long) (sr * base * (0.5 + (double) random01()));
@@ -354,8 +356,8 @@ private:
             const double length = (double) next->left.size();
             if (length < 64.0 || ! matches (next) || ! permitted (next))
             {
-                s.finished = true;                          // zu kurz oder inzwischen abgewaehlt: gleich zurueckgeben,
-                s.skipped = true;                           // und ohne Pause den naechsten nehmen
+                s.finished = true;                          // too short or now voted out: return immediately,
+                s.skipped = true;                           // and take the next one without a break
                 return;
             }
 
@@ -381,9 +383,9 @@ private:
             s.fade = next->sampleRate * std::min (0.45 * seconds, 5.0 + 7.0 * (double) random01());
             if (fixed) s.fade = next->sampleRate * std::min (0.15, seconds * 0.25);
             const float pan = 1.4f * random01() - 0.7f;
-            const float g = next->gain * (0.63f + 0.37f * random01());      // bis 4 dB leiser, zufaellig
+            const float g = next->gain * (0.63f + 0.37f * random01());      // up to 4 dB quieter, more
             const float angle = 0.7853981634f * (1.0f + pan);
-            // Stereo-Aufnahmen behalten ihr Bild und werden nur leicht zur Seite gewichtet
+            // Preserve the stereo image and apply only mild panning.
             s.gainL = s.stereo ? g * (1.0f - 0.3f * std::max (0.0f, pan))  : g * std::cos (angle);
             s.gainR = s.stereo ? g * (1.0f - 0.3f * std::max (0.0f, -pan)) : g * std::sin (angle);
             s.envelope = 0.0f;

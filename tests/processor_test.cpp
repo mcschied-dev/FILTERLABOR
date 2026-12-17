@@ -1,6 +1,6 @@
-// Test mit dem echten Processor des Plugins, ohne Host und ohne Bildschirm:
-// haengende Noten, geklaute Stimmen, viele MIDI-Ereignisse, Schutz am Ausgang, Hall, Zustand und Presets,
-// Fundklaenge mit eigenem Hall-Anteil, Equalizer, eigene Fuge aus einer MIDI-Datei.
+// Test with the real processor of the plugin, without host and without screen:
+// Hanging notes, stolen voices, many MIDI events, protection at the exit, reverb, condition and presets, found sounds
+// with their own reverb share, equalizer, own fugue from a MIDI file.
 //   cmake --build build --target processor_test && ./build/processor_test_artefacts/Release/processor_test
 #include "PluginProcessor.h"
 #include <cmath>
@@ -36,7 +36,10 @@ struct Rig
 
     float get (const char* id) const    { return proc.apvts.getRawParameterValue (id)->load(); }
 
-    /** Rendert die Dauer in Sekunden, die Ereignisse kommen in den ersten Block. Merkt Spitze, RMS und ob alles endlich war. */
+    /**
+        Renders the duration in seconds, the events come to the first block. Notice top, RMS and whether it
+        was all finite.
+    */
     void render (double seconds, const juce::MidiBuffer& first = {}, int blockOverride = 0)
     {
         const int size = blockOverride > 0 ? blockOverride : blockSize;
@@ -64,7 +67,10 @@ struct Rig
         rms = (float) std::sqrt (sum / (2.0 * blocks * size));
     }
 
-    /** Rendert weiter und liefert, wie lange nach dem ersten Sample noch etwas ueber der Schwelle lag (Sekunden). */
+    /**
+        Renders further and delivers how long after the first sample was still slightly above the threshold
+        (seconds).
+    */
     double soundingSeconds (double seconds, const juce::MidiBuffer& first, float threshold)
     {
         juce::AudioBuffer<float> buffer (2, blockSize);
@@ -84,7 +90,10 @@ struct Rig
         return last / sampleRate;
     }
 
-    /** Wie render, aber mit kurzen Pausen in echter Zeit: die Hintergrund-Threads (Fundklaenge) brauchen sie zum Nachladen. */
+    /**
+        Like render, but with short breaks in real time: the background threads (found sounds) need them for
+        reloading.
+    */
     void renderSlow (double seconds)
     {
         float worst = 0.0f;
@@ -127,7 +136,7 @@ struct Rig
 
 juce::String db (float gain)    { return juce::String (juce::Decibels::gainToDecibels (gain, -200.0f), 1) + " dB"; }
 
-/** Schreibt eine WAV-Datei (16 Bit, mono) mit einem leisen Ton und etwas Rauschen. */
+/** Writes a WAV file (16 bit, mono) with a low tone and some noise. */
 void writeWav (const juce::File& file, double seconds, double hz, float amplitude, int rate = 44100)
 {
     const int n = (int) (seconds * rate);
@@ -151,7 +160,7 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
 
-    // --- 1. Note-Off in jeder Phase der Huellkurve: der Ton muss ausklingen und danach still sein ---
+    // --- 1. note-off in each phase of the envelope: the sound must fade out and then be still ---
     {
         struct Case { const char* name; float attack, decay; double holdSeconds; };
         for (const auto& c : { Case { "im Anstieg", 0.4f, 0.3f, 0.1 }, Case { "im Abfall", 0.003f, 0.8f, 0.2 }, Case { "im Halten", 0.003f, 0.05f, 0.5 } })
@@ -163,14 +172,15 @@ int main()
                 rig.set ("aRelease", 0.2f);
                 rig.render (c.holdSeconds, Rig::on ({ 48, 55 }));
                 const float playing = rig.rms;
-                rig.render (1.5, Rig::off ({ 48, 55 }));       // Ausklang 0,2 s, danach muss Ruhe sein
+                rig.render (1.5, Rig::off ({ 48, 55 }));       // End 0.2 s, then rest must be
                 rig.render (0.5);
                 check (playing > 1.0e-3f && rig.peak < 1.0e-5f && rig.finite,
                        juce::String ("Note-Off ") + c.name + ", Block " + juce::String (block) + ": klingt (" + db (playing) + "), danach still (Spitze " + db (rig.peak) + ")");
             }
     }
 
-    // --- 1b. Dauer des Ausklangs nach fruehem Note-Off: unabhaengig vom Sustain (Fall aus dem Review, vorher 5 ms bis 2,5 s) ---
+    // Duration of ending after early note-off: independent of the sustain (case from the review, previously 5 ms to
+    // 2.5 s) ---
     {
         double shortest = 1.0e9, longest = 0.0;
         juce::String list;
@@ -181,9 +191,9 @@ int main()
             rig.set ("aDecay", 1.0f);
             rig.set ("aSustain", sustain);
             rig.set ("aRelease", 0.25f);
-            rig.set ("envAmount", 0.0f);                       // Filter offen halten, gemessen wird die Amp-Huellkurve
+            rig.set ("envAmount", 0.0f);                       // Keep the filter open, the amp envelope curve is measured
             rig.set ("cutoff", 8000.0f);
-            rig.render (2.0 * 256.0 / 48000.0, Rig::on ({ 57 }));          // 10,7 ms, also noch im Abfall
+            rig.render (2.0 * 256.0 / 48000.0, Rig::on ({ 57 }));          // 10.7 ms, i.e. still in waste
             const double t = rig.soundingSeconds (4.0, Rig::off ({ 57 }), 1.0e-4f);
             shortest = juce::jmin (shortest, t);
             longest = juce::jmax (longest, t);
@@ -193,7 +203,7 @@ int main()
                "Ausklang nach Note-Off bei 10,7 ms, Release 250 ms, je Sustain (" + list + ")");
     }
 
-    // --- 2. Mehr Toene als Stimmen, dazu schnelle Wiederholungen: keine Aussetzer in den Zahlen, am Ende still ---
+    // --- 2. more tones than voices, fast repetitions: no drops in the numbers, at the end still ---
     {
         Rig rig (128);
         rig.set ("aRelease", 0.3f);
@@ -219,7 +229,7 @@ int main()
                "400 Toene auf 8 Stimmen mit Stimmenklau: endlich, Spitze " + db (worst) + ", danach still (" + db (rig.peak) + ")");
     }
 
-    // --- 3. Sehr viele MIDI-Ereignisse in einem Block und ein Block, der groesser ist als angekuendigt ---
+    // Very many MIDI events in a block and a block that is larger than has occurred ---
     {
         Rig rig (256);
         juce::MidiBuffer flood;
@@ -234,7 +244,7 @@ int main()
         check (floodOk && rig.finite && rig.rms > 1.0e-3f, "6000 MIDI-Ereignisse in einem Block und Bloecke mit 4096 statt 256 Samples laufen durch");
     }
 
-    // --- 4. Schutz am Ausgang: alles auf Anschlag bleibt endlich und geht nicht ueber 1,0 ---
+    // --- 4. protection at the exit: everything on stop remains finite and does not go above 1.0 ---
     {
         Rig rig (256);
         rig.set ("gain", 12.0f);
@@ -254,7 +264,7 @@ int main()
         check (quiet.proc.outGuard.load() < 0.5f && quiet.peak < 0.8f, "ein einzelner Ton in Grundeinstellung: der Schutz greift nicht ein (Spitze " + juce::String (quiet.peak, 3) + ")");
     }
 
-    // --- 5. Hall: bei Mix 0 ohne Wirkung, bei Mix ueber 0 klingt er nach und wird dann still ---
+    // --- 5th reverb: with Mix 0 without effect, with Mix over 0 it sounds and then becomes still ---
     {
         Rig dry (256), wet (256);
         wet.set ("revMix", 0.5f);
@@ -278,12 +288,12 @@ int main()
         check (std::isinf (dry.proc.getTailLengthSeconds()), "mit laufendem Drone meldet das Plugin einen Ausklang ohne Ende");
     }
 
-    // --- 5b. Wie laut ist der Nachhall wirklich? Ein Ton von 1 s, danach der Pegel in Abschnitten von 0,5 s ---
+    // --- 5b. How loud is the reverberation really? A tone of 1 s, then the level in sections of 0.5 s ---
     {
         for (float mix : { 0.0f, 0.35f, 1.0f })
         {
             Rig rig (256);
-            rig.proc.applyReverbPreset (7);                    // Kathedrale, 9 s
+            rig.proc.applyReverbPreset (7);                    // Cathedral, 9 s
             rig.set ("revMix", mix);
             rig.set ("aRelease", 0.05f);
             rig.render (1.0, Rig::on ({ 57 }));
@@ -302,7 +312,7 @@ int main()
         }
     }
 
-    // --- 6. Latenz und Spektrumspuffer ---
+    // --- 6 latency and spectrum buffer ---
     {
         Rig rig (256);
         check (rig.proc.getLatencySamples() == 2, "gemeldete Latenz: " + juce::String (rig.proc.getLatencySamples()) + " Samples");
@@ -314,10 +324,10 @@ int main()
                "Spektrumspuffer: " + juce::String (got) + " Samples abgeholt (voll waere " + juce::String (FilterlaborProcessor::scopeSize) + "), danach leer");
     }
 
-    // --- 7. Zustand: sichern, in einer neuen Instanz laden, alle Parameter gleich ---
+    // --- 7th state: secure, load in a new instance, all parameters equal ---
     {
         Rig a (256);
-        a.proc.applyDronePreset (22, true);                    // eines der neuen Presets am Ende der Tabelle
+        a.proc.applyDronePreset (22, true);                    // one of the new presets at the end of the table
         a.set ("cutoff", 2345.0f);
         a.set ("revDecay", 12.5f);
         a.set ("droneSrc3", 4.0f);
@@ -341,7 +351,7 @@ int main()
         check (b.proc.dronePresetChoice() == 22 && b.proc.dronePresetName().startsWith (a.proc.dronePresetName().upToFirstOccurrenceOf (" *", false, false)) && b.proc.dronePresetChanged(),
                "Preset-Auswahl ueberlebt das Laden: \"" + b.proc.dronePresetName() + "\", als geaendert erkannt");
 
-        // Der Name geht vor der Nummer: ein Zustand mit veralteter Nummer findet sein Preset trotzdem
+        // The name goes before the number: a state with an outdated number finds its preset anyway
         const auto names = FilterlaborProcessor::dronePresetNames();
         a.proc.applyDronePreset (16, false);
         const auto wanted = names[16];
@@ -351,7 +361,7 @@ int main()
         check (a.proc.dronePresetChoice() == 3, "unbekannter Name: es gilt die gespeicherte Nummer");
     }
 
-    // --- 8. Jedes Werkspreset laesst sich laden und klingt, die Hall-Presets werden wiedererkannt ---
+    // Each factory preset loads and sounds, the reverb presets are recognized ---
     {
         const auto names = FilterlaborProcessor::dronePresetNames();
         int silent = 0, broken = 0, guarded = 0;
@@ -378,10 +388,10 @@ int main()
             if (rig.proc.matchingReverbPreset() != choice)
                 ++wrong;
         }
-        rig.set ("revSize", 0.77f);                          // ein Wert, den kein Preset hat
+        rig.set ("revSize", 0.77f);                          // A value that no preset has
         check (wrong == 0 && rig.proc.matchingReverbPreset() == -1, juce::String (halls.size()) + " Hall-Presets werden nach dem Laden wiedererkannt, nach dem Verstellen keines");
 
-        // EQ-Presets: wiedererkannt wie beim Hall, der Schalter "EQ an" gehoert nicht dazu
+        // EQ presets: recognized as in the reverb, the switch "EQ on" is not one of them
         const auto eqs = FilterlaborProcessor::eqPresetNames();
         int eqWrong = 0;
         rig.set ("eqOn", 1.0f);
@@ -391,11 +401,12 @@ int main()
             if (rig.proc.matchingEqPreset() != choice || rig.get ("eqOn") < 0.5f)
                 ++eqWrong;
         }
-        rig.set ("eq2Freq", 777.0f);                         // ein Wert, den kein Preset hat
+        rig.set ("eq2Freq", 777.0f);                         // A value that no preset has
         check (eqWrong == 0 && eqs.size() == eqPresets::count + 1 && rig.proc.matchingEqPreset() == -1,
                juce::String (eqs.size()) + " EQ-Presets werden nach dem Laden wiedererkannt, nach dem Verstellen keines");
 
-        // jedes Werkspreset bringt seinen EQ mit: mit Kurve an, ohne Kurve aus und die Baender in Grundeinstellung
+        // Each factory preset brings its EQ with it: with curve attached, without curve off and the bands in basic
+        // setting
         int eqMismatch = 0, withEq = 0;
         for (int choice = 1; choice <= dronePresets::count; ++choice)
         {
@@ -412,7 +423,7 @@ int main()
         rig.proc.applyDronePreset (0, false);
         check (rig.get ("eqOn") < 0.5f && rig.proc.matchingEqPreset() == 0, "die Grundeinstellung des Drones stellt auch den EQ zurueck");
 
-        // eigene Presets sichern den EQ mit, eine aeltere Datei ohne EQ laedt mit EQ aus
+        // own presets save the EQ, an older file without EQ loads with EQ
         const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_test_eqpresets");
         folder.deleteRecursively();
         FilterlaborProcessor::setUserDronePresetFolder (folder);
@@ -436,7 +447,7 @@ int main()
                    "eigenes Preset: der EQ wird mitgesichert und in einer zweiten Instanz geladen, ein verstellter EQ setzt den Stern (Gain "
                        + juce::String (v.get ("eq2Gain"), 2) + " dB, High Cut " + juce::String (v.get ("eq4Freq"), 0) + " Hz)");
 
-            // dieselbe Datei ohne die Zeilen des EQ: so sehen Presets aus der Zeit davor aus
+            // same file without the lines of the EQ: this is how presets from before
             auto xml = juce::parseXML (folder.getChildFile ("EQ-Probe.xml"));
             int removed = 0;
             if (xml != nullptr)
@@ -481,7 +492,7 @@ int main()
         FilterlaborProcessor::setUserDronePresetFolder ({});
     }
 
-    // --- 9. Fundklaenge aus einem Wegwerf-Ordner (ohne Netz): spielen, Toepfe abwaehlen, ausschalten, aufraeumen ---
+    // Found sounds from a disposable folder (without net): play, delete, turn off, clean up ---
     {
         const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_found_test");
         temp.deleteRecursively();
@@ -493,7 +504,7 @@ int main()
             empty.renderSlow (3.0);
             check (empty.finite && empty.peak == 0.0f && empty.proc.foundLibrary.totalCount() == 0, "Fundklaenge an, Ordner leer: still, kein Absturz");
 
-            // sehr leise Aufnahmen (Amplitude 0,004): der Pegelausgleich muss sie anheben
+            // very quiet recordings (amplitude 0.004): the level balance must raise them
             for (int i = 0; i < 3; ++i)
                 writeWav (FoundLibrary::categoryFolder (0).getChildFile ("wasser" + juce::String (i) + ".wav"), 26.0, 300.0 + 40.0 * i, 0.004f);
             for (int i = 0; i < 2; ++i)
@@ -504,7 +515,7 @@ int main()
             Rig rig (256);
             rig.set ("foundOn", 1.0f);
             rig.set ("foundDensity", 1.0f);
-            rig.set ("foundReverb", 0.0f);                      // erst ohne Hall-Anteil: dann ist nach dem Ausblenden exakt Stille
+            rig.set ("foundReverb", 0.0f);                      // only without a reverb component: then, after fading out, there is exactly silence
             rig.renderSlow (22.0);
             const float playing = rig.rms;
             int token = 0;
@@ -538,14 +549,14 @@ int main()
             rig.renderSlow (1.0);
             check (rig.peak == 0.0f, "Fundklaenge aus: nach dem Ausblenden exakt still");
 
-            // Hall-Anteil der Fundklaenge: der Hall-Mix des Klangs steht auf Aus, trotzdem klingen sie nach
+            // reverb share of the Found Sounds: the reverb mix of the sound is on off, yet they sound like
             rig.set ("foundReverb", 0.6f);
             rig.set ("revDecay", 2.0f);
             rig.set ("foundOn", 1.0f);
             rig.renderSlow (16.0);
             const float withHall = rig.rms, hallLevel = rig.proc.reverbLevel.load();
             rig.set ("foundOn", 0.0f);
-            rig.renderSlow (3.25);                              // das Ausblenden dauert 3 s
+            rig.renderSlow (3.25);                              // Hide takes 3 seconds
             rig.render (0.5);
             const float hallTail = rig.rms;
             rig.render (25.0);
@@ -613,7 +624,8 @@ int main()
         FoundLibrary::setFolder ({});
     }
 
-    // --- 10. Nur auf Wunsch (FL_FREESOUND=1), braucht Netz und den Schluessel: echte Suche und Download in einen Wegwerf-Ordner ---
+    // --- Only on request (FL_FREESOUND=1), needs network and the lock: real search and download in a disposable
+    // folder ---
     if (std::getenv ("FL_FREESOUND") != nullptr)
     {
         const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_freesound_test");
@@ -665,7 +677,7 @@ int main()
                 }
             check (rig.finite && rig.rms > 0.002f && rig.peak < 0.9f && attributed, "die geladenen Klaenge spielen (" + db (rig.rms) + "): " + names);
 
-            // falscher Schluessel: klare Meldung, nichts wird geladen
+            // false lock: clear message, nothing is loaded
             const auto badKey = temp.getChildFile ("falsch.key");
             badKey.replaceWithText ("0000000000000000000000000000000000000000");
             FoundLibrary::setKeyFile (badKey);
@@ -682,7 +694,7 @@ int main()
         FoundLibrary::setFolder ({});
     }
 
-    // --- 11. Equalizer: aus heisst aus, an formt den Klang, jede Art bleibt endlich ---
+    // --- 11.Equalizer: off means off, an forms the sound, every kind remains finite ---
     {
         Rig plain (256), again (256), unused (256), cut (256), boost (256);
         for (auto* rig : { &unused, &cut })
@@ -691,18 +703,18 @@ int main()
             rig->set ("eq1Freq", 150.0f);
         }
         cut.set ("eqOn", 1.0f);
-        boost.set ("eq2Type", 3.0f);            // Bell auf dem Grundton von A3
+        boost.set ("eq2Type", 3.0f);            // Bell on the root of A3
         boost.set ("eq2Freq", 220.0f);
         boost.set ("eq2Gain", 12.0f);
         boost.set ("eqOn", 1.0f);
         for (auto* rig : { &plain, &again, &unused, &cut, &boost })
         {
-            // Ein Oszillator verhindert zufällige Schwebungen zwischen den Vergleichsläufen.
+            // An oscillator prevents random beats between the comparison runs.
             rig->set ("oscMix", 0.0f);
-            rig->set ("gain", -12.0f);          // Abstand zum Schutz am Ausgang
+            rig->set ("gain", -12.0f);          // Distance from exit protection
             rig->render (1.0, Rig::on ({ 57 }));
         }
-        // zwei Laeufe sind nicht bitgleich (die Oszillatoren starten mit zufaelliger Phase): verglichen wird mit dieser Streuung
+        // two runs differ (the oscillators start with the same phase): compared to this scatter
         const auto deltaDb = [] (float a, float b) { return std::abs (juce::Decibels::gainToDecibels (a) - juce::Decibels::gainToDecibels (b)); };
         check (deltaDb (unused.rms, plain.rms) < 0.5f,
                "EQ aus: verstellte Baender aendern nichts (" + db (unused.rms) + " gegen " + db (plain.rms) + ", zwei gleiche Laeufe liegen "
@@ -710,7 +722,7 @@ int main()
         check (cut.rms < 0.8f * plain.rms && cut.finite, "EQ an, High Cut bei 150 Hz: der Ton wird leiser (" + db (plain.rms) + " auf " + db (cut.rms) + ")");
         check (boost.rms > 1.3f * plain.rms && boost.finite, "EQ an, Bell +12 dB auf dem Grundton: der Ton wird lauter (" + db (plain.rms) + " auf " + db (boost.rms) + ")");
 
-        // alle Arten in allen Baendern im laufenden Klang durchschalten, dazu die Regler auf Anschlag
+        // All kinds in all bands in the running sound through, plus the controls to stop
         float worst = 0.0f;
         for (int type = 0; type < 8; ++type)
             for (int band = 1; band <= 4; ++band)
@@ -731,14 +743,14 @@ int main()
                "32 Wechsel von Art und Reglern im laufenden Ton: endlich, Spitze " + db (worst) + ", nach dem Ton exakt still");
     }
 
-    // --- 12. Eigene Fuge aus einer MIDI-Datei: lesen, spielen, im Zustand behalten, Fehler melden ---
+    // Own fugue from a MIDI file: read, play, keep in condition, report errors ---
     {
         const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_midi_test");
         temp.deleteRecursively();
         temp.createDirectory();
         const int aliveBefore = bach::UserFugue::alive.load();
         {
-            // d-Moll bei Tempo 90: Melodie in Vierteln, darunter ein Bass in ganzen Noten
+            // D minor at Tempo 90: melody in quarters, including a bass in whole notes
             const auto file = temp.getChildFile ("Mein Thema.mid");
             {
                 juce::MidiMessageSequence track;
@@ -755,7 +767,7 @@ int main()
                     track.addEvent (juce::MidiMessage::noteOn (2, bass[i], 0.8f), 1920.0 * i);
                     track.addEvent (juce::MidiMessage::noteOff (2, bass[i]), 1920.0 * (i + 1) - 10.0);
                 }
-                track.addEvent (juce::MidiMessage::noteOn (10, 36, 0.8f), 0.0);         // Schlagzeug zaehlt nicht
+                track.addEvent (juce::MidiMessage::noteOn (10, 36, 0.8f), 0.0);         // Drums do not count
                 track.addEvent (juce::MidiMessage::noteOff (10, 36), 100.0);
                 track.updateMatchedPairs();
                 juce::MidiFile midi;
@@ -781,7 +793,7 @@ int main()
             check (a.finite && a.rms > 0.001f && noteA >= 5 && noteA <= 9,
                    "der Drone spielt sie: nach 5 s von 10,67 s laeuft Ton " + juce::String (noteA) + " von 16 (" + db (a.rms) + ")");
 
-            // im Zustand stehen die Noten selbst: die Datei darf danach fehlen
+            // in the state, the notes themselves are: the file may then be missing
             juce::MemoryBlock state;
             a.proc.getStateInformation (state);
             file.deleteFile();
@@ -794,7 +806,7 @@ int main()
                        && (int) b.get ("droneFugue") == bach::userChoice && noteB == noteA && b.rms > 0.001f,
                    "zweite Instanz aus dem Zustand, Datei geloescht: \"" + restored.name + "\" in " + restored.key + " spielt weiter (Ton " + juce::String (noteB) + ")");
 
-            // Fehler: die bisherige Fuge bleibt, die Meldung nennt den Grund
+            // Error: the previous fugue remains, the message gives the reason
             const auto broken = temp.getChildFile ("kaputt.mid");
             broken.replaceWithText ("das ist keine MIDI-Datei");
             juce::String why;
@@ -817,7 +829,7 @@ int main()
                        && a.proc.midiFugueInfo().notes == 16,
                    "unlesbare, fehlende und leere Datei werden abgelehnt (\"" + why + "\", \"" + whyEmpty + "\"), die bisherige Fuge bleibt");
 
-            // gewaehlt, aber nichts geladen: der Drone haelt die Stimmung
+            // chosen, but nothing loaded: the drone keeps the mood
             Rig c (256);
             c.set ("droneFugue", (float) bach::userChoice);
             c.set ("droneOn", 1.0f);
@@ -829,7 +841,7 @@ int main()
         temp.deleteRecursively();
     }
 
-    // --- 13. Effekt-Fassung: fremdes Audio laeuft durch Filter, Fett-Stufe, Hall und EQ ---
+    // --- 13th effect version: external audio runs through filter, Fat stage, reverb and EQ ---
     {
         std::printf ("\nEffekt-Fassung\n");
         const double rate = 48000.0;
@@ -841,7 +853,7 @@ int main()
                 proc.prepareToPlay (48000.0, block);
             }
             void set (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); }
-            /** Schickt input (Sample, Kanal) hinein und sammelt den linken und rechten Ausgang. */
+            /** Send input (sample, channel) and collect the left and right outputs. */
             void run (double seconds, const std::function<float (long, int)>& input, int blockOverride = 0)
             {
                 const int n = blockOverride > 0 ? blockOverride : size;
@@ -882,7 +894,7 @@ int main()
             check (fx.proc.apvts.getRawParameterValue ("gain")->load() == 0.0f && inst.proc.apvts.getRawParameterValue ("gain")->load() == -6.0f
                    && fx.proc.apvts.getRawParameterValue ("inputOn")->load() > 0.5f, "Grundeinstellung des Effekts: Eingang an, Gain 0 dB");
 
-            // das Instrument beachtet nicht, was im Puffer steht
+            // the instrument does not pay attention to what is in the buffer
             inst.run (0.5, sine (220.0, 0.5));
             check (inst.rms (0.0, 0.5) == 0.0, "Instrument: ein Signal im Puffer wird nicht durchgereicht");
         }
@@ -895,7 +907,7 @@ int main()
             check (std::abs (fx.proc.inPeak.load() - 0.25f) < 0.01f, "Anzeige der Spitze am Eingang: " + juce::String (fx.proc.inPeak.load(), 3));
 
             fx.set ("cutoff", 200.0f);
-            fx.run (1.0, sine (220.0, 0.25));       // Cutoff einschwingen lassen
+            fx.run (1.0, sine (220.0, 0.25));       // Letting cutoff set in
             const size_t from = fx.left.size();
             fx.run (1.0, sine (2000.0, 0.25));
             double s = 0; for (size_t i = from + 24000; i < fx.left.size(); ++i) s += (double) fx.left[i] * fx.left[i];
@@ -903,7 +915,7 @@ int main()
             check (cut < -50.0, "Cutoff 200 Hz: ein Ton von 2 kHz kommt mit " + juce::String (cut, 1) + " dB heraus");
         }
         {
-            // Laufzeit: ein Knack hinein, wo kommt er heraus?
+            // Duration: a crack in, where does it come out?
             Fx fx (true);
             neutral (fx);
             fx.run (0.2, [] (long n, int) { return n == 4800 ? 0.5f : 0.0f; });
@@ -922,7 +934,7 @@ int main()
             check (fx.rms (1.5, 2.0) > 0.2, "Eingang wieder an: das Signal kommt (" + juce::String (dbOf (fx.rms (1.5, 2.0)), 1) + " dB)");
         }
         {
-            // Hall auf dem Eingang: nach dem Ende des Tons klingt er nach
+            // reverb on the input: after the end of the sound it sounds like
             Fx fx (true);
             neutral (fx);
             fx.set ("revMix", 0.4f); fx.set ("revDecay", 4.0f);
@@ -931,7 +943,8 @@ int main()
             check (fx.rms (1.5, 2.0) > 1.0e-4, "Hall-Mix 40 %: eine halbe Sekunde nach dem Ton klingt der Hall mit " + juce::String (dbOf (fx.rms (1.5, 2.0)), 1) + " dB");
         }
         {
-            // Drive und lauter Eingang: die Stufen der Schaltung zeigen Saettigung, alles bleibt endlich und unter 1,0
+            // Drive and loud input: the stages of the circuit show saturation, everything remains finite and below
+            // 1.0
             Fx fx (true);
             neutral (fx);
             fx.set ("drive", 24.0f); fx.set ("resonance", 0.9f); fx.set ("cutoff", 800.0f); fx.set ("inputLevel", 24.0f); fx.set ("lfoDepth", 4.0f); fx.set ("lfoRate", 9.0f);
@@ -944,7 +957,7 @@ int main()
                    "alles auf Anschlag, Bloecke von 1024 statt 256, dazu ungueltige Werte am Eingang: endlich, Spitze " + juce::String (peak, 3) + ", Saettigung Stufe 1 " + juce::String (fx.proc.stageSat[0].load(), 2));
         }
         {
-            // Zustand zwischen Instrument und Effekt austauschbar
+            // Condition Between Instrument and Effect Interchangeable
             Fx inst (false), fx (true);
             inst.set ("cutoff", 432.0f); inst.set ("inputLevel", -7.0f); inst.set ("droneMove", 0.33f);
             juce::MemoryBlock state; inst.proc.getStateInformation (state);
@@ -954,13 +967,14 @@ int main()
         }
     }
 
-    // --- 14. Befunde aus dem Review vom 14.12.2026: Bypass, Reset, Block ohne Samples, erster Block, Filter-Huellkurve ---
+    // --- 14 findings from the review of 14.12.2026: bypass, reset, block without samples, first block, filter
+    // envelope curve ---
     {
         std::printf ("\nBypass, Reset und erster Block (Review vom 14.12.2026)\n");
         const double rate = 48000.0;
         auto dbOf = [] (double v) { return juce::Decibels::gainToDecibels (v, -200.0); };
 
-        // rendert Bloecke und sammelt links, wahlweise ueber processBlockBypassed
+        // renders blocks and collects links, optionally via processBlockBypassed
         auto run = [] (FilterlaborProcessor& proc, int block, int blocks, bool bypassed, const juce::MidiBuffer& first,
                        std::vector<float>& left, const std::function<float (long, int)>& input = {}, long* position = nullptr)
         {
@@ -995,7 +1009,7 @@ int main()
             return p;
         };
 
-        // Note-off waehrend des Bypass: danach darf nichts haengen
+        // Note-off during the bypass: after that, nothing must hang
         for (double sr : { 44100.0, 48000.0, 96000.0 })
         {
             Rig rig (256, sr);
@@ -1014,7 +1028,7 @@ int main()
                    + ", groesster Schritt beim Umschalten " + juce::String (stepOf (joined, 1, joined.size()), 4) + " gegen " + juce::String (toneStep, 4) + " im Ton)");
         }
 
-        // reset() beendet gehaltene Toene, ein Note-off in einem Block ohne Samples kommt an
+        // reset() stopped tones, a note-off in a block without samples arrives
         {
             Rig rig;
             std::vector<float> tone, after;
@@ -1038,14 +1052,15 @@ int main()
             late.render (0.4, Rig::on ({ 57 }));
             juce::AudioBuffer<float> buffer (2, 256);
             juce::MidiBuffer beyond;
-            beyond.addEvent (juce::MidiMessage::noteOff (1, 57), 300);          // hinter dem Ende des Blocks
+            beyond.addEvent (juce::MidiMessage::noteOff (1, 57), 300);          // behind the end of the block
             buffer.clear();
             late.proc.processBlock (buffer, beyond);
             const double lateTail = late.soundingSeconds (2.0, {}, 1.0e-4f);
             check (lateTail > 0.15 && lateTail < 0.35, "Note-off hinter dem Blockende geht nicht verloren (Ausklang " + juce::String (lateTail * 1000.0, 0) + " ms)");
         }
 
-        // Dauer des ersten Blocks mit 6000 MIDI-Ereignissen (vorher 16 bis 17 ms, verfuegbar sind bei 256 Samples 5,33 ms)
+        // Duration of the first block with 6000 MIDI events (previously 16 to 17 ms, available at 256 samples are
+        // 5.33 ms)
         {
             Rig rig;
             juce::MidiBuffer flood;
@@ -1062,7 +1077,7 @@ int main()
             check (ms < 5.0, "6000 MIDI-Ereignisse in einem Block von 256 Samples: " + juce::String (ms, 2) + " ms (verfuegbar 5,33 ms)");
         }
 
-        // Effekt: der erste Anschlag einer Aufnahme ist so laut wie derselbe nach einer Sekunde Vorlauf
+        // Effect: the first stop of a recording is as loud as the same after one second of advance
         for (int block : { 32, 256, 1024 })
         {
             auto impulseAt = [] (long at) { return [at] (long n, int ch) { return n == at && ch == 0 ? 0.25f : 0.0f; }; };
@@ -1081,7 +1096,7 @@ int main()
                    "Effekt, Block " + juce::String (block) + ": Impuls im ersten Block " + juce::String (dbOf (first) - dbOf (later), 2) + " dB gegen denselben nach 1 s Vorlauf");
         }
 
-        // Effekt mit Hall 100 % und 250 ms Vorverzoegerung: vor der Vorverzoegerung kommt nichts Trockenes durch
+        // Effect with reverb 100% and 250 ms pre-delaying: before the pre-delaying nothing dry comes through
         {
             FilterlaborProcessor fx (true);
             fx.setRateAndBufferSizeDetails (rate, 256);
@@ -1094,7 +1109,7 @@ int main()
                    "Hall 100 %, Vorverzoegerung 250 ms: in den ersten 200 ms Spitze " + juce::String (peakOf (out, 0, 9600), 6) + ", danach der Hall mit " + juce::String (peakOf (out, 12000, out.size()), 3));
         }
 
-        // Effekt im Bypass: der Eingang kommt um die gemeldete Latenz verzoegert heraus, das Umschalten blendet
+        // Effect in the bypass: the input comes out delayed by the reported latency, the switch fades
         {
             FilterlaborProcessor fx (true);
             fx.setRateAndBufferSizeDetails (rate, 256);
@@ -1113,7 +1128,7 @@ int main()
             std::vector<float> all (wet);
             all.insert (all.end(), bypass.begin(), bypass.end());
             all.insert (all.end(), back.begin(), back.end());
-            const float inside = std::max (stepOf (wet, 4096, wet.size()), stepOf (bypass, 2048, bypass.size()));      // der Eingang selbst hat die groesseren Schritte
+            const float inside = std::max (stepOf (wet, 4096, wet.size()), stepOf (bypass, 2048, bypass.size()));      // the input itself has the larger steps
             const float atSwitch = std::max (stepOf (all, wet.size() - 16, wet.size() + 1024), stepOf (all, wet.size() + bypass.size() - 16, wet.size() + bypass.size() + 1024));
             double diffBack = 0.0;
             for (size_t i = back.size() / 2; i < back.size(); ++i)
@@ -1123,7 +1138,7 @@ int main()
                    + "), groesster Schritt beim Umschalten " + juce::String (atSwitch, 4) + " gegen " + juce::String (inside, 4) + " im Signal");
         }
 
-        // Filter-Huellkurve: zwei gleiche Toene mit Pause beginnen gleich dunkel (frueher stand die Huellkurve noch offen)
+        // Filter envelope: two equal notes with pause start equally dark (the envelope was previously still open)
         {
             Rig rig;
             rig.set ("cutoff", 500.0f); rig.set ("resonance", 0.0f); rig.set ("envAmount", 3.0f); rig.set ("keyTrack", 0.0f);
@@ -1131,7 +1146,7 @@ int main()
             rig.set ("osc1Wave", 0.0f); rig.set ("oscMix", 0.0f); rig.set ("subLevel", 0.0f); rig.set ("noiseLevel", 0.0f);
             auto brightness = [&] (const std::vector<float>& v)
             {
-                double diff = 0.0, sum = 0.0;                      // Anteil der Hoehen in den ersten 20 ms
+                double diff = 0.0, sum = 0.0;                      // Percentage of heights in the first 20 ms
                 for (size_t i = 9; i < 969 && i < v.size(); ++i) { diff += (double) (v[i] - v[i - 1]) * (v[i] - v[i - 1]); sum += (double) v[i] * v[i]; }
                 return std::sqrt (diff / (sum + 1.0e-20));
             };
@@ -1140,7 +1155,7 @@ int main()
             {
                 std::vector<float> one, gap, two;
                 run (rig.proc, 256, 190, false, Rig::on ({ 69 }), one);
-                run (rig.proc, 256, 790, false, Rig::off ({ 69 }), gap);          // 4,2 s Pause
+                run (rig.proc, 256, 790, false, Rig::off ({ 69 }), gap);          // 4.2 seconds pause
                 run (rig.proc, 256, 190, false, Rig::on ({ 69 }), two);
                 run (rig.proc, 256, 790, false, Rig::off ({ 69 }), gap);
                 const double a = brightness (one), b = brightness (two);
@@ -1151,7 +1166,7 @@ int main()
                                 + " (groesstes Verhaeltnis in sechs Runden " + juce::String (worst, 2) + ")");
         }
 
-        // gemeldeter Ausklang: als Effekt mit hoher Resonanz ohne Ende, sonst endlich
+        // reported ending: as an effect with high resonance without end, otherwise finally
         {
             FilterlaborProcessor fx (true), inst (false);
             auto set = [] (FilterlaborProcessor& p, const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
@@ -1166,10 +1181,10 @@ int main()
         }
     }
 
-    // 15) Umbauten vom 14.12.2026: Saturation, Entflechten, Verstimmung, Schwinden, Glanz
+    // 15) Renovations of 14.12.2026: Saturation, disentanglement, upsetting, Fade, Sparkle
     {
-        // ein Zustand aus der Zeit davor kennt die fuenf Parameter nicht: sie stehen danach in der Grundstellung,
-        // auch wenn sie vorher verstellt waren (Schwinden und Glanz folgen dann wieder Schwebung und Luft)
+        // a state from the time before does not know the five parameters: they are then in the basic position, even
+        // if they were previously adjusted (dwindling and Sparkle then follow again beat and air)
         Rig a (256);
         a.proc.applyDronePreset (2, true);
         juce::MemoryBlock state;
@@ -1201,7 +1216,7 @@ int main()
                    + ", Entflechten " + juce::String (b.get ("droneThin"), 2) + ", Verstimmung " + juce::String (b.get ("droneDetune"), 2)
                    + ", Schwinden " + juce::String (b.get ("droneFade"), 2) + ", Glanz " + juce::String (b.get ("droneAirLines"), 2) + ")");
 
-        // derselbe Klang: der alte Zustand und der neue ergeben dasselbe Audio
+        // same sound: the old state and the new one make the same audio
         auto take = [] (Rig& rig) {
             std::vector<float> out;
             juce::AudioBuffer<float> buffer (2, 256);
@@ -1245,7 +1260,7 @@ int main()
             check (dest.get ("droneEnsemble") == 0, "Altes Werkspreset schaltet zurück auf Basis");
         }
 
-        // ein Werkspreset stellt die fuenf zurueck, und sie zaehlen zum Stern hinter dem Namen
+        // a factory preset sets the five back, and they count to the star behind the name
         Rig e (256);
         e.proc.applyDronePreset (2, true);
         const bool cleanBefore = ! e.proc.dronePresetChanged();
@@ -1257,7 +1272,7 @@ int main()
                    && e.get ("droneFade") == drone::follows && e.get ("droneAirLines") == drone::follows && e.get ("droneDetune") == 1.0f,
                "Preset: die neuen Regler zaehlen zum Stern, Reset stellt sie zurueck");
 
-        // alles Neue am Anschlag, laufender Drone mit gespielten Toenen: endlich, Spitze hoechstens 1
+        // everything new at the stop, running drone with played notes: finally, top at 1
         Rig f (256);
         f.proc.applyDronePreset (24, true);
         f.set ("saturation", 0.0f); f.set ("resonance", 1.0f); f.set ("drive", 30.0f); f.set ("droneThin", 1.0f); f.set ("droneDetune", 0.0f);
@@ -1269,7 +1284,7 @@ int main()
         check (f.finite && hotPeak <= 1.0f && f.peak <= 1.0f, "Saturation 0 mit Resonance 100 %, Drive 30 dB und allen neuen Reglern am Anschlag: endlich, Spitze "
                                                              + juce::String (hotPeak, 3) + " und " + juce::String (f.peak, 3));
 
-        // gemeldeter Ausklang der Effekt-Fassung: unter rund 78 % Saturation schwingt das Filter nie von selbst
+        // Reported ending of the effect version: below about 78% saturation, the filter never oscillates itself
         FilterlaborProcessor fx (true);
         auto setFx = [&fx] (const char* id, float v) { auto* q = fx.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
         setFx ("resonance", 1.0f);
@@ -1278,8 +1293,8 @@ int main()
         const double bounded = fx.getTailLengthSeconds();
         check (endless && std::isfinite (bounded), "Ausklang als Effekt bei Resonance 100 %: mit Saturation 100 % ohne Ende, mit 50 % " + juce::String (bounded, 1) + " s");
 
-        // Befunde aus der Durchsicht von Codex (docs/codex-umbauten-review-2026-12-14.md)
-        // Ausklang: der Cutoff des Eingangs reicht bis 5 Hz hinunter (Filterbewegung, LFO), gerechnet wurde mit 20 Hz
+        // Findings from the viewing of Codex (docs/codex-converted-review-2026-12-14.md) End: the cutoff of the input
+        // reaches down to 5 Hz (filter movement, LFO), was calculated with 20 Hz
         setFx ("saturation", 0.75f); setFx ("cutoff", 20.0f); setFx ("droneFilterMove", 2.0f);
         const double deep = fx.getTailLengthSeconds();
         setFx ("cutoff", 80.0f); setFx ("droneFilterMove", 0.0f); setFx ("droneWidth", 0.0f); setFx ("lfoDepth", 4.0f);
@@ -1290,8 +1305,8 @@ int main()
                "Ausklang bei tiefem Cutoff (Saturation 75 %, Resonance 100 %): 20 Hz mit 2 Oktaven Filterbewegung " + juce::String (deep, 1)
                    + " s, 80 Hz mit LFO 4 Oktaven " + juce::String (swept, 1) + " s, 80 Hz ohne Bewegung " + juce::String (still, 1) + " s");
 
-        // Stern: bei Schwinden und Glanz zaehlt zuerst der Zustand. Zwei Werte unter null sind beide "folgt",
-        // der Schritt von "folgt" auf 0 % ist immer eine Aenderung (bei Schwinden nur 3 % des Reglerwegs).
+        // Star: at Fade and Sparkle, the state counts first. Two values below zero are both "follow", the step from
+        // "follow" to 0% is always a change (for Fade only 3 % of the control path).
         Rig g (256);
         g.proc.applyDronePreset (2, true);
         g.set ("droneFade", -0.05f); g.set ("droneAirLines", -0.02f);
@@ -1302,7 +1317,7 @@ int main()
         const bool linesStar = g.proc.dronePresetChanged();
         check (stillFollows && fadeStar && linesStar, "Stern: \"folgt\" bleibt \"folgt\" (kein Stern), der Wechsel auf 0 % setzt ihn bei Schwinden und bei Glanz");
 
-        // der Host liest "follows ..." statt einer negativen Zahl
+        // the host reads "follows..." instead of a negative number
         auto* fadeParam = g.proc.apvts.getParameter ("droneFade");
         auto* linesParam = g.proc.apvts.getParameter ("droneAirLines");
         const auto textFollow = fadeParam->getText (0.0f, 32), textValue = fadeParam->getText (fadeParam->convertTo0to1 (1.5f), 32);

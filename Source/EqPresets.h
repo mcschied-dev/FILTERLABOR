@@ -2,17 +2,17 @@
 #include "Equalizer.h"
 
 /**
-    Presets fuer den Equalizer. Reines C++ ohne JUCE (siehe tests/eq_test.cpp und tests/preset_test.cpp).
-    Ein EQ-Preset stellt Art, Frequenz, Gain und Q der vier Baender, nicht den Schalter "EQ an".
-    Die Kurven sind gerechnet und an den gemessenen Spektren der Drone-Presets ausgerichtet, nicht nach Gehoer abgestimmt.
-    Sie verschieben die Klangbalance. Gegen Rauheit helfen sie nicht (gemessen: meist unter 1 Punkt Aenderung).
+    Presets for the equalizer. Pure C++ without JUCE (see tests/eq_test.cpp and tests/preset_test.cpp). An EQ
+    preset sets type, frequency, gain and Q of the four bands, not the switch "EQ". The curves are calculated
+    and aligned with the measured spectra of the drone presets, not tuned by ear. They shift the sound
+    balance. They do not help against roughness (measured: usually under 1 point change).
 */
 struct EqPreset
 {
     const char* name;                           // UTF-8
     EqBand bands[Equalizer::numBands];
 
-    /** Ruft fn (Parameter-ID, Wert) fuer jeden Parameter auf, den das Preset stellt. */
+    /** Calls fn (parameter ID, value) for each parameter that the preset sets. */
     template <typename Function>
     void forEach (Function&& fn) const
     {
@@ -42,17 +42,17 @@ namespace eqPresets
     enum { Aus = Equalizer::off, LowCut = Equalizer::lowCut, LowShelf = Equalizer::lowShelf, Bell = Equalizer::bell,
            Notch = Equalizer::notch, BandPass = Equalizer::bandPass, HighShelf = Equalizer::highShelf, HighCut = Equalizer::highCut };
 
-    /** Die Standardwerte der Regler (Eintrag "Grundeinstellung"): vier Baender bei 0 dB, also ohne Wirkung. */
+    /** The default values of the controls (entry "basic setting"): four bands at 0 dB, i.e. without effect. */
     inline constexpr EqPreset standard { "Grundeinstellung",
         { { LowShelf, 120.0f, 0.0f, 0.71f }, { Bell, 500.0f, 0.0f, 1.0f }, { Bell, 3000.0f, 0.0f, 1.0f }, { HighShelf, 8000.0f, 0.0f, 0.71f } } };
 
     inline constexpr int count = 11;
 
-    // Je Band: Art, Frequenz in Hz, Gain in dB (nur bei Shelf und Bell), Q. Neue Presets immer hinten anhaengen.
-    // Jede Kurve tut genau eine Sache und bleibt sanft (hoechstens 3 dB, ausser "Sub zurueck" und der Effektkurve
-    // "Altes Radio"): so hat es die Gegenpruefung vom 14.12.2026 verlangt (docs/codex-eq-2026-12-14.md). Baender, die eine
-    // Kurve nicht braucht, stehen wie in der Grundeinstellung bei 0 dB und lassen sich gleich greifen.
-    // Low Cut bei 20 Hz: tiefer geht der Regler nicht, und schon er nimmt einem Sub bei 20,6 Hz 2,7 dB.
+    // Per band: type, frequency in Hz, gain in dB (only for Shelf and Bell), Q. New presets always attach at the
+    // back.
+    // Each curve does exactly one thing and remains gentle (at most 3 dB, except "Sub back" and the effect curve "Old
+    // Radio"): this is what the cross-check of 14.12.2026 required (docs/codex-eq-2026-12-14.md).
+    // Low Cut at 20 Hz: lower the control does not go, and already it takes a sub at 20.6 Hz 2.7 dB.
     inline constexpr EqPreset all[count] = {
         { "Tiefenschutz",    { { LowCut,    20.0f,  0.0f, 0.71f }, { Bell,  500.0f,  0.0f, 1.0f  }, { Bell, 3000.0f,  0.0f, 1.0f  }, { HighShelf, 8000.0f,  0.0f, 0.71f } } },
         { "Leichter Bass",   { { LowShelf, 130.0f, -2.0f, 0.71f }, { Bell,  500.0f,  0.0f, 1.0f  }, { Bell, 3000.0f,  0.0f, 1.0f  }, { HighShelf, 8000.0f,  0.0f, 0.71f } } },
@@ -67,7 +67,7 @@ namespace eqPresets
         { "Sub zurück",      { { LowShelf,  30.0f, -5.0f, 0.71f }, { Bell,  500.0f,  0.0f, 1.0f  }, { Bell, 3000.0f,  0.0f, 1.0f  }, { HighShelf, 8000.0f,  0.0f, 0.71f } } },
     };
 
-    /** choice: 0 = Grundeinstellung, 1..count = Preset. */
+    /** choice: 0 = default setting, 1..count = preset. */
     inline constexpr const EqPreset& get (int choice) noexcept
     {
         return choice >= 1 && choice <= count ? all[choice - 1] : standard;

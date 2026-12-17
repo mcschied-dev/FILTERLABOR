@@ -1,5 +1,5 @@
 #!/bin/bash
-# Baut Filterlabor (VST3 und Standalone) und kopiert das VST3 nach ~/Library/Audio/Plug-Ins/VST3
+# Build Filterlabor Standalone and VST3, then copy VST3 to ~/Library/Audio/Plug-Ins/VST3
 set -euo pipefail
 cd "$(dirname "$0")"
 

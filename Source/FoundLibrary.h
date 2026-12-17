@@ -4,29 +4,31 @@
 #include "FoundSounds.h"
 #include "SamplePreview.h"
 
-/** Die Bibliothek der Fundklaenge: ein Ordner je Topf, daraus wird im Hintergrund dekodiert und dem Mischer zugereicht.
-    Auf Knopfdruck holt sie neue Klaenge von freesound.org (Suche mit API-Schluessel, geladen wird die Vorhoerfassung als OGG).
-    Gespielt wird immer aus dem Ordner: das Plugin laeuft ohne Netz, und eigene Dateien im Ordner spielen genauso mit.
-
-    Der Audio-Thread beruehrt diese Klasse nie, er spricht nur mit found::Mixer. */
+/**
+    The library of found sounds: one folder per category, from which is decoded in the background and passed
+    to the mixer. At the push of a button it fetches new sounds from freesound.org (Search with API locks,
+    load the auditory version as OGG). It is always played out of the folder: the plugin runs without a
+    network, and your own files in the folder play the same. The audio thread never touches this class, it
+    only speaks with found::Mixer.
+*/
 class FoundLibrary
 {
 public:
     explicit FoundLibrary (found::Mixer&);
     ~FoundLibrary();
 
-    /** Startet den Hintergrund-Thread, der Ordner liest und Klaenge vorbereitet. Mehrfach aufrufen schadet nicht. */
+    /** Starts the background thread, which reads folders and prepares sounds. */
     void start();
 
-    // --- Orte ---
+    // --- Places ---
     static juce::File folder();                         // ~/Library/Application Support/Filterlabor/Fundklaenge
-    static void setFolder (const juce::File&);          // nur fuer Tests
+    static void setFolder (const juce::File&);          // Only for tests
     static juce::File categoryFolder (int category);
-    static juce::File keyFile();                        // Arbeitskopie des API-Schluessels (Original in Bitwarden)
-    static void setKeyFile (const juce::File&);         // nur fuer Tests
-    static juce::File creditsFile();                    // Quellen.txt: wer welchen Klang gemacht hat, mit Lizenz
+    static juce::File keyFile();                        // Local API key file
+    static void setKeyFile (const juce::File&);         // Only for tests
+    static juce::File creditsFile();                    // Quellen.txt records authors and licences.
 
-    // --- Auswahl ---
+    // --- Selection ---
     void setAllowed (unsigned mask, bool linked = false) noexcept
     {
         allowed.store (mask | (linked ? linkedFlag : 0u), std::memory_order_relaxed);
@@ -37,7 +39,7 @@ public:
     }
     int totalCount() const noexcept;
 
-    // --- Laden von freesound.org (vom Message-Thread aufrufen) ---
+    // --- Loading from freesound.org (access message thread) ---
     enum License { onlyCc0 = 0, cc0AndAttribution, anyLicense };
     static constexpr int defaultTarget = 100;
     static int batchSize (int have, int requested, int target)
@@ -45,13 +47,13 @@ public:
         return target <= 0 ? requested : juce::jlimit (0, requested, target - have);
     }
 
-    /** Holt je angehaktem Topf bis zu perCategory neue Klaenge. Liefert false, wenn schon ein Lauf unterwegs ist. */
+    /** Download up to perCategory new sounds per selected category. Return false if already busy. */
     bool fetch (unsigned mask, int license, int perCategory = 3, int target = defaultTarget);
     void cancelFetch();
     bool busy() const noexcept                          { return fetching.load (std::memory_order_relaxed); }
     juce::String status() const;
 
-    // --- Anzeige: welcher Klang laeuft (Kennung aus found::Mixer::tokenNow) ---
+    // --- Display: which sound is running (identification from found::Mixer::tokenNow) ---
     struct Info
     {
         juce::String name, author, license;
@@ -104,7 +106,7 @@ private:
     std::array<std::atomic<int>, found::numCategories> curatedCounts {};
     std::atomic<bool> fetching { false }, scanWanted { true };
 
-    juce::CriticalSection textLock;                     // schuetzt statusText und playing (nie vom Audio-Thread benutzt)
+    juce::CriticalSection textLock;                     // Protects statusText and playing (never used by the audio thread)
     juce::String statusText;
     std::array<Selection, 3> choices;
     struct Import { juce::File file; int category = 0; int serial = 0; };

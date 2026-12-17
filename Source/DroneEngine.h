@@ -10,73 +10,60 @@
 #include "DroneSources.h"
 #include "DroneEnsemble.h"
 
-/** Parameter des Drone-Generators, einmal pro Block gesetzt. */
+/** Parameters of the drone generator, set once per block. */
 struct DroneParams
 {
     bool  on = false;
-    int   rootMidi = 38;                // Grundton als MIDI-Note
+    int   rootMidi = 38;                // Root note as MIDI note
     int   mood = 1;                     // Index in DroneEngine::moods
     int   wave = 0;                     // Oscillator::Wave
-    float move = 0.5f;                  // Bewegung 0..1: Tempo und Tiefe aller Wanderer
-    float tempo = 1.0f;                 // Tempo der Wanderer als Faktor (1 = wie von Bewegung vorgegeben)
-    float driftCents = 8.0f;            // Tonhoehendrift
-    float beat = 1.0f;                  // Schwebung: Faktor auf die Verstimmung der beiden Oszillatoren einer Schicht
-    float filterMoveOct = 1.0f;         // wie weit der Cutoff wandert
-    float width = 0.7f;                 // Stereobreite 0..1
-    float noise = 0.15f;                // Rauschschicht
+    float move = 0.5f;                  // Motion controls the rate and depth of all random walks.
+    float tempo = 1.0f;                 // Tempo of the wanderers as a factor (1 = as specified by movement)
+    float driftCents = 8.0f;            // Tone drift
+    float beat = 1.0f;                  // Beat: factor on the detuning of the two oscillators of a layer
+    float filterMoveOct = 1.0f;         // How far the cutoff goes
+    float width = 0.7f;                 // Stereo width, 0..1
+    float noise = 0.15f;                // Noise layer
     float noiseColorHz = 800.0f;
     float levelGain = 0.35f;
     std::array<float, 5> layer { 0.8f, 0.7f, 0.5f, 0.35f, 0.2f };
-    std::array<int, 5> source { 0, 0, 0, 0, 0 };    // Tongenerator je Schicht, drone::Source
+    std::array<int, 5> source { 0, 0, 0, 0, 0 };    // Generator per layer (drone::Source)
 
-    // Bach-Fuge: Thema und Akkorde ersetzen die Stimmung
-    int   fugue = 0;                    // 0 = aus, 1..bach::numFugues, bach::userChoice = die eigene MIDI-Datei
-    int   fugueMode = bach::both;       // bach::Mode: Akkorde, Melodie oder beides
-    float fugueCycle = 60.0f;           // Sekunden fuer einen Durchlauf des Themas
+    // The fugue supplies the melody and chords.
+    int   fugue = 0;                    // 0 = off, 1..bach::numFugues = built-in, bach::userChoice = custom MIDI
+    int   fugueMode = bach::both;       // bach::Mode: chords, melody or both
+    float fugueCycle = 60.0f;           // Seconds for a run through the theme
 
-    // Binaurale Schwebung: reines Sinuspaar, linkes und rechtes Ohr um binauralHz auseinander
-    float binauralHz = 0.0f;            // Differenz der beiden Ohren in Hz, unter 0,5 = aus
-    float binauralGain = 0.063f;        // Amplitude je Ohr (ca. -24 dB)
+    // Binaural beat: pure sine pair, left and right ear apart around binauralHz
+    float binauralHz = 0.0f;            // Difference of the two ears in Hz, below 0.5 = off
+    float binauralGain = 0.063f;        // Amplitude per ear (approximately -24 dB)
 
-    // vom Filter A uebernommen
+    // Taken over from filter A
     float cutoffHz = 1200.0f, resonance = 0.3f, driveGain = 1.0f, bassComp = 0.5f;
     int   slope = 3, iterations = 2;
-    float saturation = 1.0f;            // Saettigung des Ladders 0..1 (1 = wie bisher, 0 = linear, siehe LadderFilter.h)
+    float saturation = 1.0f;            // Saturation of the ladder 0 . . . 1 (1=as before, 0=linear, see LadderFilter.h)
 
-    // leichter und luftiger (alle drei bei 0: wie bisher)
-    int   lift = 0;                     // Lage: Mitte, Hoch und Luft um so viele Oktaven hoeher (0 bis 2)
-    float smooth = 0.0f;                // Glaette 0..1: tiefe Schichten verlieren ihre hohen Teiltoene (siehe drone::smoothCutoff)
-    float air = 0.0f;                   // Luft 0..1: Pegel der Luft-Schicht (AirLayer.h, sie laeuft hinter Fett-Stufe und Heruntertakten)
+    // lighter and airier (all three at 0: as before)
+    int   lift = 0;                     // Location: Middle, High and Air by as many octaves higher (0 to 2)
+    float smooth = 0.0f;                // Smooth 0..1: deep layers lose their high partials (see drone::smoothCutoff)
+    float air = 0.0f;                   // Air 0..1: Level of the air layer (AirLayer.h, it runs behind Fat stage and down-clocking)
 
-    // Klangerzeuger entkoppelt (Grundstellung: wie bisher)
-    float thin = 0.0f;                  // Entflechten 0..1: Teiltoene, die sich mit Linien anderer Schichten reiben, werden abgesenkt
-    float detune = 1.0f;                // Verstimmung 0..1: feste Verstimmung der Teiltoene und eigene Drift der Schwarmstimmen
-    float fading = -1.0f;               // Schwinden 0..3: Tempo der zufaelligen Huellkurven der Teiltonbank, negativ = folgt der Schwebung
-    float airLines = -1.0f;             // Glanz 0..1: eigener Pegel der hohen Linien der Luft-Schicht, negativ = folgt der Luft
+    // generator decoupled (basic position: as before)
+    float thin = 0.0f;                  // Unmask 0..1 attenuates partials that clash across layers.
+    float detune = 1.0f;                // Detuning 0..1: fixed detuning of the partials and own drift of the swarm voices
+    float fading = -1.0f;               // Fade 0..3 sets the partial envelope rate. Negative values follow Beating.
+    float airLines = -1.0f;             // Sparkle 0..1: own level of the high lines of the air layer, negative = follows the air
 
-    // Effekt: fremdes Audio laeuft durch ein eigenes Ladder-Paar mit demselben wandernden Cutoff (siehe process)
-    float inputGain = 0.0f;             // Pegel des Eingangs als Faktor, 0 = kein Eingang
-    float inputLfoHz = 2.0f;            // LFO auf dem Cutoff, nur fuer den Eingang
+    // Effect: external audio runs through its own pair of ladders with the same migrating cutoff (see process)
+    float inputGain = 0.0f;             // Level of the input as a factor, 0 = no input
+    float inputLfoHz = 2.0f;            // LFO on the cutoff, only for the input
     float inputLfoOct = 0.0f;
     drone::EnsembleParams ensemble;
 };
 
 /**
-    Drone-Generator: fuenf lang gehaltene Schichten plus Rauschen, alles durch das Transistor-Ladder.
-    Jede Schicht hat ihren eigenen Tongenerator (DroneSources.h): zwei leicht verstimmte Oszillatoren,
-    ein Schwarm aus sieben, oder eine Teiltonbank (Obertoene, Atem, Chor, Klangschale). Die Bewegung kommt von "Wanderern": weichen
-    Zufallskurven mit Laufzeiten von einer halben bis zu mehreren Minuten. Weil keine zwei
-    Wanderer gleich schnell laufen, wiederholt sich das Ergebnis praktisch nie.
-
-    Statt der festen Stimmung kann das Thema einer Bach-Fuge laufen (BachFugues.h): die Schichten
-    wechseln dann im Takt des Themas ihre Toene, als Akkorde, als Melodie oder beides.
-
-    Dazu auf Wunsch eine binaurale Schwebung nach Lehrbuch: zwei reine Sinustoene, links
-    Traeger - d/2, rechts Traeger + d/2, streng getrennt und gleich laut. Die Schwebung mit der
-    Frequenz d entsteht erst im Kopf, deshalb nur ueber Kopfhoerer. Das Paar laeuft am Filter
-    vorbei, damit es rein bleibt.
-
-    Laeuft ohne gedrueckte Taste. Reines C++ ohne JUCE (siehe tests/drone_test.cpp).
+    Five sustained layers plus noise feed the transistor ladder. Each layer has its own sound generator.
+    Modulation runs at control rate and interpolates between updates.
 */
 class DroneEngine
 {
@@ -84,29 +71,29 @@ public:
     static constexpr int numLayers = 5;
     static constexpr int numMoods = 12;
 
-    /** Intervalle der fuenf Schichten in Halbtoenen ueber dem Grundton. */
+    /** intervals of the five layers in semitones above the root tone. */
     static const std::array<int, numLayers>& mood (int index) noexcept
     {
         static const std::array<std::array<int, numLayers>, numMoods> table {{
-            {{ -12, 0, 0, 12, 24 }},     // Grundton
-            {{ -12, 0, 7, 12, 19 }},     // Quinte
-            {{ -12, 0, 7, 15, 19 }},     // Moll
-            {{ -12, 0, 7, 16, 19 }},     // Dur
+            {{ -12, 0, 0, 12, 24 }},     // fundamental
+            {{ -12, 0, 7, 12, 19 }},     // Quints
+            {{ -12, 0, 7, 15, 19 }},     // Minor
+            {{ -12, 0, 7, 16, 19 }},     // Major
             {{ -12, 0, 7, 14, 19 }},     // Sus2
             {{ -12, 0, 7, 17, 24 }},     // Sus4
-            {{ -12, 0, 1, 7, 13 }},      // Dunkel (kleine Sekunde als Reibung)
-            {{ -12, 0, 7, 10, 15 }},     // Moll 7
-            {{ -12, 0, 7, 11, 16 }},     // Dur maj7
+            {{ -12, 0, 1, 7, 13 }},      // Dark (small second as friction)
+            {{ -12, 0, 7, 10, 15 }},     // Minor 7
+            {{ -12, 0, 7, 11, 16 }},     // Major seventh
             {{ -12, 0, 7, 10, 16 }},     // Dominant 7
-            {{ -12, 0, 6, 9, 15 }},      // Vermindert
-            {{ -12, 0, 7, 14, 16 }},     // Dur add9
+            {{ -12, 0, 6, 9, 15 }},      // Diminished
+            {{ -12, 0, 7, 14, 16 }},     // Major add9
         }};
         return table[(size_t) (index < 0 ? 0 : (index >= numMoods ? numMoods - 1 : index))];
     }
 
     /**
-        Traegerton des binauralen Paars: der Grundton, in die Oktave von 190 bis 380 Hz gelegt.
-        Unter etwa 1000 Hz hoert man die Schwebung, am deutlichsten bei einigen hundert Hertz.
+        Carrier frequency of the binaural pair: the root tone, placed in the octave from 190 to 380 Hz. Under about
+        1000 Hz you can hear the beat, most clearly at a few hundred Hertz.
     */
     static double binauralCarrierHz (int rootMidi) noexcept
     {
@@ -116,7 +103,7 @@ public:
         return f;
     }
 
-    /** Name des Bands, in dem die Differenz liegt (Einteilung wie beim EEG). */
+    /** Name of the band in which the difference lies (division as in the EEG). */
     static const char* binauralBand (float hz) noexcept
     {
         return hz < 0.5f ? "" : (hz < 4.0f ? "Delta" : (hz < 8.0f ? "Theta" : (hz < 13.0f ? "Alpha" : (hz < 30.0f ? "Beta" : "Gamma"))));
@@ -133,10 +120,10 @@ public:
         gust.start (1.3f, textureSeed);
 
         const float periods[numWanderers] = {
-            37.0f, 41.0f, 47.0f, 59.0f, 67.0f,          // Pegel je Schicht
-            53.0f, 61.0f, 71.0f, 79.0f, 97.0f,          // Tonhoehe je Schicht
-            73.0f, 83.0f, 101.0f, 107.0f, 127.0f,       // Panorama je Schicht
-            89.0f, 113.0f, 43.0f, 131.0f                // Cutoff, Resonanz, Rauschfarbe, Rauschpegel
+            37.0f, 41.0f, 47.0f, 59.0f, 67.0f,          // Level per layer
+            53.0f, 61.0f, 71.0f, 79.0f, 97.0f,          // Pitch per layer
+            73.0f, 83.0f, 101.0f, 107.0f, 127.0f,       // Panorama per layer
+            89.0f, 113.0f, 43.0f, 131.0f                // Cutoff, resonance, noise color, noise level
         };
         for (int i = 0; i < numWanderers; ++i)
             wander[i].start (periods[i], rng);
@@ -158,8 +145,7 @@ public:
         thinActive = thinDirty = false;
         thinDepthNow.store (0.0f, std::memory_order_relaxed);
 
-        // die neuen Quellen ziehen ihren Zufall aus eigenen Generatoren, die klassische Quelle bleibt davon unberuehrt
-        // Startwerte je Schicht aus einer Streufunktion, damit die Folgen nicht nur gegeneinander versetzt sind
+        // Independent random generators preserve the original noise and modulation sequences.
         auto scramble = [] (uint32_t x) { x ^= x >> 16; x *= 0x85ebca6bu; x ^= x >> 13; x *= 0xc2b2ae35u; x ^= x >> 16; return x ? x : 1u; };
         uint32_t index = 0;
         for (auto& l : layers)
@@ -175,8 +161,8 @@ public:
         dc[0] = dc[1] = 0.0;
         dcCoeff  = 1.0 - std::exp (-6.283185307179586 * 12.0 / sr);
         smooth   = (float) (1.0 - std::exp (-1.0 / (0.050 * sr)));
-        glide    = 1.0 - std::exp (-(double) controlInterval / (1.5 * sr));      // Grundtonwechsel ueber ca. 1,5 s
-        legato   = 1.0 - std::exp (-(double) controlInterval / (0.025 * sr));    // Tonwechsel einer Schicht: gebunden, ohne Knacken
+        glide    = 1.0 - std::exp (-(double) controlInterval / (1.5 * sr));      // fundamental change over approximately 1.5 seconds
+        legato   = 1.0 - std::exp (-(double) controlInterval / (0.025 * sr));    // Glide between notes without clicks.
         fuguePos = 0.0;
         fugueChoice = 0;
         binPhase[0] = binPhase[1] = 0.0;
@@ -212,26 +198,28 @@ public:
         delete userRetired.exchange (nullptr);
     }
 
-    /** Eigene Fuge aus einer MIDI-Datei, vom Lader aufgerufen (nie vom Audio-Thread, immer nur ein Lader zur Zeit).
-        Die Fuge gehoert danach dem Drone. Eine leere Fuge entfernt die bisherige. Uebergeben wird ohne Sperre:
-        der Audio-Thread holt die neue ab und legt die alte zurueck, geloescht wird nur hier und im Destruktor. */
+    /**
+        The fugue then belongs to the drone. An empty fugue removes the previous one. Handed over without
+        lock: the audio thread picks up the new one and covers the old one, is deleted only here and in the
+        destructor.
+    */
     void offerUserFugue (bach::UserFugue* next) noexcept
     {
-        delete userIncoming.exchange (next, std::memory_order_acq_rel);     // eine noch nicht abgeholte wird ersetzt
+        delete userIncoming.exchange (next, std::memory_order_acq_rel);     // Replace any pending fugue.
         delete userRetired.exchange (nullptr, std::memory_order_acq_rel);
     }
 
-    /** Addiert den Drone auf die beiden Kanaele.
-
-        Mit inL und inR (und p.inputGain > 0) arbeitet der Drone zusaetzlich als Effekt: der Eingang laeuft durch ein
-        zweites Ladder-Paar, das Cutoff (samt Filterbewegung und Breite), Resonanz, Drive, Abgriff und Bass-Kompensation
-        mit dem Drone teilt, und kommt hinter dem Filter dazu. Das geht auch bei ausgeschaltetem Drone: dann schweigen
-        die Schichten, die Bewegung des Filters laeuft weiter. Kleines Signal, Resonanz 0, Drive 0 dB, Filter offen:
-        Verstaerkung 1. Die Eingaenge duerfen nicht dieselben Puffer sein wie left und right. */
+    /**
+        Add the drone to the two channels. With inL and inR (and p.inputGain >0), the drone additionally works
+        as an effect: the input runs through a second pair of ladders that shares cutoff (including filter
+        movement and width), resonance, drive, tap and bass compensation with the drone, and comes behind the
+        filter. This is also possible when the drone is switched off: the layers are silent, the movement of
+        the filter continues. Small signal, resonance 0, drive 0 dB, filter open: amplification 1.
+    */
     void process (float* left, float* right, int numSamples, const DroneParams& p,
                   const float* inL = nullptr, const float* inR = nullptr) noexcept
     {
-        // neue eigene Fuge abholen, sobald der Platz fuer die alte frei ist
+        // Pick up a new fugue once there is room to retire the previous one.
         if (userRetired.load (std::memory_order_acquire) == nullptr)
             if (auto* next = userIncoming.exchange (nullptr, std::memory_order_acq_rel))
             {
@@ -246,7 +234,7 @@ public:
         const float inputTarget = hasInput ? clamp (p.inputGain, 0.0f, 16.0f) : 0.0f;
         if (fresh)
         {
-            // erster Block nach der Vorbereitung: Eingang ohne Anlauf, sonst fehlt einer Aufnahme der erste Anschlag
+            // first block after preparation: input without start-up, otherwise the first stop is missing
             inputNow = inputTarget;
             inputGate = inputTarget > 0.0f ? 1.0f : 0.0f;
             fresh = false;
@@ -254,7 +242,7 @@ public:
         const bool inputRuns = hasInput && (inputTarget > 0.0f || inputGate > 1.0e-5f);
         if (! inputRuns && (inputNow != 0.0f || inputGate != 0.0f))
         {
-            inputNow = inputGate = 0.0f;    // Eingang ist ausgeblendet oder weg: beim naechsten Mal sauber beginnen
+            inputNow = inputGate = 0.0f;    // Reset the input path once it has faded out.
             inputSat.fill (0.0f);
             for (auto& f : filterIn) f.reset();
             dcIn[0] = dcIn[1] = 0.0;
@@ -265,24 +253,24 @@ public:
             for (auto& m : layerNow) m.store (0.0f, std::memory_order_relaxed);
             fugueNoteNow.store (0, std::memory_order_relaxed);
             cutoffNow.store (0.0f, std::memory_order_relaxed);
-            thinRest();                     // nichts klingt: keine Absenkung bleibt fuer den naechsten Start stehen
-            fuguePos = 0.0;                 // beim naechsten Einschalten beginnt das Thema von vorn
+            thinRest();                     // nothing sounds: no lowering remains for the next start
+            fuguePos = 0.0;                 // Restart the subject on the next note.
             airFollow *= (float) std::exp (-(double) numSamples / (0.3 * sr));
             if (airFollow < 1.0e-7f) airFollow = 0.0f;
             airSum = 0.0;
             return;
         }
 
-        const float fadeStep = (float) (1.0 / (4.0 * sr));          // 4 s ein- und ausblenden
+        const float fadeStep = (float) (1.0 / (4.0 * sr));          // 4 seconds in and out
 
-        // Resonanz, Drive und Pegel laufen geglaettet auf ihre Zielwerte (Preset-Wechsel ohne Sprung)
-        // die groesste Rueckkopplung haengt an der Saettigung: linear bleibt sie weit unter der Selbstoszillation
+        // Resonance, drive and level run smoothly to their target values (preset change without jump) the greatest
+        // feedback depends on saturation: linear it remains far below self-oscillation
         const double satTarget = (double) clamp (p.saturation, 0.0f, 1.0f);
         const double kTarget = LadderFilter::maxFeedback (satTarget) * (double) clamp (p.resonance * (1.0f + 0.25f * p.move * target.res), 0.0f, 1.0f);
-        const double resFraction = kTarget / LadderFilter::maxFeedback (satTarget);      // Resonanz samt Bewegung, 0..1
+        const double resFraction = kTarget / LadderFilter::maxFeedback (satTarget);      // Resonance and movement, 0..1
         const double inTarget = 0.50 * (double) p.driveGain * (1.0 + (double) p.bassComp * kTarget);
         const double outTarget = 3.0 * (double) p.levelGain / std::sqrt ((double) (p.driveGain > 1.0f ? p.driveGain : 1.0f));
-        const double inOutTarget = 2.0 / std::sqrt ((double) (p.driveGain > 1.0f ? p.driveGain : 1.0f));     // Eingang: 0,5 hinein, 2 heraus
+        const double inOutTarget = 2.0 / std::sqrt ((double) (p.driveGain > 1.0f ? p.driveGain : 1.0f));     // Input fades in over 0.5 s and out over 2 s.
         if (kNow < 0.0)
         {
             kNow = kTarget;  inNow = inTarget;  outNow = outTarget;  inOutNow = inOutTarget;
@@ -295,7 +283,7 @@ public:
         }
         if (p.slope != slopeNow && slopeMix >= 1.0f)
         {
-            slopeOld = slopeNow;  slopeNow = p.slope;  slopeMix = 0.0f;         // Abgriff wechseln: ueberblenden
+            slopeOld = slopeNow;  slopeNow = p.slope;  slopeMix = 0.0f;         // Switching tap: fade over
         }
         const float slopeStep = (float) (1.0 / (0.06 * sr));
 
@@ -304,7 +292,7 @@ public:
         for (auto& f : filterIn)
             f.setIterations (p.iterations);
 
-        // ohne laufenden Drone (nur Eingang) schweigen die Schichten, das Filter des Drones ruht
+        // without running drone (only input) the layers are silent, the filter of the drone rests
         const bool voices = p.on || fade > 0.0f;
         sounding = voices;
         const double lfoDepth = (double) clamp (p.inputLfoOct, 0.0f, 6.0f);
@@ -314,10 +302,11 @@ public:
         {
             if (counter <= 0)
             {
-                // Pegel der Schichten hinter dem Filter, fuer die Luft-Schicht: steigt in 0,5 s, faellt in 2,5 s
+                // Level of layers behind the filter, for the air layer: increases in 0.5 s, precipitates in 2.5 s
                 const float now = (float) std::sqrt (airSum / (2.0 * (double) controlInterval));
                 airSum = 0.0;
-                // Ist der Drone aus (nur der Eingang laeuft noch), faellt er schnell: die Luft haengt allein am Drone
+                // If the drone is off (only the input is still running), it quickly fades: the air hangs alone on the
+                // drone
                 airFollow += (now > airFollow ? airUp : (voices ? airDown : airFast)) * (now - airFollow);
                 if (! voices && airFollow < 1.0e-7f)
                     airFollow = 0.0f;
@@ -329,7 +318,7 @@ public:
 
             fade = clamp (fade + (p.on ? fadeStep : -fadeStep), 0.0f, 1.0f);
 
-            // Schichten
+            // Layers
             float l = 0.0f, r = 0.0f;
             if (voices)
             for (auto& layer : layers)
@@ -355,7 +344,7 @@ public:
                 }
                 else
                 {
-                    // Schwarm und Teiltonbank verteilen ihre Stimmen selbst im Panorama
+                    // Swarm and the partial bank handle their own stereo placement.
                     float voiceL = 0.0f, voiceR = 0.0f;
                     if (layer.source == drone::swarm)
                         layer.swarm.render (voiceL, voiceR, layer.wave);
@@ -371,7 +360,7 @@ public:
                 }
             }
 
-            // Rauschschicht durch einen Bandpass
+            // Noise layer through a bandpass
             if (voices)
             {
                 noiseGain += smooth * (target.noiseGain - noiseGain);
@@ -383,18 +372,18 @@ public:
             {
                 if (! satCoupled)
                 {
-                    // Die Saettigung bewegt sich zum ersten Mal: von jetzt an haengt die Rueckkopplung an der laufenden
-                    // Saettigung und an einem eigens geglaetteten Anteil der Resonanz (siehe unten). Der Anteil beginnt
-                    // so, dass die Rueckkopplung ohne Sprung weiterlaeuft.
+                    // The saturation moves for the first time: from now on, the feedback depends on the current
+                    // saturation and on a specially smoothed part of the resonance (see below).
                     satCoupled = true;
                     resNow = kNow / LadderFilter::maxFeedback (satNow);
-                    bassNow = (double) p.bassComp;      // im ersten Moment ist der Ausgleich unten 1, gleich mit welchem Wert
+                    bassNow = (double) p.bassComp;      // in the first moment, the balance is at the bottom 1, no matter what the value
                 }
-                // Saettigung und Rueckkopplung laufen gemeinsam auf ihr Ziel (dieselbe Glaettung), am Ende genau auf den Wert
-                // Einrasten erst ganz am Ziel. Nahe null ist die Kennlinie tanh(sqrt(s) v) / sqrt(s) bei grossem Pegel noch
-                // krumm (bei s = 1e-5 und Pegel 400 steht die Steigung bei 0,64): ein Sprung von dort auf linear war ein
-                // lauter Impuls, eine halbe Sekunde nach dem Zudrehen (Befund P0 von Codex am 14.12.2026).
-                // Aufwaerts laeuft sie aus der Naehe von null flach an (LadderFilter::saturationStep).
+                // Saturation and feedback run together on their target (the same smoothing), at the end exactly to
+                // the value latching only at the target. Near zero is the characteristic curve tanh(sqrt(s) v) /
+                // sqrt(s) at a high level still crooked (at s = 1e-5 and level 400, the slope is at 0.64): a jump
+                // from there to linear was a loud pulse, half a second after turning (finding P0 of Codex on
+                // 14.12.2026).
+                // It starts up from near zero flat (LadderFilter::saturationStep).
                 satNow = LadderFilter::saturationStep (satNow, satTarget, (double) smooth);
                 for (auto& f : filter)   f.setSaturation (satNow);
                 for (auto& f : filterIn) f.setSaturation (satNow);
@@ -407,15 +396,16 @@ public:
             double k = kNow, inGain = inNow;
             if (satCoupled)
             {
-                // Sobald die Saettigung einmal bewegt wurde, gilt dauerhaft: Rueckkopplung = groesste Rueckkopplung bei
-                // der laufenden Saettigung mal geglaetteter Anteil der Resonanz. So laeuft die Rueckkopplung der
-                // Saettigung nie voraus (beim flachen Anlauf waere das Filter sonst kurz fast linear mit k ueber 4), und
-                // weder ein Sprung der Resonanz noch ein Richtungswechsel der Saettigung kommt als Sprung am Filter an
-                // (Befunde von Codex am 14.12.2026: Spitzen bis 2,0 bei eingeschwungenen 0,007). Die Bass-Kompensation
-                // im Eingangspegel folgt derselben Rueckkopplung. Wer die Saettigung nie anfasst, bleibt auf dem alten
-                // Rechenweg (bitgenau wie vor dem Umbau).
-                // Auch die Bass-Kompensation laeuft hier geglaettet: solange live und kNow auseinanderliegen, kaeme ein
-                // Sprung des Reglers sonst als Sprung des Eingangspegels an (dritte Nachpruefung: Spitze bis 0,66).
+                // As soon as the saturation has been moved once, the following applies permanently: feedback=largest
+                // feedback at the current saturation times smoothed portion of the resonance. Thus, the feedback
+                // never precedes the saturation (the filter would otherwise be almost linear with k over 4 during
+                // flat start-up), and neither a jump in the resonance nor a change in direction of the saturation
+                // arrives as a jump at the filter.
+                // (Codex findings on December 14, 2026: peaks up to 2.0 at steady-state 0.007.) The bass compensation
+                // in the input level follows the same feedback. Whoever never touches the saturation, remains on the
+                // old calculation path (bit-accurate as before the conversion).
+                // The bass compensation also runs smoothly here: as long as live and kNow are apart, a jump of the
+                // control would otherwise start as a jump of the input level (third check: peak up to 0.66).
                 resNow += (double) smooth * (resFraction - resNow);
                 bassNow += (double) smooth * ((double) p.bassComp - bassNow);
                 const double live = LadderFilter::maxFeedback (satNow) * resNow;
@@ -424,12 +414,13 @@ public:
             }
             const float outGain = (float) outNow;
 
-            // Eingang: Pegel geglaettet (auch das Ein- und Ausschalten), dazu der LFO auf seinem Cutoff
+            // Input: level smoothed (also switching on and off), plus the LFO on its cutoff
             double lfo = 0.0;
             if (inputRuns)
             {
                 inputNow += smooth * (inputTarget - inputNow);
-                // Ausgang des Eingangsfilters: blendet beim Ausschalten mit aus (auch eine Selbstoszillation), dann erst wird geleert
+                // Output of the input filter: fades out when switched off (also a self-oscillation), then only
+                // empties
                 inputGate += smooth * ((inputTarget > 0.0f ? 1.0f : 0.0f) - inputGate);
                 if (lfoDepth > 0.0)
                 {
@@ -439,7 +430,7 @@ public:
                 }
             }
 
-            // Ladder, links und rechts mit leicht versetztem Cutoff
+            // Ladder, left and right with slightly offset cutoff
             float out[2] = { l, r };
             for (int c = 0; c < 2; ++c)
             {
@@ -468,7 +459,7 @@ public:
                     dcIn[c] += dcCoeff * (raw - dcIn[c]);
                     out[c] += (float) ((raw - dcIn[c]) * inOutNow) * inputGate;
 
-                    // Aussteuerung der Stufen fuer die Anzeige, im Steuertakt (faellt wie bei den Stimmen)
+                    // Control of the steps for the display, in the control tick (as with the voices)
                     if (c == 0 && counter == controlInterval - 1)
                         for (size_t s = 0; s < 4; ++s)
                         {
@@ -478,7 +469,7 @@ public:
                 }
             }
 
-            // binaurales Sinuspaar: links der tiefere, rechts der hoehere Ton, nichts davon im anderen Kanal
+            // binaural sine pair: lower tone on the left, higher tone on the right, none of it in the other channel
             binGain += smooth * (target.binGain - binGain);
             if (voices && binGain > 1.0e-6f)
                 for (int c = 0; c < 2; ++c)
@@ -495,15 +486,17 @@ public:
         cutoffNow.store ((float) std::exp2 (0.5 * (cutoffOct[0] + cutoffOct[1])), std::memory_order_relaxed);
         if (! voices)
         {
-            // nur der Eingang laeuft: keine Schicht klingt, das Thema beginnt beim Einschalten von vorn
+            // only the input runs: no layer sounds, the theme starts from the front when switched on
             for (auto& m : layerNow) m.store (0.0f, std::memory_order_relaxed);
             fugueNoteNow.store (0, std::memory_order_relaxed);
             fuguePos = 0.0;
         }
     }
 
-    /** Leert das Filter des Effekt-Eingangs (fremdes Audio, auch eine Selbstoszillation) und uebernimmt den Pegel beim
-        naechsten Block ohne Anlauf. Nur im Audio-Thread. Der Drone selbst laeuft unberuehrt weiter. */
+    /**
+        Empty the filter of the effect input (external audio, also a self-oscillation) and take over the level
+        at the next block without start-up, only in the audio thread.
+    */
     void flushInput() noexcept
     {
         for (auto& f : filterIn) f.reset();
@@ -512,19 +505,19 @@ public:
         fresh = true;
     }
 
-    // --- fuer die Luft-Schicht (nur im Audio-Thread lesen) ---
-    float airDrive() const noexcept     { return airFollow; }                                                   // Pegel der Schichten (RMS, geglaettet)
-    double airBaseHz() const noexcept   { return root < 0.0 ? 0.0 : 440.0 * std::pow (2.0, (root - 69.0) / 12.0); }  // Grundton (Schicht Grund)
+    // --- for the air layer (only read in the audio thread) ---
+    float airDrive() const noexcept     { return airFollow; }                                                   // Layer level (RMS, smoothed)
+    double airBaseHz() const noexcept   { return root < 0.0 ? 0.0 : 440.0 * std::pow (2.0, (root - 69.0) / 12.0); }  // Base note (layer base)
 
-    // --- Anzeige ---
-    std::array<std::atomic<float>, numLayers> layerNow {};     // aktueller Pegel je Schicht, 0..1
-    std::atomic<float> cutoffNow { 0.0f };                     // aktueller Cutoff in Hz (0 = Drone aus)
-    std::array<std::atomic<int>, numLayers> intervalNow {};    // aktueller Ton je Schicht in Halbtoenen ueber dem Grundton
-    std::atomic<int> fugueNoteNow { 0 };                       // laufender Ton des Fugenthemas ab 1 (0 = keine Fuge)
-    std::array<float, 4> inputSat { 0.0f, 0.0f, 0.0f, 0.0f };  // Effekt: Aussteuerung der Stufen im Filter des Eingangs (nur Audio-Thread)
-    /** Fuer Tests: Absenkung der ganzen Schicht durch das Entflechten als Faktor (1 = keine). Nur im Audio-Thread. */
+    // --- Display ---
+    std::array<std::atomic<float>, numLayers> layerNow {};     // current level per layer, 0..1
+    std::atomic<float> cutoffNow { 0.0f };                     // current cutoff in Hz (0 = drone off)
+    std::array<std::atomic<int>, numLayers> intervalNow {};    // current tone per layer in semitones above the fundamental
+    std::atomic<int> fugueNoteNow { 0 };                       // running tone of the fugue theme from 1 (0 = no fugue)
+    std::array<float, 4> inputSat { 0.0f, 0.0f, 0.0f, 0.0f };  // Effect: control of the levels in the filter of the input (audio thread only)
+    /** For tests: lowering of the entire layer by Unmask as a factor (1 = none). */
     float layerThin (int i) const noexcept      { return layers[(size_t) i].thin; }
-    std::atomic<float> thinDepthNow { 0.0f };                  // Entflechten: groesste Absenkung, die gerade angestrebt wird, in dB (0 = keine)
+    std::atomic<float> thinDepthNow { 0.0f };                  // Unmask: largest reduction in dB (0 = none) that is currently being sought
 
 private:
     static constexpr int numWanderers = 19;
@@ -538,7 +531,7 @@ private:
 
     using Wanderer = drone::Wanderer;
 
-    /** Einfacher zustandsvariabler Filter (TPT), hier nur als Bandpass genutzt. */
+    /** Simple state-variable filter (TPT), used here only as a bandpass. */
     struct Svf
     {
         float bandpass (float x, float g, float damping) noexcept
@@ -567,40 +560,42 @@ private:
         Oscillator a, b;
         drone::Swarm swarm;
         drone::PartialBank bank;
-        int source = -1;                        // drone::Source, -1 = noch nicht gesetzt
-        int wave = 0;                           // Welle fuer Klassisch und Schwarm
+        int source = -1;                        // drone::Source, -1 = not set yet
+        int wave = 0;                           // Wave for Classic and Swarm
         float gain = 0.0f, gainTarget = 0.0f, cross = 0.3f;
         float panL = 0.0f, panR = 0.0f, panLTarget = 0.7f, panRTarget = 0.7f;
-        Svf lpL, lpR;                           // Glaette: Tiefpass der Schicht, an ihre Tonhoehe gebunden (Klassisch und Schwarm)
+        Svf lpL, lpR;                           // Smoothness ties the low-pass cutoff to layer pitch for Classic and Swarm.
         float lpG = 1.0f;
         bool lpOn = false;
-        // Entflechten: Pegel ohne Absenkung, Mittenfrequenz, Ecke der Glaette, Absenkung der ganzen Schicht (Klassisch, Schwarm)
+        // Unmask: level without lowering, center frequency, corner of the smoothness, lowering of the entire layer
+        // (classical, swarm)
         float plainGain = 0.0f, hz = 0.0f, lpHz = 0.0f, thin = 1.0f, thinTarget = 1.0f;
     };
 
-    /** Eine Linie fuer die Paarsuche des Entflechtens. */
+    /** A line for the pair search of Unmask. */
     struct ThinLine
     {
-        float hz = 0.0f, amp = 0.0f;    // Pegel hinter dem Filter (Kleinsignal), bei einem Schalenpaar der gemeinsame
-        float maxDb = 0.0f;             // groesste Absenkung bei Entflechten 100 %, 0 = geschuetzt oder nur Hindernis
-        float order = 1.0f;             // Ordnung des Teiltons in seiner Schicht
-        int layer = -1, partial = -1;   // partial -1: Harmonische von Klassisch oder Schwarm, layer -1: binaurales Paar
-        bool counts = true;             // zaehlt als Hindernis (die zweite Linie eines Schalenpaars nicht noch einmal)
-        bool first = false;             // Grundton seiner Schicht
+        float hz = 0.0f, amp = 0.0f;    // level behind the filter (small signal), in the case of a pair of shells, the common
+        float maxDb = 0.0f;             // Maximum reduction in Unmask 100 %, 0 = protected or only obstacle
+        float order = 1.0f;             // Order of the partial in its layer
+        int layer = -1, partial = -1;   // partial -1: harmonic of classical or swarm, layer -1: binaural pair
+        bool counts = true;             // Counts as an obstacle (not the second line of a pair of bowls again)
+        bool first = false;             // Root note of its layer
     };
     static constexpr int maxThinLines = numLayers * 16 + 2;
 
-    /** Groesste Absenkung des Grundtons einer oberen Schicht (Mitte, Hoch, Spitze) in dB. Codex riet zu 4 dB. */
+    /** Largest lowering of the root of an upper layer (center, high, peak) in dB. Codex advised 4 dB. */
    #ifndef FILTERLABOR_THIN_FUNDAMENTAL_DB
     #define FILTERLABOR_THIN_FUNDAMENTAL_DB 4.0f
    #endif
     static constexpr float thinFundamentalDb = FILTERLABOR_THIN_FUNDAMENTAL_DB;
 
-    /** Kleinsignal-Verstaerkung des Ladders am Abgriff pole (0..3) bei der Frequenz hz. */
+    /** small signal amplification of the ladder at the tap pole (0..3) at the frequency hz. */
     static float ladderGain (double hz, double cutoffHz, double k, int pole) noexcept
     {
-        // nahe der Selbstoszillation (k = 4 bei hz = cutoffHz) ginge der Nenner gegen null: eine einzige Linie wuerde dann
-        // alle anderen unter die Pegelschwelle der Suche druecken. Dieselbe Grenze wie in der Anzeige des Frequenzgangs.
+        // close to self-oscillation (k = 4 at hz = cutoffHz), the denominator would go to zero: a single line would
+        // then press all others below the level threshold of the search, the same limit as in the frequency response
+        // display.
         if (k > 3.9) k = 3.9;
         const double x = hz / cutoffHz, x2 = x * x;
         const double re = 1.0 - 6.0 * x2 + x2 * x2 + k, im = 4.0 * x - 4.0 * x * x2;
@@ -609,36 +604,24 @@ private:
     }
 
     /**
-        Entflechten: sucht Linien verschiedener Schichten, die im selben Band des Gehoers liegen und mit 20 bis 300 Hz
-        gegeneinander schweben, und stellt fuer die schwaechere eine Absenkung. Laeuft etwa alle 10 ms im Steuertakt.
-
-        Linien: die Teiltoene der Teiltonbank (absenkbar), von Klassisch und Schwarm die ersten 16 Harmonischen der
-        Welle (nur der Grundton ist absenkbar, und zwar als Pegel der ganzen Schicht um hoechstens 4 dB), dazu das
-        binaurale Paar als Hindernis. Alle Pegel gelten hinter dem Filter (Kleinsignal mit Cutoff, Abgriff und
-        Rueckkopplung von jetzt). Linien, die mehr als 45 dB unter der staerksten liegen, zaehlen nicht.
-
-        Je Paar aus Linie a und Linie b einer anderen Schicht mit Abstand d:
-          g  Glocke ueber dem Abstand: Gipfel bei 70 Hz, Breite 0,9 Oktaven, null unter 20 und ueber 300 Hz
-          h  Gehoerband: voll bis 0,75 ERB, weich auf null bei 2 ERB
-          q  wen es trifft: sind beide absenkbar, gibt bei gleichem Pegel der hoehere Teilton ganz nach (bei gleicher
-             Ordnung die hoehere Frequenz), der andere bleibt. Ist der nachgebende lauter, verschiebt sich die Last
-             ueber 16 dB zum anderen. Beide je zur Haelfte abzusenken (der erste Entwurf) liess die Schwebung so tief
-             wie vorher: gemessen am Zweiklang E und Fis stieg die Rauheit von 26 auf 28 %, bei 2 dB weniger Pegel.
-             Ist b nur Hindernis, zaehlt b voll, wenn es mindestens so laut ist wie a, und gar nicht unter 40 % von a
-        Konflikt C = Summe g h q, bei 1 gekappt. Absenkung = Entflechten * groesste Absenkung * C in dB.
-        Groesste Absenkung: Grundton von Sub und Grund 0 dB, Grundton der oberen Schichten 4 dB, Grundton der Schicht
-        mit dem Fugenthema 0 dB, deren Obertoene 6 dB, alle uebrigen Teiltoene 12 dB.
-        (Formen und Zahlen nach dem Rat von Codex, docs/codex-umbauten-2026-12-14.md.)
+        Unmask: searches lines of different layers which lie in the same band of the ear and float against
+        each other at 20 to 300 Hz, and sets a lowering for the weaker ones. Lines: the partial notes of the
+        partial bank (lowerable), from classical and swarm the first 16 harmonics of the wave (only the base
+        note is lowerable by at most 4 dB), plus the binaural pair as an obstacle. All levels are considered
+        behind the filter (small signal with cutoff, tapping and feedback from now). Lines which lie more than
+        45 dB below the strongest. Lines which lie above the distance d: g bell over the distance d: 0.9
+        octaves, width under 20 and over 300 Hz h auditory band: full up to 0.75 ERB, soft to zero at 2 ERB q
+        if it hits: both are lowerable at the
     */
     void thinSearch (float amount, int themeLayer) noexcept
     {
         std::array<ThinLine, maxThinLines> lines;
         int n = 0;
 
-        // Cutoff und Rueckkopplung, wie sie gerade laufen (beide geglaettet), nicht ihre Ziele
+        // Cutoff and feedback as they run right now (both smoothed), not their goals
         const double fc = cutoffOct[0] < 0.0 ? std::exp2 (0.5 * (target.cutoffOct[0] + target.cutoffOct[1]))
                                              : std::exp2 (0.5 * (cutoffOct[0] + cutoffOct[1]));
-        // (nach einer Bewegung der Saettigung die Werte, die das Filter wirklich bekommt, siehe process)
+        // (after a movement of saturation the values that the filter really gets, see process)
         const double kSmooth = kNow > 0.0 ? kNow : 0.0;
         const double k = satCoupled ? LadderFilter::maxFeedback (satNow) * resNow : kSmooth;
         const float chain = (float) (inNow * outNow * (1.0 + bassNow * k) / (1.0 + bassNow * kSmooth));
@@ -678,7 +661,7 @@ private:
                     t.maxDb = t.first ? ((low || theme) ? 0.0f : thinFundamentalDb) : (theme ? 6.0f : 12.0f);
                     if (second && pairFirst >= 0)
                     {
-                        // die beiden Linien einer Mode zaehlen gemeinsam, als Hindernis nur einmal
+                        // Count both lines of one mode as a single masking source.
                         auto& partner = lines[(size_t) pairFirst];
                         const float both = std::sqrt (partner.amp * partner.amp + t.amp * t.amp);
                         partner.amp = t.amp = both;
@@ -693,7 +676,7 @@ private:
             }
             else
             {
-                // Klassisch: zwei Oszillatoren, ueber Kreuz gemischt. Schwarm: sieben Stimmen. Je Harmonische eine Linie.
+                // Classical: two oscillators, cross-mixed. Swarm: seven voices. One line for each harmonic.
                 const float voices = layer.source == drone::swarm ? drone::Swarm::sumLevel : std::sqrt (1.0f + layer.cross * layer.cross);
                 for (int h = 1; h <= 16 && n < maxThinLines; ++h)
                 {
@@ -729,8 +712,8 @@ private:
             }
         }
 
-        // binaurales Paar: laeuft am Filter vorbei, je Ohr eine Linie. Die Linien der Schichten sind ueber beide Kanaele
-        // summiert, deshalb der Faktor Wurzel 2.
+        // binaural pair: passes the filter, one line per ear. The lines of the layers are summed up across both
+        // channels, hence the factor root 2.
         if (target.binGain > 1.0e-6f)
             for (int c = 0; c < 2 && n < maxThinLines; ++c)
             {
@@ -750,7 +733,7 @@ private:
         float deepest = 0.0f;
         if (any && strongest > 0.0f)
         {
-            const float floorLevel = 0.00562f * strongest;         // 45 dB unter der staerksten Linie
+            const float floorLevel = 0.00562f * strongest;         // 45 dB below the strongest line
             for (int a = 0; a < n; ++a)
             {
                 const auto& la = lines[(size_t) a];
@@ -778,7 +761,8 @@ private:
                     float q;
                     if (lb.maxDb > 0.0f)
                     {
-                        // eine von beiden gibt nach, nicht beide halb: der hoehere Teilton, bei gleicher Ordnung die hoehere Stimme
+                        // one of the two gives way, not both half: the higher partial, with the same order the higher
+                        // voice
                         const bool yields = la.order != lb.order ? la.order > lb.order : la.hz > lb.hz;
                         q = clamp ((yields ? 1.0f : 0.0f) + 1.25f * std::log10 (lb.amp / la.amp), 0.0f, 1.0f);      // 20 log10 / 16
                     }
@@ -787,7 +771,7 @@ private:
                         const float ratio = lb.amp / la.amp;
                         q = ratio >= 1.0f ? 1.0f : (ratio <= 0.4f ? 0.0f : (ratio - 0.4f) * (1.0f / 0.6f));
                     }
-                    // das binaurale Paar: jedes Ohr hoert nur eine der beiden Linien, jede zaehlt deshalb zur Haelfte
+                    // the binaural pair: each ear hears only one of the two lines, so each counts halfway
                     conflict += lb.layer < 0 ? 0.5f * g * h * q : g * h * q;
                 }
                 if (conflict <= 0.0f)
@@ -805,7 +789,7 @@ private:
         thinDepthNow.store (deepest, std::memory_order_relaxed);
     }
 
-    // Steuerrate: Wanderer weiterdrehen und Zielwerte berechnen
+    // Control rate: Wanderer continues to turn and calculate target values
     void control (const DroneParams& p) noexcept
     {
         const float m = clamp (p.move, 0.0f, 1.0f);
@@ -814,12 +798,12 @@ private:
         for (int i = 0; i < numWanderers; ++i)
             w[i] = wander[i].advance (seconds, rng);
 
-        // Grundton gleitet beim Wechsel
+        // Glides the base tone when changing
         const double rootTarget = (double) p.rootMidi;
         const bool first = root < 0.0;
         root = first ? rootTarget : root + glide * (rootTarget - root);
 
-        // Toene der Schichten: aus der Stimmung oder aus der gewaehlten Fuge
+        // Tones of the layers: from the mood or from the chosen fugue
         auto intervals = mood (p.mood);
         int fugueNote = 0;
         if (p.fugue != fugueChoice)
@@ -835,7 +819,7 @@ private:
             intervals = bach::voicing (*f, fuguePos, p.fugueMode, intervals);
             fugueNote = 1 + bach::noteAt (*f, fuguePos);
 
-            // Echtzeit: das Thema haengt nicht an Bewegung und Tempo der Wanderer
+            // Real time: the subject does not depend on movement and pace of the walkers
             fuguePos += (double) controlInterval / sr * (double) f->total / (double) clamp (p.fugueCycle, 2.0f, 3600.0f);
             while (fuguePos >= (double) f->total)
                 fuguePos -= (double) f->total;
@@ -843,12 +827,12 @@ private:
         fugueNoteNow.store (fugueNote, std::memory_order_relaxed);
 
         const float depth = 0.15f + 0.75f * m;
-        // mehr Bewegung senkt die Schichten im Mittel staerker ab: ausgleichen, damit der Regler nicht nebenbei leiser macht
-        // (gemessen ohne Ausgleich: 4 dB weniger von 0 auf 100 %). Bezug ist die Mitte des Reglers.
+        // more movement lowers the layers on average more strongly: compensate so that the control does not make
+        // quieter by the way (measured without compensation: 4 dB less from 0 to 100 %).
         const float levelComp = (1.0f - 0.5f * 0.525f) / (1.0f - 0.5f * depth);
         const float beat = clamp (p.beat, 0.0f, 4.0f);
-        const float detune[numLayers] = { 3.0f, 5.0f, 6.0f, 7.0f, 9.0f };       // Cent zwischen den beiden Oszillatoren bei Schwebung 1
-        // der Bass bleibt in der Mitte und in beiden Kanaelen gleich, die Breite gilt fuer die oberen Schichten
+        const float detune[numLayers] = { 3.0f, 5.0f, 6.0f, 7.0f, 9.0f };       // Cent between the two oscillators at beat 1
+        // the bass remains the same in the middle and in both channels, the width applies to the upper layers
         const float widthShare[numLayers] = { 0.0f, 0.3f, 0.85f, 1.0f, 1.0f };
 
         drone::SourceControl sc;
@@ -865,7 +849,7 @@ private:
         sc.detune = clamp (p.detune, 0.0f, 1.0f);
         sc.fading = p.fading < 0.0f ? -1.0f : clamp (p.fading, 0.0f, 3.0f);
         sc.thinCoeff = thinCoeff;
-        // nur solange der Drone klingt (samt Ausblenden): laeuft allein der Effekt-Eingang, schweigen die Schichten
+        // only as long as the drone sounds (including hide): if the effect input alone runs, the layers are silent
         const float thinAmount = sounding ? clamp (p.thin, 0.0f, 1.0f) : 0.0f;
         const int lift = p.lift < 0 ? 0 : (p.lift > 2 ? 2 : p.lift);
 
@@ -878,14 +862,14 @@ private:
             layer.gainTarget = level * 0.5f * levelComp;
             layerNow[(size_t) i].store (level, std::memory_order_relaxed);
 
-            // Entflechten: Klassisch und Schwarm geben als ganze Schicht nach (hoechstens 4 dB), geglaettet
+            // Unmask: Classical and swarm give way as a whole layer (maximum 4 dB), smoothed
             layer.plainGain = layer.gainTarget;
             if (layer.thin != layer.thinTarget)
                 layer.thin = drone::approach (layer.thin, layer.thinTarget, thinCoeff);
             if (layer.thin != 1.0f)
                 layer.gainTarget *= layer.thin;
 
-            // Wechsel des Tongenerators: Schicht erst ausblenden, dann umschalten (kein Knacken)
+            // Fade out the layer before changing generators to avoid clicks.
             const int wanted = p.source[(size_t) i] < 0 ? 0 : (p.source[(size_t) i] >= drone::numSources ? drone::numSources - 1 : p.source[(size_t) i]);
             const bool waveChanged = p.wave != layer.wave && wanted <= drone::swarm;
             if (wanted != layer.source || waveChanged)
@@ -897,15 +881,15 @@ private:
                         layer.bank.setSource (wanted);
                     layer.source = wanted;
                     layer.wave = p.wave;
-                    // die Absenkung galt dem alten Klang: der neue beginnt ohne sie (die Schicht ist gerade ausgeblendet),
-                    // und die Suche laeuft gleich neu (Befund von Codex am 14.12.2026)
+                    // the lowering was aimed at the old sound: the new one begins without it (the layer has just been
+                    // hidden), and the search runs anew (finding by Codex on 14.12.2026)
                     layer.thin = layer.thinTarget = 1.0f;
                     layer.bank.resetThin();
                     thinCounter = 0;
                 }
             }
 
-            // Lage: die oberen drei Schichten ruecken um ganze Oktaven nach oben, Sub und Grund bleiben
+            // Location: the top three layers move up around whole octaves, sub and ground remain
             const int lifted = intervals[(size_t) i] + (i >= 2 ? 12 * lift : 0);
             const double interval = (double) lifted;
             pitch[i] = first ? interval : pitch[i] + legato * (interval - pitch[i]);
@@ -919,7 +903,7 @@ private:
             layer.a.setIncrement (fa / sr);
             layer.b.setIncrement (fb / sr);
 
-            // Glaette fuer Klassisch und Schwarm: Tiefpass zweiter Ordnung, die Teiltonbank gewichtet ihre Teiltoene selbst
+            // Smooth for classic and swarm: low-pass second order, the partial bank weights its partials itself
             layer.lpOn = sc.smooth > 0.001f && layer.source <= drone::swarm;
             if (layer.lpOn)
             {
@@ -954,7 +938,7 @@ private:
             }
         }
 
-        // binaurales Paar: der Traeger gleitet mit dem Grundton, die Differenz bleibt in Hz fest
+        // binaural pair: the carrier slides with the root note, the difference remains fixed in Hz
         const double carrierTarget = binauralCarrierHz (p.rootMidi);
         binCarrier = binCarrier <= 0.0 ? carrierTarget : binCarrier * std::pow (carrierTarget / binCarrier, glide);
         const bool binaural = p.binauralHz >= 0.5f;
@@ -970,8 +954,7 @@ private:
         target.cutoffOct[0] = base + spread;
         target.cutoffOct[1] = base - spread;
 
-        // Zwei voneinander unabhängige Verläufe für die Textur. Der schnellere
-        // öffnet das Rauschband nur leicht, die langsame Welle trägt den Pegel.
+        // The faster one opens the noise band only slightly, the slow wave carries the level.
         float noiseOctaves = 0.9f * w[17];
         float noiseMotion = 1.0f;
         if (p.ensemble.enabled && sounding)
@@ -983,22 +966,22 @@ private:
         }
         const float noiseHz = clamp (p.noiseColorHz * std::exp2 (noiseOctaves), 40.0f, 12000.0f);
         svfG = (float) std::tan (3.14159265358979323846 * (double) noiseHz / sr);
-        // Pegel des Rauschens: unabhaengig von der Farbe (die Leistung hinter dem Bandpass waechst sonst mit der Mittenfrequenz),
-        // und nach oben steiler: bei 15 % wie bisher, bei 100 % rund 13 dB mehr, so laut wie die Schichten.
-        // Vorher lag das Rauschen selbst bei 100 % 13 dB unter den Schichten und war am Regler kaum zu hoeren.
+        // Noise level: regardless of colour (the power behind the bandpass is otherwise steeper with the centre
+        // frequency), and steeper upwards: at 15% as before, at 100% about 13 dB more, as loud as the layers.
+        // Previously, the noise was even 100% 13 dB under the layers and could hardly be heard on the control.
         const float n = clamp (p.noise, 0.0f, 1.0f);
         const float colourComp = std::sqrt (800.0f / noiseHz);
         const float noiseComp = (1.0f - 0.3f * 0.525f) / (1.0f - 0.3f * depth);
         target.noiseGain = n * (1.0f + 3.5f * n * n) * 0.9f * colourComp * noiseComp * (1.0f - 0.6f * depth * (0.5f + 0.5f * w[18]));
         target.noiseGain *= noiseMotion;
 
-        // Entflechten: Paarsuche etwa alle 10 ms. Bei 0 kostet es nichts, und die Absenkungen laufen auf 1 zurueck.
+        // Unmask: pair searches about every 10 ms. At 0, it costs nothing, and the lowerings go back to 1.
         if (thinAmount > 0.0f)
         {
             thinActive = thinDirty = true;
             if (--thinCounter <= 0)
             {
-                // Schutz des Themas nur, wenn die Melodie wirklich laeuft (sie liegt in der Schicht Hoch)
+                // Protection of the theme only if the melody really runs (it lies in the layer High)
                 thinSearch (thinAmount, (f != nullptr && p.fugueMode != bach::chordsOnly) ? 3 : -1);
                 thinCounter = thinEvery;
             }
@@ -1026,25 +1009,25 @@ private:
     double pitch[numLayers] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
     double binPhase[2] = { 0.0, 0.0 }, binInc[2] = { 0.0, 0.0 }, binCarrier = -1.0, binDelta = 0.0, binGlide = 0.01;
     float binGain = 0.0f;
-    double kNow = -1.0, inNow = 0.0, outNow = 0.0;      // geglaettete Rueckkopplung, Eingangs- und Ausgangsverstaerkung
-    double satNow = 1.0;                                // geglaettete Saettigung des Ladders
-    bool satCoupled = false;                            // die Saettigung wurde bewegt: Rueckkopplung aus satNow und resNow
-    double resNow = 0.0, bassNow = 0.5;                 // geglaetteter Anteil der Resonanz (0..1) und geglaettete Bass-Kompensation
+    double kNow = -1.0, inNow = 0.0, outNow = 0.0;      // Smoothed feedback, input and output boosts
+    double satNow = 1.0;                                // smoothed saturation of the ladder
+    bool satCoupled = false;                            // the saturation was moved: feedback from satNow and resNow
+    double resNow = 0.0, bassNow = 0.5;                 // smoothed portion of resonance (0..1) and smoothed bass compensation
     int slopeNow = 3, slopeOld = 3;
     float slopeMix = 1.0f;
     double cutoffOct[2] = { -1.0, -1.0 }, dc[2] = { 0.0, 0.0 };
-    double dcIn[2] = { 0.0, 0.0 }, inOutNow = -1.0, lfoPhase = 0.0;    // Effekt-Eingang
+    double dcIn[2] = { 0.0, 0.0 }, inOutNow = -1.0, lfoPhase = 0.0;    // Effect input
     float inputNow = 0.0f, inputGate = 0.0f;
-    bool fresh = true;                                         // erster Block nach prepare oder flushInput
-    double airSum = 0.0;                                       // Luft: Summe der Quadrate seit dem letzten Steuertakt
+    bool fresh = true;                                         // first block after preparation or flushInput
+    double airSum = 0.0;                                       // Air: sum of squares since last control tick
     float airFollow = 0.0f, airUp = 0.01f, airDown = 0.001f, airFast = 0.01f;
     float smooth = 0.001f, fade = 0.0f, noiseGain = 0.0f, svfG = 0.01f;
     int counter = 0, fugueChoice = 0;
-    float thinCoeff = 0.0f;                                    // Entflechten: Glaettung je Steuertakt, Abstand der Paarsuche in Steuertakten
+    float thinCoeff = 0.0f;                                    // Unmask: smoothing per control tick, spacing of pair search in control clocks
     int thinEvery = 30, thinCounter = 0;
     bool thinActive = false, thinDirty = false, sounding = false;
 
-    /** Entflechten in den Ruhezustand: keine Absenkung, keine Anzeige. Nur wenn nichts klingt (springt ohne Glaettung). */
+    /** Unmask to sleep: no lowering, no reading, only when nothing sounds (jumps without smoothing). */
     void thinRest() noexcept
     {
         thinDepthNow.store (0.0f, std::memory_order_relaxed);
@@ -1059,16 +1042,16 @@ private:
         thinCounter = 0;
     }
 
-    bach::UserFugue* userCurrent = nullptr;                     // gehoert dem Audio-Thread
-    std::atomic<bach::UserFugue*> userIncoming { nullptr };     // vom Lader abgelegt
-    std::atomic<bach::UserFugue*> userRetired { nullptr };      // abgeloest, wartet auf den Lader
+    bach::UserFugue* userCurrent = nullptr;                     // It belongs to the audio thread
+    std::atomic<bach::UserFugue*> userIncoming { nullptr };     // Deposited from the loader
+    std::atomic<bach::UserFugue*> userRetired { nullptr };      // Retired object awaiting collection by the loader.
     bach::Fugue userView {};
     uint32_t rng = 1u;
 
     std::array<Wanderer, numWanderers> wander;
     std::array<Layer, numLayers> layers;
     std::array<LadderFilter, 2> filter;
-    std::array<LadderFilter, 2> filterIn;                      // eigenes Paar fuer den Effekt-Eingang
+    std::array<LadderFilter, 2> filterIn;                      // own pair for the effect input
     std::array<Svf, 2> svf;
     Targets target;
     drone::Ensemble ensemble;

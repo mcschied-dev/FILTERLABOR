@@ -2,21 +2,18 @@
 #include <cmath>
 
 /**
-    "Fett": Saettigungsstufe hinter dem Filter, zwei Regler.
-
-    Fett   0..1: erst sanfte Kompression, dann zunehmend Verzerrung, dabei wird es lauter.
-                 Kette: Kompressor (Schwelle sinkt, Ratio steigt) -> Verstaerkung -> weicher Begrenzer.
-    Farbe  0..1: hebt vor der Saettigung die Hoehen an, dadurch entstehen dort mehr Obertoene.
-
-    Bei Fett = 0 laeuft das Signal unveraendert durch (dann auch unbegrenzt). Ab Fett 5 % bleibt der
-    Ausgang dieser Stufe unter ceiling. Das Heruntertakten und der Regler Gain koennen danach wieder
-    darueber gehen, den Schutz am Ausgang uebernimmt der Processor.
-    Reines C++ ohne JUCE, laeuft im ueberabgetasteten Takt (siehe tests/fattener_test.cpp).
+    "Fat": saturation level behind the filter, two controls. Fat 0..1: first gentle compression, then
+    increasingly distortion, and then it becomes louder. Chain: compressor (threshold decreases, ratio
+    increases) -> reinforcement -> soft limiter. Color 0..1: raises the heights before saturation, thereby
+    creating more overtones there. If fat =0, the signal passes through unchanged (then also unlimited). From
+    fat 5%, the output of this stage remains below ceiling. The down-clocking and the control gain can then go
+    over again, the protection at the output is taken over by the processor. Pure C++ without JUCE, runs in
+    the oversampled clock (see tests/fattener_test.cpp).
 */
 class Fattener
 {
 public:
-    static constexpr float ceiling = 0.89f;        // ca. -1 dB
+    static constexpr float ceiling = 0.89f;        // Approximately -1 dB
 
     void prepare (double sampleRate) noexcept
     {
@@ -46,7 +43,7 @@ public:
         {
             fat = 0.0f;
             meter = 0.0f;
-            return;                                 // aus: bitgenau durchreichen
+            return;                                 // Bit-exact bypass when off
         }
 
         float* ch[2] = { left, right };
@@ -56,13 +53,13 @@ public:
             fat   += smoothing * (fatTarget - fat);
             color += smoothing * (colorTarget - color);
 
-            const float wet      = fat < 0.05f ? fat * 20.0f : 1.0f;      // weiches Einblenden
+            const float wet      = fat < 0.05f ? fat * 20.0f : 1.0f;      // Soft blending
             const float thrDb    = -6.0f - 18.0f * fat;
-            const float slope    = 1.0f - 1.0f / (1.0f + 5.0f * fat);     // Anteil, der weggeregelt wird
+            const float slope    = 1.0f - 1.0f / (1.0f + 5.0f * fat);     // Percentage that is controlled
             const float driveDb  = 24.0f * fat;
             const float emphasis = 2.5f * color * wet;
 
-            // Hoehen betonen (Farbe), gemeinsamer Pegeldetektor fuer beide Kanaele
+            // Boost treble before saturation and share the level detector across channels.
             float x[2];
             float peak = 0.0f;
             for (int c = 0; c < 2; ++c)
@@ -85,7 +82,7 @@ public:
             {
                 const float driven = x[c] * gain;
                 const float a = std::fabs (driven);
-                // weicher Begrenzer: y = x / (1 + |x|^p)^(1/p), p = 2.5
+                // soft limiter: y = x / (1 + |x|^p)^(1/p), p = 2.5
                 const float shaped = driven / std::pow (1.0f + std::pow (a, 2.5f), 0.4f);
                 if (a > 1.0e-6f)
                     worst = std::fmax (worst, 1.0f - std::fabs (shaped) / a);
@@ -96,7 +93,7 @@ public:
         }
     }
 
-    /** Wie stark der Begrenzer gerade zupackt, 0..1. Fuer die Anzeige. */
+    /** Current limiter activity for the display, 0..1 */
     float activity() const noexcept     { return meter; }
 
 private:
