@@ -2,6 +2,13 @@
 // sounds.
 //   cmake --build build --target found_test && ./build/found_test
 #include "../Source/FoundSounds.h"
+#include "../Source/FoundFollower.h"
+#include "../Source/Fft.h"
+#include <complex>
+#include <limits>
+#include <memory>
+#include <thread>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -104,6 +111,97 @@ struct Rig
     float peak = 0.0f, jump = 0.0f, lastL = 0.0f;
     bool finite = true;
 };
+
+/** Averaged power spectrum (Kaiser window with beta 16, side lobes far below -120 dB, half overlap), bins 0 to
+    N / 2, each bin scaled so that the bins of white noise with variance v sum to v. */
+std::vector<double> powerSpectrum (const std::vector<float>& x, int order)
+{
+    const spectral::Fft fft (order);
+    const size_t n = (size_t) fft.size();
+    std::vector<double> window (n), sum (n / 2 + 1, 0.0);
+    const double beta = 16.0, norm = 1.0 / spectral::sinc_detail::besselI0 (beta);
+    double energy = 0.0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double r = 2.0 * (double) i / (double) (n - 1) - 1.0;
+        window[i] = spectral::sinc_detail::besselI0 (beta * std::sqrt (std::max (0.0, 1.0 - r * r))) * norm;
+        energy += window[i] * window[i];
+    }
+    std::vector<std::complex<double>> data (n);
+    int frames = 0;
+    for (size_t start = 0; start + n <= x.size(); start += n / 2, ++frames)
+    {
+        for (size_t i = 0; i < n; ++i)
+            data[i] = { window[i] * (double) x[start + i], 0.0 };
+        fft.forward (data.data());
+        for (size_t k = 0; k <= n / 2; ++k)
+            sum[k] += std::norm (data[k]);
+    }
+    for (auto& v : sum)
+        v *= 2.0 / ((double) n * energy * (double) std::max (1, frames));
+    return sum;
+}
+
+struct Line { double spurDb = 0.0, hz = 0.0; };
+
+/** Strongest bin that is not the line (above 100 Hz, more than 30 Hz away from it) relative to the line peak,
+    and the line frequency from a parabola through the log power of the three top bins. */
+Line measureLine (const std::vector<double>& p, double rate, double lineHz)
+{
+    const double binHz = rate / (double) (2 * (p.size() - 1));
+    size_t top = (size_t) ((lineHz - 50.0) / binHz);
+    for (size_t k = top; k < (size_t) ((lineHz + 50.0) / binHz); ++k)
+        if (p[k] > p[top]) top = k;
+    const double a = std::log (p[top - 1]), b = std::log (p[top]), c = std::log (p[top + 1]);
+    Line line;
+    line.hz = ((double) top + 0.5 * (a - c) / (a - 2.0 * b + c)) * binHz;
+    double spur = 0.0;
+    for (size_t k = 0; k < p.size(); ++k)
+    {
+        const double f = (double) k * binHz;
+        if (f >= 100.0 && std::abs (f - lineHz) > 30.0)
+            spur = std::max (spur, p[k]);
+    }
+    line.spurDb = 10.0 * std::log10 (std::max (spur, 1.0e-30) / p[top]);
+    return line;
+}
+
+/** Power between lo and hi in dB from a spectrum of powerSpectrum. */
+double bandDb (const std::vector<double>& p, double rate, double lo, double hi)
+{
+    const double binHz = rate / (double) (2 * (p.size() - 1));
+    double sum = 0.0;
+    for (size_t k = 0; k < p.size(); ++k)
+        if ((double) k * binHz >= lo && (double) k * binHz < hi)
+            sum += p[k];
+    return 10.0 * std::log10 (sum);
+}
+
+/** White noise from a fixed seed (uniform, amplitude a). */
+std::vector<float> noise (size_t length, float a, uint32_t seed)
+{
+    std::vector<float> v (length);
+    for (auto& x : v)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        x = a * ((float) (seed >> 8) * (2.0f / 16777216.0f) - 1.0f);
+    }
+    return v;
+}
+
+/** Renders the left output of a mixer at rate that plays only the clip made first, from second from to to. */
+std::vector<float> playLeft (double rate, const std::function<found::Sample* (int)>& make, double from, double to)
+{
+    Rig rig (rate);
+    rig.make = make;
+    rig.params.on = true;
+    rig.params.level = 1.0f;
+    rig.params.density = 1.0f;
+    rig.params.toneHz = 20000.0f;
+    std::vector<float> out;
+    rig.render (to, [&] (float l, float, long t) { if (t >= (long) (from * rate)) out.push_back (l); });
+    return out;
+}
 }
 
 int main()
@@ -347,6 +445,324 @@ int main()
         const double after = pitch (2.0);
         check (std::abs (before - 440.0) < 1.0 && std::abs (after - 440.0) < 1.0,
                "Wechsel von 48 auf 96 kHz im laufenden Klang: " + num (before, 1) + " Hz davor, " + num (after, 1) + " Hz danach (vorher 880 Hz)");
+    }
+
+    // Clips are converted to the host rate with the band limited resampler (found::toRate)
+    std::printf ("\nAbtastrate\n");
+    {
+        const int aliveBefore = found::Sample::alive.load();
+        const double source = 44100.0, host = 48000.0;
+        auto sine = [] (double seconds, double hz, double rate, float amplitude, int token)
+        {
+            auto* s = new found::Sample();
+            s->sampleRate = rate;
+            s->token = token;
+            s->left.resize ((size_t) (seconds * rate));
+            for (size_t i = 0; i < s->left.size(); ++i)
+                s->left[i] = amplitude * (float) std::sin (2.0 * pi * hz * (double) i / rate);
+            s->right = s->left;
+            return s;
+        };
+        // only the first clip sounds, the others are empty and skipped
+        auto clip = [&] (bool convert, const std::function<found::Sample* (int)>& first)
+        {
+            return [=] (int token) {
+                auto* s = token == 1 ? first (token) : makeTone (0.0, 1000.0, source, 0, false, token);
+                if (convert) found::toRate (*s, host);
+                return s;
+            };
+        };
+
+        // 1. and 2. a 15 kHz line at 44.1 kHz, played at 48 kHz, steady part from 13.7 to 17.7 s (fades end by 12.2 s)
+        {
+            auto first = [&] (int token) { return sine (30.0, 15000.0, source, 0.25f, token); };
+            const auto converted = measureLine (powerSpectrum (playLeft (host, clip (true, first), 13.7, 17.7), 16), host, 15000.0);
+            const auto hermite = measureLine (powerSpectrum (playLeft (host, clip (false, first), 13.7, 17.7), 16), host, 15000.0);
+            check (converted.spurDb <= -90.0 && std::abs (converted.hz - 15000.0) < 0.5,
+                   "15 kHz aus 44,1 kHz, umgerechnet: alles andere " + num (-converted.spurDb, 1) + " dB unter der Linie, Linie bei " + num (converted.hz, 3) + " Hz");
+            check (std::isfinite (hermite.spurDb), "dasselbe ueber die Hermite-Interpolation: " + num (-hermite.spurDb, 1) + " dB unter der Linie, Linie bei " + num (hermite.hz, 3) + " Hz");
+            check (converted.spurDb <= hermite.spurDb - 30.0, "umgerechnet " + num (hermite.spurDb - converted.spurDb, 1) + " dB besser als Hermite (verlangt 30 dB)");
+        }
+
+        // 3. the highs of white noise: 16 to 20 kHz after toRate against the source, and the loss through Hermite
+        {
+            const auto source30 = noise ((size_t) (30.0 * source), 0.25f, 4711u);
+            auto first = [&] (int token) {
+                auto* s = new found::Sample();
+                s->sampleRate = source;
+                s->token = token;
+                s->left = source30;
+                return s;
+            };
+            std::unique_ptr<found::Sample> converted (first (1));
+            found::toRate (*converted, host);
+            const double before = bandDb (powerSpectrum (source30, 16), source, 16000.0, 20000.0);
+            const double after = bandDb (powerSpectrum (converted->left, 16), host, 16000.0, 20000.0);
+            // Through the mixer both paths share the same filters and gains, so their difference is the reading alone.
+            const double mixConverted = bandDb (powerSpectrum (playLeft (host, clip (true, first), 13.7, 17.7), 16), host, 16000.0, 20000.0);
+            const double mixHermite = bandDb (powerSpectrum (playLeft (host, clip (false, first), 13.7, 17.7), 16), host, 16000.0, 20000.0);
+            check (std::abs (after - before) < 0.2, "Rauschen 16 bis 20 kHz nach toRate " + num (after - before, 3) + " dB gegen die Quelle");
+            check (std::isfinite (mixHermite), "ueber die Hermite-Interpolation " + num (mixHermite - mixConverted + after - before, 2) + " dB gegen die Quelle (im Mischer gemessen)");
+        }
+
+        // 4. equal rates: nothing changes, the mixer plays bit-exact as before
+        {
+            std::unique_ptr<found::Sample> a (sine (20.0, 997.0, host, 0.25f, 1));
+            const auto left = a->left;
+            found::toRate (*a, host);
+            found::toRate (*a, host + 0.005);
+            found::toRate (*a, 0.0);
+            check (a->left == left && a->right == left && a->sampleRate == host, "gleiche Rate (auch 0,005 Hz daneben) und unbekannte Rate: der Klang bleibt bitgleich");
+
+            auto make = [&] (bool convert) {
+                return [&, convert] (int token) {
+                    auto* s = makeTone (token % 3 == 1 ? 20.0 : 0.0, 300.0 + 10.0 * token, host, 0, token % 2 == 0, token);
+                    if (convert) found::toRate (*s, host);
+                    return s;
+                };
+            };
+            const auto plain = playLeft (host, make (false), 0.0, 40.0), through = playLeft (host, make (true), 0.0, 40.0);
+            double energy = 0.0;
+            for (float v : plain) energy += (double) v * v;
+            check (plain == through && energy > 0.0, "gleiche Rate: der Mischer gibt mit und ohne toRate dieselben Samples aus (40 s)");
+        }
+
+        // 5. a step of exactly 1 reads the clip exactly. In front of the filters: the reader at whole positions.
+        //    In the mixer the filters, the envelope and the random gain make a direct compare with the clip
+        //    impossible, so the check is when a change of a single sample of the clip reaches the output.
+        {
+            std::vector<float> ramp ((size_t) (20.0 * host));
+            for (size_t i = 0; i < ramp.size(); ++i)
+                ramp[i] = -0.25f + 0.5f * (float) (i % 4801) / 4800.0f;
+            bool exact = true;
+            for (long i = 0; i < (long) ramp.size(); ++i)
+                exact = exact && found::Mixer::hermite (ramp, i, 0.0f) == ramp[(size_t) i];
+            check (exact, "Hermite an ganzen Stellen liefert genau das Sample (Rampe, " + std::to_string (ramp.size()) + " Stellen)");
+
+            auto firstChange = [&] (double rate, long changed)
+            {
+                std::vector<float> data ((size_t) (20.0 * rate));
+                for (size_t i = 0; i < data.size(); ++i)
+                    data[i] = -0.25f + 0.5f * (float) (i % 4801) / 4800.0f;
+                auto make = [&] (long at) {
+                    return [&, at, rate] (int token) {
+                        auto* s = new found::Sample();
+                        s->sampleRate = rate;
+                        s->token = token;
+                        if (token == 1) { s->left = data; if (at >= 0) s->left[(size_t) at] += 0.125f; }
+                        return s;
+                    };
+                };
+                const auto a = playLeft (host, make (-1), 0.0, 4.0), b = playLeft (host, make (changed), 0.0, 4.0);
+                long first = -1, sounding = -1;
+                for (size_t i = 0; i < a.size(); ++i)
+                {
+                    if (first < 0 && a[i] != b[i]) first = (long) i;
+                    if (sounding < 0 && a[i] != 0.0f) sounding = (long) i;
+                }
+                return std::pair<long, long> { first, sounding };
+            };
+            const auto [one, start] = firstChange (host, 12345);
+            const auto [two, start2] = firstChange (host, 54321);
+            // the clip starts at sample start - 1: its first read has envelope 0
+            check (one - 12345 == start - 1 && two - 54321 == start - 1 && start2 == start && start > 0,
+                   "Schritt 1: eine Aenderung an Sample 12345 und 54321 kommt genau " + std::to_string (one - 12345) + " Samples nach ihrem Platz im Klang an, der Klang beginnt bei Sample " + std::to_string (start - 1));
+            const auto [hOne, hStart] = firstChange (source, 12345);
+            std::printf ("        zum Vergleich Hermite (44,1 kHz): die Aenderung an Sample 12345 kommt bei Ausgang %ld an, genau gelesen waere %.1f\n",
+                         hOne, (double) (hStart - 1) + 12345.0 * host / source);
+        }
+
+        // 6. lengths
+        {
+            std::unique_ptr<found::Sample> a (sine (1.0, 440.0, source, 0.25f, 1)), b (sine (1.0, 440.0, source, 0.25f, 1));
+            const size_t original = a->left.size();
+            found::toRate (*a, 48000.0);
+            found::toRate (*b, 96000.0);
+            check (original == 44100 && a->left.size() == 48000 && a->right.size() == 48000 && b->left.size() == 96000 && b->sampleRate == 96000.0,
+                   "Laenge: 44100 Samples bei 44,1 kHz ergeben " + std::to_string (a->left.size()) + " bei 48 kHz und " + std::to_string (b->left.size()) + " bei 96 kHz");
+        }
+
+        // 7. time for a 45 s stereo excerpt
+        {
+            std::unique_ptr<found::Sample> a (new found::Sample());
+            a->sampleRate = source;
+            a->left = noise ((size_t) (45.0 * source), 0.25f, 99u);
+            a->right = noise ((size_t) (45.0 * source), 0.25f, 101u);
+            const auto t0 = std::chrono::steady_clock::now();
+            found::toRate (*a, host);
+            const double seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+            check (seconds < 1.5 && a->left.size() == (size_t) (45.0 * host), "45 s Stereo von 44,1 auf 48 kHz in " + num (seconds, 3) + " s (verlangt unter 1,5 s)");
+        }
+
+        // 9. cancel: a set flag leaves the clip untouched, the worst case is timed, a flag set meanwhile stops it soon
+        {
+            std::unique_ptr<found::Sample> a (sine (30.0, 440.0, source, 0.25f, 1));
+            const auto left = a->left, right = a->right;
+            const std::atomic<bool> stop { true };
+            const auto t0 = std::chrono::steady_clock::now();
+            const bool done = found::toRate (*a, host, &stop);
+            const double seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+            check (! done && a->left == left && a->right == right && a->sampleRate == source && seconds < 0.05,
+                   "Abbruch schon gesetzt: toRate meldet false nach " + num (seconds * 1000.0, 2) + " ms, Laenge, Rate und Daten unveraendert");
+
+            auto worst = [&] {
+                auto* s = new found::Sample();
+                s->sampleRate = source;
+                s->left = noise ((size_t) (120.0 * source), 0.25f, 7u);
+                s->right = noise ((size_t) (120.0 * source), 0.25f, 8u);
+                return std::unique_ptr<found::Sample> (s);
+            };
+            {
+                auto w = worst();
+                const auto t1 = std::chrono::steady_clock::now();
+                found::toRate (*w, 192000.0);
+                const double s = std::chrono::duration<double> (std::chrono::steady_clock::now() - t1).count();
+                const double mb = (double) (w->left.size() + w->right.size()) * sizeof (float) / (1024.0 * 1024.0);
+                std::printf ("        schlimmster Fall, 120 s Stereo von 44,1 auf 192 kHz: %.3f s, umgerechneter Klang %.1f MB\n", s, mb);
+            }
+            {
+                auto w = worst();
+                const auto copy = w->left;
+                std::atomic<bool> flag { false };
+                std::chrono::steady_clock::time_point setAt;
+                std::thread canceller ([&] {
+                    std::this_thread::sleep_for (std::chrono::milliseconds (100));
+                    setAt = std::chrono::steady_clock::now();
+                    flag.store (true);
+                });
+                const bool finished = found::toRate (*w, 192000.0, &flag);
+                const auto returned = std::chrono::steady_clock::now();
+                canceller.join();
+                const double late = std::chrono::duration<double> (returned - setAt).count();
+                check (! finished && w->left == copy && w->sampleRate == source && late < 0.3,
+                       "Abbruch 100 ms nach Beginn des schlimmsten Falls: toRate meldet false " + num (late * 1000.0, 1) + " ms nach dem Setzen, Klang unveraendert");
+            }
+        }
+
+        check (found::Sample::alive.load() == aliveBefore, "Abtastrate: alle Klaenge wieder geloescht (" + std::to_string (found::Sample::alive.load() - aliveBefore) + " uebrig)");
+    }
+
+    // The follower that reports events in the Found Sounds (FoundFollower.h)
+    std::printf ("\nFolger (Resonanz der Umgebung)\n");
+    {
+        const double rate = 48000.0;
+        // level in dB over time, noise with a fixed seed, returns the drive after every block
+        auto curve = [&] (const std::function<double (double)>& levelDb, double seconds, int block, double scale = 1.0)
+        {
+            found::Follower f;
+            f.prepare (rate);
+            std::vector<float> l ((size_t) block), r ((size_t) block), out;
+            unsigned int seed = 12345u;
+            auto noise = [&seed] { seed = seed * 1664525u + 1013904223u; return (float) ((seed >> 8) & 0xffffff) / 8388608.0f - 1.0f; };
+            for (long pos = 0; pos < (long) (seconds * rate); pos += block)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    const double db = levelDb ((double) (pos + i) / rate);
+                    const float gain = db <= -200.0 ? 0.0f : (float) (scale * std::sqrt (3.0) * std::pow (10.0, db / 20.0));
+                    l[(size_t) i] = gain * noise();
+                    r[(size_t) i] = gain * noise();
+                }
+                out.push_back (f.process (l.data(), r.data(), block));
+            }
+            return out;
+        };
+        auto at = [&] (const std::vector<float>& c, double seconds, int block) { return c[std::min (c.size() - 1, (size_t) (seconds * rate / block))]; };
+        auto maxIn = [&] (const std::vector<float>& c, double from, double to, int block)
+        {
+            float m = 0.0f;
+            for (size_t i = (size_t) (from * rate / block); i < std::min (c.size(), (size_t) (to * rate / block)); ++i) m = std::max (m, c[i]);
+            return m;
+        };
+
+        // 1) silence
+        {
+            const auto c = curve ([] (double) { return -300.0; }, 5.0, 512);
+            check (maxIn (c, 0.0, 5.0, 512) == 0.0f, "Folger: Stille ergibt 0");
+        }
+
+        // 2) a steady noise is no event, a burst of 12 dB is one
+        auto burst = [] (double t) { return t >= 60.0 && t < 62.0 ? -14.0 : -26.0; };
+        const auto c = curve (burst, 90.0, 512);
+        {
+            const float steady = maxIn (c, 45.0, 60.0, 512);
+            double reached = -1.0, gone = -1.0;
+            for (size_t i = (size_t) (60.0 * rate / 512); i < c.size(); ++i)
+            {
+                const double t = (double) i * 512.0 / rate;
+                if (reached < 0.0 && c[i] > 0.9f) reached = t - 60.0;
+                if (reached >= 0.0 && gone < 0.0 && t > 62.0 && c[i] == 0.0f) gone = t - 62.0;
+            }
+            check (steady < 0.05f, "Folger: gleichmaessiges Rauschen ergibt " + num (steady, 3) + " (Sekunde 45 bis 60)");
+            check (reached >= 0.0 && reached < 0.5, "Folger: ein Schlag von +12 dB steuert in " + num (reached, 2) + " s ueber 90 % aus");
+            check (gone > 1.0 && gone < 10.0, "Folger: " + num (gone, 1) + " s nach dem Schlag wieder bei 0");
+            check (maxIn (c, 75.0, 90.0, 512) < 0.05f, "Folger: danach bleibt es ruhig");
+        }
+
+        // 3) the level of the recordings does not matter
+        {
+            const auto quiet = curve (burst, 90.0, 512, 0.2);
+            float diff = 0.0f;
+            for (size_t i = (size_t) (2.0 * rate / 512); i < c.size(); ++i) diff = std::max (diff, std::abs (c[i] - quiet[i]));
+            check (diff < 0.01f, "Folger: derselbe Verlauf 14 dB leiser, Abweichung " + num (diff, 4));
+        }
+
+        // 4) a recording fading in over 8 s after silence is an event, and becomes normal again
+        {
+            auto fade = [] (double t) { return t < 5.0 ? -300.0 : (t < 13.0 ? -26.0 + 40.0 * std::log10 (std::max (1.0e-6, (t - 5.0) / 8.0)) : -26.0); };
+            const auto f = curve (fade, 80.0, 512);
+            double gone = -1.0;
+            for (size_t i = (size_t) (13.0 * rate / 512); i < f.size(); ++i)
+                if (f[i] == 0.0f) { gone = (double) i * 512.0 / rate - 13.0; break; }
+            check (maxIn (f, 5.0, 13.0, 512) > 0.9f, "Folger: ein einsetzender Klang steuert voll aus");
+            check (gone > 5.0 && gone < 40.0, "Folger: " + num (gone, 1) + " s nach dem Einblenden ist der Klang das neue Normal");
+        }
+
+        // 5) the block size does not matter
+        {
+            const auto small = curve (burst, 70.0, 64), large = curve (burst, 70.0, 1024);
+            float diff = 0.0f;
+            // the rising edge itself is left out: a block of 1024 samples reports it up to 21 ms later
+            for (double t = 59.0; t < 69.0; t += 0.05)
+                if (t < 59.9 || t > 60.4) diff = std::max (diff, std::abs (at (small, t, 64) - at (large, t, 1024)));
+            auto reach = [&] (const std::vector<float>& c, int block)
+            {
+                for (size_t i = (size_t) (60.0 * rate / block); i < c.size(); ++i)
+                    if (c[i] > 0.9f) return (double) (i + 1) * block / rate - 60.0;
+                return -1.0;
+            };
+            const double early = reach (small, 64), late = reach (large, 1024);
+            check (diff < 0.03f, "Folger: Bloecke von 64 und 1024 Samples, Abweichung " + num (diff, 3));
+            check (early > 0.0 && late > 0.0 && std::abs (early - late) < 0.03,
+                   "Folger: der Schlag kommt mit beiden Blockgroessen gleich schnell an (" + num (early, 3) + " und " + num (late, 3) + " s)");
+        }
+
+        // 6) broken input
+        {
+            found::Follower f;
+            f.prepare (rate);
+            std::vector<float> l (256, std::numeric_limits<float>::quiet_NaN()), r (256, std::numeric_limits<float>::infinity());
+            const float bad = f.process (l.data(), r.data(), 256);
+            std::fill (l.begin(), l.end(), 0.1f); std::fill (r.begin(), r.end(), 0.1f);
+            float last = 0.0f;
+            for (int i = 0; i < 400; ++i) last = f.process (l.data(), r.data(), 256);
+            check (std::isfinite (bad) && bad == 0.0f && std::isfinite (last) && last > 0.0f, "Folger: NaN am Eingang zaehlt als Stille, danach geht es weiter");
+            check (f.process (nullptr, nullptr, 256) >= 0.0f, "Folger: ohne Puffer kein Absturz");
+        }
+
+        // 7) cost
+        {
+            found::Follower f;
+            f.prepare (rate);
+            std::vector<float> l (512), r (512);
+            for (size_t i = 0; i < l.size(); ++i) { l[i] = 0.1f * (float) std::sin (0.05 * (double) i); r[i] = 0.07f * (float) std::cos (0.03 * (double) i); }
+            const auto start = std::chrono::steady_clock::now();
+            float keep = 0.0f;
+            const int blocks = 60 * 48000 / 512;
+            for (int b = 0; b < blocks; ++b) keep += f.process (l.data(), r.data(), 512);
+            const double ns = std::chrono::duration<double, std::nano> (std::chrono::steady_clock::now() - start).count() / (double) (blocks * 512);
+            check (ns < 20.0 && std::isfinite (keep), "Folger: Rechenzeit " + num (ns, 1) + " ns je Sample");
+        }
     }
 
     std::printf (failures == 0 ? "\nAlle Tests bestanden\n" : "\n%d Tests fehlgeschlagen\n", failures);

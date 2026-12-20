@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-project(Filterlabor VERSION 0.1.0 LANGUAGES C CXX)
+project(Filterlabor VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,7 +40,8 @@ juce_add_plugin(Filterlabor
 target_sources(Filterlabor PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/FoundLibrary.cpp)
+    Source/FoundLibrary.cpp
+    Source/PadSource.cpp)
 
 target_compile_definitions(Filterlabor PUBLIC
     JUCE_WEB_BROWSER=0
@@ -75,7 +76,8 @@ juce_add_plugin(FilterlaborFX
 target_sources(FilterlaborFX PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/FoundLibrary.cpp)
+    Source/FoundLibrary.cpp
+    Source/PadSource.cpp)
 
 target_compile_definitions(FilterlaborFX PUBLIC
     FILTERLABOR_FX=1
@@ -101,6 +103,11 @@ add_executable(found_test EXCLUDE_FROM_ALL tests/found_test.cpp)
 add_executable(eq_test EXCLUDE_FROM_ALL tests/eq_test.cpp)
 add_executable(air_test EXCLUDE_FROM_ALL tests/air_test.cpp)
 add_executable(midifugue_test EXCLUDE_FROM_ALL tests/midifugue_test.cpp)
+add_executable(spectral_test EXCLUDE_FROM_ALL tests/spectral_test.cpp)
+add_executable(evolution_test EXCLUDE_FROM_ALL tests/evolution_test.cpp)
+add_executable(mutation_test EXCLUDE_FROM_ALL tests/mutation_test.cpp)
+add_executable(padplayer_test EXCLUDE_FROM_ALL tests/padplayer_test.cpp)
+add_executable(pad_test EXCLUDE_FROM_ALL tests/pad_test.cpp)
 
 # Comparison with foreign models (tests/reference) and the precisely solved model equation:
 #   cmake --build build --target compare_test && ./build/compare_test
@@ -114,10 +121,25 @@ target_sources(processor_test PRIVATE
     tests/processor_test.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/FoundLibrary.cpp)
+    Source/FoundLibrary.cpp
+    Source/PadSource.cpp)
 target_include_directories(processor_test PRIVATE Source)
 target_compile_definitions(processor_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(processor_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
+# Check and render own drone presets (a preset pack) with the real processor, see tools/pack_bauen.py.
+#   cmake --build build --target pack_test && ./build/pack_test_artefacts/Release/pack_test presets/wandel-pack
+juce_add_console_app(pack_test PRODUCT_NAME "pack_test")
+set_target_properties(pack_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(pack_test PRIVATE
+    tests/pack_test.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/FoundLibrary.cpp
+    Source/PadSource.cpp)
+target_include_directories(pack_test PRIVATE Source)
+target_compile_definitions(pack_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(pack_test PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
 # Render a tab to PNG and simulate mouse input without a display. See tools/preview.sh.
 #   cmake --build build --target ui_preview && ./build/ui_preview_artefacts/Release/ui_preview bild.png
@@ -127,7 +149,8 @@ target_sources(ui_preview PRIVATE
     tests/ui_preview.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
-    Source/FoundLibrary.cpp)
+    Source/FoundLibrary.cpp
+    Source/PadSource.cpp)
 target_include_directories(ui_preview PRIVATE Source)
 target_compile_definitions(ui_preview PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(ui_preview PRIVATE juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
@@ -142,16 +165,29 @@ target_include_directories(render_drone PRIVATE Source)
 add_executable(regler EXCLUDE_FROM_ALL tools/regler.cpp)
 target_include_directories(regler PRIVATE Source)
 
+# Render the sound surface of a recording (raw float stereo at 48 kHz on standard input) as a WAV file.
+#   cmake --build build --target flaeche && ffmpeg -v error -i in.ogg -f f32le -ac 2 -ar 48000 - | ./build/flaeche aus.wav 0.7 8 25 38 45 50
+add_executable(flaeche EXCLUDE_FROM_ALL tools/flaeche.cpp)
+target_include_directories(flaeche PRIVATE Source)
+
 # All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
 set_source_files_properties(Source/UiLanguage.cpp PROPERTIES
     COMPILE_DEFINITIONS "FILTERLABOR_UI_PREVIEW=$<STREQUAL:$<TARGET_PROPERTY:NAME>,ui_preview>")
 add_test(NAME language_test COMMAND ui_preview)
 set_tests_properties(language_test PROPERTIES ENVIRONMENT "FL_LANGUAGE_TEST=1")
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test ui_preview)
-foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test compare_test processor_test)
+add_test(NAME theme_test COMMAND ui_preview)
+set_tests_properties(theme_test PROPERTIES ENVIRONMENT "FL_THEME_TEST=1")
+add_test(NAME weather_test COMMAND ui_preview)
+set_tests_properties(weather_test PROPERTIES ENVIRONMENT "FL_WEATHER_TEST=1")
+add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test processor_test pack_test ui_preview)
+foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
+# The preset pack, full windows (20 s preroll, 30 s measured, level against six factory presets, about 20 s)
+add_test(NAME pack_test COMMAND pack_test ${CMAKE_SOURCE_DIR}/presets/wandel-pack)
+# The installer of the pack in throw-away home folders (never the real one, a few seconds)
+add_test(NAME pack_installer_test COMMAND /bin/bash ${CMAKE_SOURCE_DIR}/tests/pack_installer_test.sh ${CMAKE_SOURCE_DIR}/presets/wandel-pack)
 
 # Order corresponds to the six ambient-out presets 190 to 195.
 juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData.h SOURCES
@@ -177,7 +213,7 @@ juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData
     Assets/Ambient/ascheregen.png
     Assets/Ambient/nachtschicht.png
     Assets/Ambient/morgennebel.png)
-foreach(target Filterlabor FilterlaborFX processor_test ui_preview)
+foreach(target Filterlabor FilterlaborFX processor_test pack_test ui_preview)
     target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp)
     target_link_libraries(${target} PRIVATE AmbientImages)
 endforeach()

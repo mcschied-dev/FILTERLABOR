@@ -21,7 +21,7 @@ struct DronePreset
     int   src[5];                               // generator per layer (drone::Source): sub, ground, middle, high, air
     float move, tempo, beat, drift, filterMove, width, noise, noiseColor, levelDb;
     float layer[5];                             // Sub, ground, middle, high, air
-    int   fugue, fugueMode;                     // 0 = no fugue, otherwise 1..bach::numFugues
+    int   fugue, fugueMode;                     // 0 = no fugue, otherwise a value of droneFugue with a built-in piece (bach::fugue)
     float fugueCycle;
 
     float cutoff, resonance, driveDb;           // Filter A

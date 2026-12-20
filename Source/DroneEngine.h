@@ -30,7 +30,7 @@ struct DroneParams
     std::array<int, 5> source { 0, 0, 0, 0, 0 };    // Generator per layer (drone::Source)
 
     // The fugue supplies the melody and chords.
-    int   fugue = 0;                    // 0 = off, 1..bach::numFugues = built-in, bach::userChoice = custom MIDI
+    int   fugue = 0;                    // 0 = off, bach::userChoice (8) = custom MIDI, else a built-in piece, see bach::fugue
     int   fugueMode = bach::both;       // bach::Mode: chords, melody or both
     float fugueCycle = 60.0f;           // Seconds for a run through the theme
 
@@ -59,6 +59,13 @@ struct DroneParams
     float inputLfoHz = 2.0f;            // LFO on the cutoff, only for the input
     float inputLfoOct = 0.0f;
     drone::EnsembleParams ensemble;
+
+    // Response to the Found Sounds, 0..1 (control times found::Follower): lifts the upper layers by up to 5 dB and
+    // opens the cutoff by up to 1.5 octaves. 0 = as before.
+    float respond = 0.0f;
+
+    // Sound surface: set by the caller while the pad sounds or is about to (see process). It opens the input path.
+    bool padActive = false;
 };
 
 /**
@@ -177,6 +184,7 @@ public:
         binGain = 0.0f;
         binGlide = 1.0 - std::exp (-(double) controlInterval / (0.2 * sr));
         fade = 0.0f;
+        respondNow = 0.0f;
         root = -1.0;
         cutoffOct[0] = cutoffOct[1] = -1.0;
         kNow = inNow = outNow = inOutNow = -1.0;
@@ -221,9 +229,17 @@ public:
         bass compensation. Mix the signals after filtering. Filter motion continues even with the drone
         layers off. A small input sees unity gain at zero resonance, 0 dB drive and full cutoff. Input
         buffers must not alias left or right.
+
+        padL, padR carry the sound surface at the engine's rate, already scaled by the caller. It is added to
+        the effect input in front of the same ladder pair (x = in * inputLevel + pad), so one pair filters
+        both; without an effect input the pad alone feeds it. p.padActive opens the gate of the input path
+        like a positive input gain. Once neither is active, the gate fades and the path rests as before.
+        Without pad buffers, or with padActive false and a closed gate, the result is bit-exact as without
+        them. Pad buffers must not alias left or right.
     */
     void process (float* left, float* right, int numSamples, const DroneParams& p,
-                  const float* inL = nullptr, const float* inR = nullptr) noexcept
+                  const float* inL = nullptr, const float* inR = nullptr,
+                  const float* padL = nullptr, const float* padR = nullptr) noexcept
     {
         // Pick up a new fugue once there is room to retire the previous one.
         if (userRetired.load (std::memory_order_acquire) == nullptr)
@@ -238,14 +254,18 @@ public:
 
         const bool hasInput = inL != nullptr && inR != nullptr;
         const float inputTarget = hasInput ? clamp (p.inputGain, 0.0f, 16.0f) : 0.0f;
+        const bool hasPad = padL != nullptr && padR != nullptr;
+        const bool padOn = hasPad && p.padActive;
+        const float gateTarget = inputTarget > 0.0f || padOn ? 1.0f : 0.0f;    // the input or the pad opens the gate
         if (fresh)
         {
             // first block after preparation: input without start-up, otherwise the first stop is missing
             inputNow = inputTarget;
-            inputGate = inputTarget > 0.0f ? 1.0f : 0.0f;
+            inputGate = gateTarget;
             fresh = false;
         }
-        const bool inputRuns = hasInput && (inputTarget > 0.0f || inputGate > 1.0e-5f);
+        const bool inputRuns = (hasInput || hasPad) && (gateTarget > 0.0f || inputGate > 1.0e-5f);
+        const bool padRuns = hasPad && inputRuns;
         if (! inputRuns && (inputNow != 0.0f || inputGate != 0.0f))
         {
             inputNow = inputGate = 0.0f;    // Reset the input path once it has faded out.
@@ -427,7 +447,7 @@ public:
                 inputNow += smooth * (inputTarget - inputNow);
                 // Output of the input filter: fades out when switched off (also a self-oscillation), then only
                 // empties
-                inputGate += smooth * ((inputTarget > 0.0f ? 1.0f : 0.0f) - inputGate);
+                inputGate += smooth * (gateTarget - inputGate);
                 if (lfoDepth > 0.0)
                 {
                     lfo = lfoDepth * std::sin (6.283185307179586 * lfoPhase);
@@ -456,7 +476,13 @@ public:
 
                 if (inputRuns)
                 {
-                    const float x = (c == 0 ? inL[i] : inR[i]) * inputNow;
+                    float x = hasInput ? (c == 0 ? inL[i] : inR[i]) * inputNow : 0.0f;
+                    if (padRuns)
+                    {
+                        // a broken pad sample counts as silence, otherwise it would poison the ladder for good
+                        const float v = c == 0 ? padL[i] : padR[i];
+                        x += std::isfinite (v) ? v : 0.0f;
+                    }
                     const double gIn = lfoDepth > 0.0 ? LadderFilter::coefficient (std::exp2 (cutoffOct[c] + lfo), sr) : g;
                     filterIn[c].process (inGain * (double) x, gIn, k);
 
@@ -528,6 +554,8 @@ public:
 private:
     static constexpr int numWanderers = 19;
     static constexpr int controlInterval = 64;
+    static constexpr float respondLift = 0.8f;          // upper layers at full response: factor 1.8, about 5 dB
+    static constexpr float respondOctaves = 1.5f;       // cutoff at full response
 
     static float clamp (float v, float lo, float hi) noexcept   { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -866,12 +894,22 @@ private:
         const float thinAmount = sounding ? clamp (p.thin, 0.0f, 1.0f) : 0.0f;
         const int lift = p.lift < 0 ? 0 : (p.lift > 2 ? 2 : p.lift);
 
+        // Response to the Found Sounds: rises within a good half second and recedes over three. The bass stays
+        // where it is, the root gives way a little, the three upper layers take the full lift.
+        const float respondGoal = sounding ? clamp (p.respond, 0.0f, 1.0f) : 0.0f;
+        if (respondNow != respondGoal)
+            respondNow = drone::approach (respondNow, respondGoal,
+                                          1.0f - std::exp (-(float) controlInterval / ((respondGoal > respondNow ? 0.6f : 3.0f) * (float) sr)));
+        const float respondShare[numLayers] = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f };
+
         for (int i = 0; i < numLayers; ++i)
         {
             auto& layer = layers[(size_t) i];
 
-            const float level = clamp (p.layer[(size_t) i], 0.0f, 1.0f) * (1.0f - depth * (0.5f + 0.5f * w[i]))
-                              * ensemble.level[(size_t) i];
+            float level = clamp (p.layer[(size_t) i], 0.0f, 1.0f) * (1.0f - depth * (0.5f + 0.5f * w[i]))
+                        * ensemble.level[(size_t) i];
+            if (respondNow > 0.0f)
+                level *= 1.0f + respondLift * respondNow * respondShare[i];
             layer.gainTarget = level * 0.5f * levelComp;
             layerNow[(size_t) i].store (level, std::memory_order_relaxed);
 
@@ -962,7 +1000,8 @@ private:
         target.binGain = binaural ? clamp (p.binauralGain, 0.0f, 1.0f) : 0.0f;
 
         target.res = w[16];
-        const double base = std::log2 ((double) p.cutoffHz) + (double) (p.filterMoveOct * w[15]);
+        const double base = std::log2 ((double) p.cutoffHz) + (double) (p.filterMoveOct * w[15])
+                          + (double) (respondOctaves * respondNow);
         const double spread = 0.06 * (double) p.width * (double) w[18];
         target.cutoffOct[0] = base + spread;
         target.cutoffOct[1] = base - spread;
@@ -1034,6 +1073,7 @@ private:
     bool fresh = true;                                         // first block after preparation or flushInput
     double airSum = 0.0;                                       // Air: sum of squares since last control tick
     float airFollow = 0.0f, airUp = 0.01f, airDown = 0.001f, airFast = 0.01f;
+    float respondNow = 0.0f;                                        // smoothed response to the Found Sounds, 0..1
     float smooth = 0.001f, fade = 0.0f, noiseGain = 0.0f, svfG = 0.01f;
     int counter = 0, fugueChoice = 0;
     float thinCoeff = 0.0f;                                    // Unmask: smoothing per control tick, spacing of pair search in control clocks

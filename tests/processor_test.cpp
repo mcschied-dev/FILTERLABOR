@@ -3,11 +3,18 @@
 // with their own reverb share, equalizer, own fugue from a MIDI file.
 //   cmake --build build --target processor_test && ./build/processor_test_artefacts/Release/processor_test
 #include "PluginProcessor.h"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <sys/stat.h>
+#include <thread>
 #include <vector>
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 namespace
 {
@@ -134,6 +141,18 @@ struct Rig
     bool finite = true;
 };
 
+/** Runs the message loop of the main thread for a while (JUCE allows runDispatchLoopUntil only with modal loops). */
+void dispatchMessages (int milliseconds)
+{
+   #if JUCE_MAC
+    CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.001 * milliseconds, false);
+   #elif JUCE_MODAL_LOOPS_PERMITTED
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+   #else
+    juce::Thread::sleep (milliseconds);
+   #endif
+}
+
 juce::String db (float gain)    { return juce::String (juce::Decibels::gainToDecibels (gain, -200.0f), 1) + " dB"; }
 
 /** Writes a WAV file (16 bit, mono) with a low tone and some noise. */
@@ -154,11 +173,1324 @@ void writeWav (const juce::File& file, double seconds, double hz, float amplitud
     file.getParentDirectory().createDirectory();
     file.replaceWithData (out.getData(), out.getDataSize());
 }
+
+/** Plays a rig in blocks and ticks the journey after every 0.2 s of audio, as the timer of the plugin would. */
+struct Player
+{
+    explicit Player (Rig& r) : rig (r) {}
+
+    /** Up to seconds of audio. until is asked after every tick and ends the run early when it says true. */
+    void play (double seconds, const std::function<bool()>& until = {})
+    {
+        const int block = rig.blockSize;
+        juce::AudioBuffer<float> buffer (2, block);
+        const int blocks = (int) std::ceil (seconds * rig.sampleRate / block);
+        const int tickEvery = (int) std::lround (0.2 * rig.sampleRate);
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::MidiBuffer midi;
+            buffer.clear();
+            rig.proc.processBlock (buffer, midi);
+            for (int i = 0; i < block; ++i)
+            {
+                const float l = buffer.getSample (0, i), r = buffer.getSample (1, i);
+                if (! std::isfinite (l) || ! std::isfinite (r)) { finite = false; continue; }
+                peak = juce::jmax (peak, std::abs (l), std::abs (r));
+                if (started)
+                    step = juce::jmax (step, std::abs (l - lastL), std::abs (r - lastR));
+                lastL = l; lastR = r; started = true;
+                sum += 0.5 * ((double) l * l + (double) r * r);
+                ++count;
+            }
+            sinceTick += block;
+            if (sinceTick >= tickEvery)
+            {
+                sinceTick -= tickEvery;
+                rig.proc.evolutionTick();
+                if (until && until())
+                    return;
+            }
+        }
+    }
+
+    /** Forgets step, peak and level (the run goes on without a gap). */
+    void measureFromHere()    { step = 0.0f; peak = 0.0f; sum = 0.0; count = 0; finite = true; }
+    float rmsDb() const       { return (float) (10.0 * std::log10 (sum / (double) std::max<long> (1, count) + 1.0e-20)); }
+
+    Rig& rig;
+    float step = 0.0f, peak = 0.0f, lastL = 0.0f, lastR = 0.0f;
+    bool started = false, finite = true;
+    double sum = 0.0;
+    long count = 0;
+    int sinceTick = 0;
+};
+
+std::vector<float> snapshot (FilterlaborProcessor& p)
+{
+    std::vector<float> values;
+    for (auto* q : p.getParameters())
+        values.push_back (q->getValue());
+    return values;
+}
+
+juce::String idOf (FilterlaborProcessor& p, int i)
+{
+    return static_cast<juce::RangedAudioParameter*> (p.getParameters()[i])->getParameterID();
+}
+
+/** Number of parameters that differ by more than tolerance (skip leaves some out), their IDs go to names. */
+int differences (FilterlaborProcessor& p, const std::vector<float>& a, const std::vector<float>& b, float tolerance,
+                 const std::function<bool (const juce::String&)>& skip = {}, juce::StringArray* names = nullptr)
+{
+    int n = 0;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+    {
+        const auto id = idOf (p, (int) i);
+        if (skip && skip (id))
+            continue;
+        if (std::abs (a[i] - b[i]) > tolerance)
+        {
+            ++n;
+            if (names != nullptr) names->add (id);
+        }
+    }
+    return n;
+}
+
+bool neverTravels (const juce::String& id)    { return id == "droneOn" || id == "droneBinaural" || id == "droneBinauralLevel"; }
+
+/** Evolution and mutation in the processor (Source/Evolution.h, Source/Mutation.h). */
+void evolutionAndMutation()
+{
+    std::printf ("\nEvolution und Mutation\n");
+    const double startedAt = juce::Time::getMillisecondCounterHiRes();
+    const auto runUntilEnd = [] (Player& player) { player.play (70.0, [&player] { return ! player.rig.proc.evolutionRunning(); }); };
+    const auto runUntil = [] (Player& player, float progress) { player.play (70.0, [&player, progress] { return player.rig.proc.evolutionProgress() >= progress; }); };
+
+    Rig ref150 (512), ref100 (512);
+    ref150.proc.applyDronePreset (150, true);
+    ref100.proc.applyDronePreset (100, true);
+    const auto target150 = snapshot (ref150.proc), target100 = snapshot (ref100.proc);
+
+    // 1 to 3: journey from preset 1 to preset 150 over one minute, drone on
+    {
+        Rig a (512);
+        a.proc.applyDronePreset (1, true);
+        const float droneBefore = a.get ("droneOn");
+        Player player (a);
+        player.play (4.0);
+        player.measureFromHere();
+        const auto start = snapshot (a.proc);
+        const bool started = a.proc.startEvolution (150, 1.0);
+        const bool runningAtStart = a.proc.evolutionRunning();
+        const double secondsAtStart = a.proc.evolutionSecondsLeft();
+
+        runUntil (player, 0.30f);
+        const float progressThen = a.proc.evolutionProgress();
+        const auto atThirty = snapshot (a.proc);
+        juce::StringArray filterMoved, spaceMoved, spaceDiffering;
+        for (size_t i = 0; i < start.size(); ++i)
+        {
+            const auto id = idOf (a.proc, (int) i);
+            const int group = evolve::groupFor (id.toRawUTF8());
+            if (group == evolve::filter && atThirty[i] != start[i])
+                filterMoved.add (id);
+            if (group == evolve::space && std::abs (start[i] - target150[i]) > 1.0e-6f && ! neverTravels (id))
+            {
+                spaceDiffering.add (id);
+                if (atThirty[i] != start[i])
+                    spaceMoved.add (id);
+            }
+        }
+        check (filterMoved.isEmpty() && ! spaceMoved.isEmpty(),
+               "Staffelung bei Fortschritt " + juce::String (progressThen, 3) + ": Gruppe Filter unberuehrt (bewegt: "
+                   + (filterMoved.isEmpty() ? juce::String ("keiner") : filterMoved.joinIntoString (", ")) + "), Gruppe Raum bewegt "
+                   + juce::String (spaceMoved.size()) + " von " + juce::String (spaceDiffering.size()) + " (" + spaceMoved.joinIntoString (", ") + ")");
+
+        runUntilEnd (player);
+        juce::StringArray missed;
+        const int off = differences (a.proc, snapshot (a.proc), target150, 1.0e-6f, neverTravels, &missed);
+        check (started && runningAtStart && std::abs (secondsAtStart - 60.0) < 0.1 && off == 0 && ! a.proc.evolutionRunning()
+                   && a.proc.evolutionProgress() == 1.0f && ! a.proc.dronePresetChanged() && a.proc.dronePresetChoice() == 150
+                   && a.proc.evolutionTargetName() == FilterlaborProcessor::dronePresetNames()[150],
+               "Reise von Preset 1 zu Preset 150 in einer Minute: alle Parameter am Ziel (Abweichungen " + juce::String (off)
+                   + (missed.isEmpty() ? juce::String() : " " + missed.joinIntoString (", ")) + "), danach kein Stern, Auswahl "
+                   + juce::String (a.proc.dronePresetChoice()) + " \"" + a.proc.dronePresetName() + "\", anfangs " + juce::String (secondsAtStart, 1) + " s");
+        check (a.get ("droneOn") == droneBefore && droneBefore == 1.0f, "droneOn bleibt bei laufendem Drone an");
+        const bool arrived = a.proc.evolutionCompleted();
+        a.proc.applyDronePreset (150, true);
+        check (arrived && ! a.proc.evolutionCompleted(), "nach der ganzen Reise gilt das Ziel als erreicht, ein geladenes Preset setzt das zurueck");
+
+        // 3: no clicks, compared with both presets playing alone for 20 s
+        auto alone = [] (int preset)
+        {
+            Rig r (512);
+            r.proc.applyDronePreset (preset, true);
+            Player p (r);
+            p.play (4.0);
+            p.measureFromHere();
+            p.play (20.0);
+            return std::make_pair (p.step, p.finite && p.peak <= 1.0f);
+        };
+        const auto [step1, ok1] = alone (1);
+        const auto [step150, ok150] = alone (150);
+        const float limit = 2.0f * juce::jmax (step1, step150);
+        check (player.finite && player.peak <= 1.0f && ok1 && ok150 && player.step <= limit,
+               "Keine Knackser: groesster Schritt waehrend der Reise " + juce::String (player.step, 5) + ", Preset 1 allein "
+                   + juce::String (step1, 5) + ", Preset 150 allein " + juce::String (step150, 5) + " (Grenze " + juce::String (limit, 5)
+                   + "), Spitze " + juce::String (player.peak, 3));
+    }
+
+    // 4: the user wins, and 8 with the drone off
+    {
+        Rig b (512);
+        b.proc.applyDronePreset (1, false);
+        const float droneBefore = b.get ("droneOn");
+        Player player (b);
+        b.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.5f);
+        b.set ("cutoff", 1234.0f);
+        const float own = b.proc.apvts.getParameter ("cutoff")->getValue();
+        runUntilEnd (player);
+        juce::StringArray missed;
+        const int off = differences (b.proc, snapshot (b.proc), target150, 1.0e-6f,
+                                     [] (const juce::String& id) { return neverTravels (id) || id == "cutoff"; }, &missed);
+        const float cutoffNow = b.proc.apvts.getParameter ("cutoff")->getValue();
+        check (own != target150[(size_t) b.proc.apvts.getParameter ("cutoff")->getParameterIndex()] && std::abs (cutoffNow - own) < 1.0e-6f
+                   && off == 0 && b.proc.dronePresetChanged() && ! b.proc.evolutionRunning(),
+               "Der Nutzer gewinnt: Cutoff bei halber Reise auf 1234 Hz gestellt bleibt dort (" + juce::String (b.get ("cutoff"), 1)
+                   + " Hz), alle anderen am Ziel (Abweichungen " + juce::String (off) + (missed.isEmpty() ? juce::String() : " " + missed.joinIntoString (", "))
+                   + "), Stern gesetzt");
+        check (b.get ("droneOn") == droneBefore && droneBefore == 0.0f, "droneOn bleibt bei ausgeschaltetem Drone aus");
+    }
+
+    // 5: stop at 0.4, nothing moves afterwards
+    {
+        Rig c (512);
+        c.proc.applyDronePreset (1, false);
+        Player player (c);
+        c.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.4f);
+        c.proc.stopEvolution();
+        const float progress = c.proc.evolutionProgress();
+        const auto stopped = snapshot (c.proc);
+        juce::AudioBuffer<float> buffer (2, 512);
+        for (int i = 0; i < 100; ++i)
+        {
+            juce::MidiBuffer midi;
+            buffer.clear();
+            c.proc.processBlock (buffer, midi);
+            c.proc.evolutionTick();
+        }
+        check (! c.proc.evolutionRunning() && differences (c.proc, snapshot (c.proc), stopped, 0.0f) == 0
+                   && c.proc.evolutionProgress() == progress && c.proc.dronePresetChoice() == 1,
+               "stopEvolution bei " + juce::String (progress, 3) + ": 100 weitere Ticks mit Audio aendern nichts");
+    }
+
+    // 6: loading a preset stops the journey, a second start begins from the current values
+    {
+        Rig d (512);
+        d.proc.applyDronePreset (1, false);
+        Player player (d);
+        d.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.3f);
+        d.proc.applyDronePreset (2, false);
+        const bool stoppedByPreset = ! d.proc.evolutionRunning();
+        d.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.3f);
+        const auto midway = snapshot (d.proc);
+        d.proc.startEvolution (100, 1.0);
+        const float restartProgress = d.proc.evolutionProgress();
+        d.proc.evolutionTick();
+        const int jumped = differences (d.proc, snapshot (d.proc), midway, 1.0e-6f);
+        runUntilEnd (player);
+        juce::StringArray missed;
+        const int off = differences (d.proc, snapshot (d.proc), target100, 1.0e-6f, neverTravels, &missed);
+        check (stoppedByPreset && restartProgress == 0.0f && jumped == 0 && off == 0 && d.proc.dronePresetChoice() == 100 && ! d.proc.dronePresetChanged(),
+               "applyDronePreset beendet die Reise, ein zweiter Start mitten in einer Reise beginnt bei den Werten von jetzt (Spruenge "
+                   + juce::String (jumped) + ") und kommt bei Preset 100 an (Abweichungen " + juce::String (off)
+                   + (missed.isEmpty() ? juce::String() : " " + missed.joinIntoString (", ")) + ")");
+    }
+
+    // 7: journey to an own preset, in the throw away folder of the tests above
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_test_eqpresets");
+    folder.deleteRecursively();
+    FilterlaborProcessor::setUserDronePresetFolder (folder);
+    {
+        Rig e (512);
+        e.proc.applyDronePreset (60, false);
+        e.set ("cutoff", 777.0f);
+        e.set ("droneL3", 0.42f);
+        const bool saved = e.proc.saveUserDronePreset ("Wandel-Ziel");
+        const auto target = snapshot (e.proc);
+        e.proc.applyDronePreset (1, false);
+        const bool missing = ! e.proc.startEvolutionToUser ("Gibt es nicht", 1.0);
+        Player player (e);
+        const bool started = e.proc.startEvolutionToUser ("Wandel-Ziel", 1.0);
+        runUntilEnd (player);
+        juce::StringArray missed;
+        const int off = differences (e.proc, snapshot (e.proc), target, 1.0e-6f, neverTravels, &missed);
+        check (saved && missing && started && off == 0 && e.proc.userDronePreset() == "Wandel-Ziel" && ! e.proc.dronePresetChanged()
+                   && std::abs (e.get ("cutoff") - 777.0f) < 0.1f,
+               "Reise zu einem eigenen Preset kommt an (Abweichungen " + juce::String (off)
+                   + (missed.isEmpty() ? juce::String() : " " + missed.joinIntoString (", ")) + "), Auswahl \"" + e.proc.userDronePreset()
+                   + "\", ein fehlendes eigenes Preset wird abgelehnt");
+
+        // nothing to move: the values are those of preset 150 already, the selection is an own preset
+        Rig z (512);
+        z.proc.applyDronePreset (150, false);
+        const bool savedSame = z.proc.saveUserDronePreset ("Gleich wie 150");
+        const auto same = snapshot (z.proc);
+        const bool startedEmpty = z.proc.startEvolution (150, 30.0);
+        check (savedSame && startedEmpty && ! z.proc.evolutionRunning() && ! z.proc.evolutionCompleted() && z.proc.evolutionProgress() == 1.0f && z.proc.evolutionSecondsLeft() == 0.0
+                   && z.proc.dronePresetChoice() == 150 && z.proc.userDronePreset().isEmpty() && ! z.proc.dronePresetChanged()
+                   && differences (z.proc, snapshot (z.proc), same, 0.0f) == 0,
+               "Reise ohne etwas zu bewegen: startEvolution liefert true, das Ziel ist sofort die Auswahl (\"" + z.proc.dronePresetName()
+                   + "\"), es laeuft keine Reise und keine gilt als erreicht, Fortschritt 1");
+    }
+    folder.deleteRecursively();
+    FilterlaborProcessor::setUserDronePresetFolder ({});
+
+    // 8: targets that do not exist, minutes clamped
+    {
+        Rig f (512);
+        f.proc.applyDronePreset (3, false);
+        const auto before = snapshot (f.proc);
+        const bool refused = ! f.proc.startEvolution (-1, 5.0) && ! f.proc.startEvolution (dronePresets::count + 1, 5.0);
+        const bool untouched = ! f.proc.evolutionRunning() && differences (f.proc, snapshot (f.proc), before, 0.0f) == 0;
+        f.proc.startEvolution (150, 0.01);
+        const double shortest = f.proc.evolutionSecondsLeft();
+        f.proc.startEvolution (150, 1000.0);
+        const double longest = f.proc.evolutionSecondsLeft();
+        f.proc.stopEvolution();
+        check (refused && untouched && std::abs (shortest - 60.0) < 0.01 && std::abs (longest - 3600.0) < 0.01,
+               "Preset -1 und " + juce::String (dronePresets::count + 1) + " werden abgelehnt und aendern nichts, Minuten begrenzt auf "
+                   + juce::String (shortest, 0) + " bis " + juce::String (longest, 0) + " s");
+    }
+
+    // the host prepares at another rate in the middle of a journey: the journey keeps its length in seconds
+    {
+        Rig g (512);
+        g.proc.applyDronePreset (1, false);
+        Player player (g);
+        g.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.5f);
+        const float progressBefore = g.proc.evolutionProgress();
+        const double leftBefore = g.proc.evolutionSecondsLeft();
+        g.proc.setRateAndBufferSizeDetails (96000.0, 512);
+        g.proc.prepareToPlay (96000.0, 512);
+        g.sampleRate = 96000.0;
+        const float progressAfter = g.proc.evolutionProgress();
+        const double leftAfter = g.proc.evolutionSecondsLeft();
+        const long countBefore = player.count;
+        runUntilEnd (player);
+        const double played = (double) (player.count - countBefore) / 96000.0;
+        juce::StringArray missed;
+        const int off = differences (g.proc, snapshot (g.proc), target150, 1.0e-6f, neverTravels, &missed);
+        check (std::abs (progressAfter - progressBefore) < 1.0e-6f && std::abs (leftAfter - leftBefore) < 1.0e-3 && std::abs (played - leftBefore) < 0.25
+                   && off == 0 && ! g.proc.evolutionRunning(),
+               "Neue Abtastrate mitten in der Reise (48 auf 96 kHz bei " + juce::String (progressBefore, 3) + "): noch " + juce::String (leftBefore, 2)
+                   + " s vorher, " + juce::String (leftAfter, 2) + " s danach, gespielt " + juce::String (played, 2) + " s bis zum Ziel (Abweichungen "
+                   + juce::String (off) + ")");
+    }
+    std::printf ("  (Evolution: %.1f s)\n", 0.001 * (juce::Time::getMillisecondCounterHiRes() - startedAt));
+
+    // 9: round trip parameters, DronePreset, parameters
+    {
+        juce::String text;
+        int moved = 0;
+        bool anyApplied = false;
+        for (int n : { 1, 31, 100, 189, 200 })
+        {
+            Rig r (512);
+            r.proc.applyDronePreset (n, true);
+            const auto before = snapshot (r.proc);
+            anyApplied = r.proc.mutateNow (0.0f, 0, 1) || anyApplied;
+            juce::StringArray names;
+            const int d = differences (r.proc, snapshot (r.proc), before, 1.0e-6f, {}, &names);
+            moved += d;
+            text << " " << n << ":" << d << (names.isEmpty() ? juce::String() : "(" + names.joinIntoString (",") + ")");
+        }
+        check (moved == 0 && ! anyApplied, "Mutation mit Menge 0 aendert nichts (Hin und zurueck ueber DronePreset, Abweichungen je Preset" + text + ")");
+    }
+
+    // 10: key locked
+    {
+        Rig m (512);
+        m.proc.applyDronePreset (100, true);
+        const auto before = snapshot (m.proc);
+        const bool applied = m.proc.mutateNow (0.5f, mutate::key, 4711, 6.0, 4.0);
+        juce::StringArray names;
+        const int changed = differences (m.proc, snapshot (m.proc), before, 1.0e-6f, {}, &names);
+        juce::StringArray kept;
+        for (auto* id : { "droneRoot", "droneOct", "droneMood", "droneFugue", "droneOn", "droneBinaural", "gain", "foundOn", "foundLevel", "foundResponse" })
+            if (names.contains (id))
+                kept.add (id);
+        check (applied && changed >= 5 && kept.isEmpty(),
+               "Mutation 0,5 mit geschuetzter Tonart: " + juce::String (changed) + " Parameter geaendert, geschuetzte bewegt: "
+                   + (kept.isEmpty() ? juce::String ("keiner") : kept.joinIntoString (", ")));
+    }
+
+    // 11: loudness stays. The whole output as delivered (hall as the preset sets it, EQ off), parent and children
+    //     measured the same way in the plugin: 25 s after applying, the last 20 s count. mutateNow with its default
+    //     window (20 s after 5 s, as the mutation in the background). The dry level (hall mix 0) is printed only.
+    {
+        struct Level { float whole, dry, levelDb; };
+        auto level = [] (uint32_t seed)
+        {
+            Rig r (512);
+            r.proc.applyDronePreset (60, true);
+            r.set ("eqOn", 0.0f);
+            if (seed != 0)
+                r.proc.mutateNow (0.6f, 0, seed);
+            r.set ("eqOn", 0.0f);
+            juce::MemoryBlock state;
+            r.proc.getStateInformation (state);
+            Rig dryTwin (512);
+            dryTwin.proc.setStateInformation (state.getData(), (int) state.getSize());
+            dryTwin.set ("revMix", 0.0f);
+            dryTwin.set ("eqOn", 0.0f);
+            auto measure = [] (Rig& rig)
+            {
+                Player p (rig);
+                p.play (5.0);
+                p.measureFromHere();
+                p.play (20.0);
+                return p.rmsDb();
+            };
+            return Level { measure (r), measure (dryTwin), r.get ("droneLevel") };
+        };
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        const Level parent = level (0);
+        juce::String wholeText, dryText;
+        std::vector<float> distances;
+        for (uint32_t seed : { 101u, 202u, 303u, 404u, 505u, 606u, 707u, 808u })
+        {
+            const Level child = level (seed);
+            distances.push_back (std::abs (child.whole - parent.whole));
+            wholeText << " " << juce::String (child.whole, 2) << (child.levelDb >= 5.99f ? " (Pegel +6 dB)" : "");
+            dryText << " " << juce::String (child.dry, 2);
+        }
+        auto sorted = distances;
+        std::sort (sorted.begin(), sorted.end());
+        const float worst = sorted.back();
+        const float median = 0.5f * (sorted[sorted.size() / 2 - 1] + sorted[sorted.size() / 2]);
+        check (worst <= 3.0f && median <= 1.5f,
+               "Lautheit nach Mutation 0,6 von Preset 60, ganzer Ausgang (Hall wie eingestellt, EQ aus, 20 s nach 5 s): Eltern " + juce::String (parent.whole, 2)
+                   + " dB, Kinder" + wholeText + " dB, groesster Abstand " + juce::String (worst, 2) + " dB (hoechstens 3), Median " + juce::String (median, 2)
+                   + " dB (hoechstens 1,5)");
+        std::printf ("  Lautheit trocken (Hall-Mix 0, EQ aus), nur zur Information: Eltern %.2f dB, Kinder%s dB\n", parent.dry, dryText.toRawUTF8());
+        std::printf ("  (Lautheit: %.1f s)\n", 0.001 * (juce::Time::getMillisecondCounterHiRes() - t0));
+    }
+
+    // 12: undo, and a mutation stops a journey
+    {
+        Rig u (512);
+        u.proc.applyDronePreset (100, true);
+        const bool emptyAtFirst = ! u.proc.canUndoMutation();
+        const auto before = snapshot (u.proc);
+        u.proc.startEvolution (150, 1.0);
+        const bool applied = u.proc.mutateNow (0.5f, 0, 11, 6.0, 4.0);
+        const bool journeyStopped = ! u.proc.evolutionRunning();
+        u.proc.mutateNow (0.5f, 0, 12, 6.0, 4.0);
+        u.proc.mutateNow (0.5f, 0, 13, 6.0, 4.0);
+        const int changed = differences (u.proc, snapshot (u.proc), before, 1.0e-6f);
+        for (int i = 0; i < 3; ++i)
+            u.proc.undoMutation();
+        const int left = differences (u.proc, snapshot (u.proc), before, 1.0e-6f);
+        check (emptyAtFirst && applied && journeyStopped && changed > 0 && left == 0 && ! u.proc.canUndoMutation(),
+               "Drei Mutationen (" + juce::String (changed) + " Parameter anders), drei Mal rueckgaengig: alles wie vorher (Abweichungen "
+                   + juce::String (left) + "), danach nichts mehr rueckgaengig zu machen, eine Mutation beendet die Reise");
+
+        u.proc.mutateNow (0.3f, 0, 77, 6.0, 4.0);
+        const bool filled = u.proc.canUndoMutation();
+        juce::MemoryBlock state;
+        u.proc.getStateInformation (state);
+        u.proc.setStateInformation (state.getData(), (int) state.getSize());
+        check (filled && ! u.proc.canUndoMutation(), "ein geladener Zustand leert den Stapel zum Rueckgaengigmachen");
+    }
+
+    // 13: hall and EQ that match no preset stay untouched
+    {
+        Rig h (512);
+        h.proc.applyDronePreset (2, true);
+        h.set ("revDecay", 13.37f);
+        const int hallMatch = h.proc.matchingReverbPreset();
+        auto before = snapshot (h.proc);
+        h.proc.mutateNow (1.0f, 0, 31, 6.0, 4.0);
+        juce::StringArray names;
+        differences (h.proc, snapshot (h.proc), before, 0.0f, {}, &names);
+        juce::StringArray rev;
+        for (const auto& id : names) if (id.startsWith ("rev")) rev.add (id);
+
+        Rig q (512);
+        q.proc.applyDronePreset (2, true);
+        q.set ("eq2Freq", 777.0f);
+        const int eqMatch = q.proc.matchingEqPreset();
+        before = snapshot (q.proc);
+        q.proc.mutateNow (1.0f, 0, 32, 6.0, 4.0);
+        names.clear();
+        const int changed = differences (q.proc, snapshot (q.proc), before, 0.0f, {}, &names);
+        juce::StringArray eq;
+        for (const auto& id : names) if (id.startsWith ("eq")) eq.add (id);
+        check (hallMatch == -1 && rev.isEmpty() && eqMatch == -1 && eq.isEmpty() && changed > 0,
+               "Hall und EQ ohne passendes Preset bleiben bei Mutation 1,0 unberuehrt (bewegt: "
+                   + (rev.isEmpty() && eq.isEmpty() ? juce::String ("keiner") : rev.joinIntoString (", ") + " " + eq.joinIntoString (", ")) + ")");
+    }
+
+    // 14: all six locks
+    {
+        Rig k (512);
+        k.proc.applyDronePreset (100, true);
+        const auto before = snapshot (k.proc);
+        const unsigned all = mutate::key | mutate::layers | mutate::motion | mutate::filter | mutate::space | mutate::colour;
+        const bool applied = k.proc.mutateNow (1.0f, all, 99, 6.0, 4.0);
+        check (! applied && differences (k.proc, snapshot (k.proc), before, 0.0f) == 0, "Alle sechs Gruppen geschuetzt: Mutation 1,0 aendert nichts");
+    }
+
+    // 15: 30 wild mutations in a row with audio
+    {
+        Rig w (512);
+        w.proc.applyDronePreset (1, true);
+        Player player (w);
+        player.play (2.0);
+        player.measureFromHere();
+        int applied = 0;
+        for (uint32_t i = 0; i < 30; ++i)
+        {
+            applied += w.proc.mutateNow (1.0f, 0, 1000 + i, 6.0, 4.0) ? 1 : 0;
+            player.play (1.0);
+        }
+        check (player.finite && player.peak <= 1.0f, "30 Mutationen mit Menge 1,0 hintereinander: endlich, Spitze " + juce::String (player.peak, 3));
+
+        // the same 30 for the depth of undo
+        int depth = 0;
+        while (w.proc.canUndoMutation()) { w.proc.undoMutation(); ++depth; }
+        check (applied == 30 && depth == 16, "Rueckgaengig reicht nach " + juce::String (applied) + " Mutationen 16 Schritte zurueck (" + juce::String (depth) + ")");
+    }
+
+    // 16: asynchronous mutation, then the processor is destroyed at once. The message loop runs afterwards, so the
+    // posted result really reaches its callback and finds the processor gone.
+    const auto dispatchWhile = [] (const std::function<bool()>& busy, double timeoutSeconds)
+    {
+        const double end = juce::Time::getMillisecondCounterHiRes() + 1000.0 * timeoutSeconds;
+        do
+            dispatchMessages (20);
+        while (busy() && juce::Time::getMillisecondCounterHiRes() < end);
+        return ! busy();
+    };
+    {
+        auto p = std::make_unique<FilterlaborProcessor>();
+        p->applyDronePreset (100, true);
+        p->mutate (0.5f, 0);
+        const bool busy = p->mutationBusy();
+        p->mutate (0.5f, 0);                 // ignored while busy
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        p.reset();
+        const double seconds = 0.001 * (juce::Time::getMillisecondCounterHiRes() - t0);
+        dispatchMessages (300);
+        check (busy && seconds < 1.0, "mutate im Hintergrund, Processor sofort geloescht, danach laeuft die Nachrichtenschleife: kein Absturz, Destruktor nach "
+                                          + juce::String (seconds, 3) + " s (hoechstens 1 s: die Mutation bricht ab)");
+    }
+
+    // 17: the result of mutate arrives through the message loop, unless the sound was replaced in between
+    {
+        Rig plain (512);
+        plain.proc.applyDronePreset (100, true);
+        const auto before = snapshot (plain.proc);
+        plain.proc.mutate (0.5f, 0);
+        const bool arrived = dispatchWhile ([&plain] { return plain.proc.mutationBusy(); }, 10.0);
+        const int changed = differences (plain.proc, snapshot (plain.proc), before, 1.0e-6f);
+        check (arrived && changed > 0 && plain.proc.canUndoMutation(),
+               "mutate im Hintergrund kommt ueber die Nachrichtenschleife an (" + juce::String (changed) + " Parameter anders, rueckgaengig moeglich)");
+
+        auto interrupted = [&] (const char* what, const std::function<void (Rig&)>& replace, const std::vector<float>& expected)
+        {
+            Rig r (512);
+            r.proc.applyDronePreset (100, true);
+            r.proc.mutate (0.5f, 0);
+            const bool busy = r.proc.mutationBusy();
+            replace (r);
+            const bool done = dispatchWhile ([&r] { return r.proc.mutationBusy(); }, 10.0);
+            juce::StringArray names;
+            const int off = differences (r.proc, snapshot (r.proc), expected, 1.0e-6f, {}, &names);
+            check (busy && done && off == 0 && ! r.proc.canUndoMutation(),
+                   juce::String ("mutate im Hintergrund, dazwischen ") + what + ": das veraltete Kind wird verworfen (Abweichungen " + juce::String (off)
+                       + (names.isEmpty() ? juce::String() : " " + names.joinIntoString (", ")) + "), nichts rueckgaengig zu machen");
+        };
+        interrupted ("applyDronePreset (150)", [] (Rig& r) { r.proc.applyDronePreset (150, true); }, target150);
+
+        juce::MemoryBlock project;
+        ref150.proc.getStateInformation (project);
+        interrupted ("ein geladenes Projekt", [&project] (Rig& r) { r.proc.setStateInformation (project.getData(), (int) project.getSize()); }, target150);
+
+        interrupted ("undoMutation", [] (Rig& r) { r.proc.undoMutation(); }, before);      // before: preset 100
+    }
+
+    // 18: what the user moves while a mutation is on its way keeps its value, everything else takes the child
+    {
+        Rig m (512);
+        m.proc.applyDronePreset (100, true);
+        m.proc.mutate (0.6f, 0);
+        const bool busy = m.proc.mutationBusy();
+        m.set ("droneMove", 0.123f);
+        m.set ("droneL2", 0.321f);
+        m.set ("revDecay", 9.87f);
+        const auto moved = snapshot (m.proc);
+        const bool done = dispatchWhile ([&m] { return m.proc.mutationBusy(); }, 15.0);
+        const bool kept = std::abs (m.get ("droneMove") - 0.123f) < 1.0e-4f && std::abs (m.get ("droneL2") - 0.321f) < 1.0e-4f
+                          && std::abs (m.get ("revDecay") - 9.87f) < 1.0e-3f;
+        const int changed = differences (m.proc, snapshot (m.proc), moved, 1.0e-6f);
+        m.proc.undoMutation();
+        juce::StringArray names;
+        const int afterUndo = differences (m.proc, snapshot (m.proc), moved, 1.0e-6f, {}, &names);
+        check (busy && done && kept && changed > 0 && afterUndo == 0,
+               "mutate im Hintergrund, dazwischen droneMove, droneL2 und revDecay bewegt: die drei behalten den Wert des Nutzers, "
+                   + juce::String (changed) + " andere nehmen den des Kindes, Rueckgaengig fuehrt genau auf den Stand mit den drei zurueck (Abweichungen "
+                   + juce::String (afterUndo) + (names.isEmpty() ? juce::String() : " " + names.joinIntoString (", ")) + ")");
+    }
+
+    // 19: a journey running when a mutation is asked for stops at once, and its lanes do not jump back on arrival
+    {
+        Rig j (512);
+        j.proc.applyDronePreset (1, true);
+        Player player (j);
+        j.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.6f);
+        j.proc.mutate (0.5f, mutate::key);
+        const bool stoppedAtOnce = ! j.proc.evolutionRunning();
+        const auto atRequest = snapshot (j.proc);
+        player.play (1.0);                                   // five ticks while the child renders
+        const bool stillBusy = j.proc.mutationBusy();
+        const int movedWhileWaiting = differences (j.proc, snapshot (j.proc), atRequest, 0.0f);
+        const bool arrived = dispatchWhile ([&j] { return j.proc.mutationBusy(); }, 15.0);
+        player.play (1.0);
+        juce::StringArray jumped;
+        for (auto* id : { "droneRoot", "droneOct", "droneMood", "droneFugue", "droneFugueMode" })
+        {
+            const int i = j.proc.apvts.getParameter (id)->getParameterIndex();
+            if (snapshot (j.proc)[(size_t) i] != atRequest[(size_t) i])
+                jumped.add (id);
+        }
+        check (stoppedAtOnce && stillBusy && movedWhileWaiting == 0 && arrived && jumped.isEmpty() && ! j.proc.evolutionRunning()
+                   && j.proc.canUndoMutation(),
+               "mutate bei 60 % einer Reise: die Reise endet sofort, waehrend das Kind rechnet bewegt sich nichts (" + juce::String (movedWhileWaiting)
+                   + "), Tonart bleibt beim Stand der Anfrage (gesprungen: " + (jumped.isEmpty() ? juce::String ("keiner") : jumped.joinIntoString (", ")) + ")");
+    }
+
+    // 20: a preset, an own preset and a journey clear the undo stack
+    {
+        const auto presets = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_test_undo");
+        presets.deleteRecursively();
+        FilterlaborProcessor::setUserDronePresetFolder (presets);
+        Rig u (512);
+        u.proc.applyDronePreset (60, true);
+        const bool saved = u.proc.saveUserDronePreset ("Rueckgaengig-Ziel");
+        bool cleared[3] = {};
+        for (int way = 0; way < 3; ++way)
+        {
+            u.proc.applyDronePreset (100, true);
+            u.proc.mutateNow (0.5f, 0, 300u + (uint32_t) way, 6.0, 4.0);
+            const bool filled = u.proc.canUndoMutation();
+            if (way == 0)      u.proc.applyDronePreset (150, true);
+            else if (way == 1) u.proc.applyUserDronePreset ("Rueckgaengig-Ziel", true);
+            else               u.proc.startEvolution (150, 5.0);
+            cleared[way] = filled && ! u.proc.canUndoMutation();
+        }
+        u.proc.stopEvolution();
+        check (saved && cleared[0] && cleared[1] && cleared[2],
+               "Mutation, dann Preset, eigenes Preset oder Reise: nichts mehr rueckgaengig zu machen (Werks-Preset " + juce::String (cleared[0] ? "ja" : "nein")
+                   + ", eigenes " + (cleared[1] ? "ja" : "nein") + ", Reise " + (cleared[2] ? "ja" : "nein") + ")");
+
+        // 21: saving during a journey stops it, the selection names the saved preset and stays so
+        Rig s (512);
+        s.proc.applyDronePreset (1, true);
+        Player player (s);
+        s.proc.startEvolution (150, 1.0);
+        runUntil (player, 0.3f);
+        const bool savedDuring = s.proc.saveUserDronePreset ("Mitten in der Reise");
+        const bool stopped = ! s.proc.evolutionRunning();
+        player.play (2.0);
+        check (savedDuring && stopped && s.proc.userDronePreset() == "Mitten in der Reise" && s.proc.dronePresetChoice() == 0 && ! s.proc.dronePresetChanged(),
+               "Speichern waehrend einer Reise beendet sie, die Auswahl nennt das gespeicherte Preset und bleibt nach 2 s Ticks dabei (\""
+                   + s.proc.dronePresetName() + "\")");
+        presets.deleteRecursively();
+        FilterlaborProcessor::setUserDronePresetFolder ({});
+    }
+
+    // 22: a project loaded on another thread while a journey runs and the message thread ticks it, 50 times: after
+    //     the next tick the journey is stopped and nothing is left to undo, nothing crashed
+    {
+        Rig t (512);
+        t.proc.applyDronePreset (100, true);
+        juce::MemoryBlock project;
+        ref150.proc.getStateInformation (project);
+        t.proc.mutateNow (0.4f, 0, 4242u, 6.0, 4.0);
+        const bool undoBefore = t.proc.canUndoMutation();
+        std::atomic<bool> loaded { false };
+        std::thread loader ([&] { t.proc.setStateInformation (project.getData(), (int) project.getSize()); loaded.store (true); });
+        loader.join();
+        const bool hiddenAtOnce = undoBefore && ! t.proc.canUndoMutation();
+        t.proc.evolutionTick();
+        const bool undoGone = ! t.proc.canUndoMutation();
+
+        int good = 0, ticksDuring = 0;
+        for (int round = 0; round < 50; ++round)
+        {
+            t.proc.startEvolution (1, 60.0);                  // the project is preset 150: there is always a way to go
+            const bool running = t.proc.evolutionRunning();
+            std::atomic<bool> finished { false };
+            std::thread other ([&]
+            {
+                juce::Thread::sleep (1 + round % 4);
+                t.proc.setStateInformation (project.getData(), (int) project.getSize());
+                finished.store (true);
+            });
+            while (! finished.load())
+            {
+                t.proc.evolutionTick();                      // what the timer does on the message thread
+                ++ticksDuring;
+            }
+            other.join();
+            dispatchMessages (5);                            // the timer of the journey may fire here as well
+            t.proc.evolutionTick();
+            if (running && ! t.proc.evolutionRunning() && ! t.proc.canUndoMutation())
+                ++good;
+        }
+        check (loaded.load() && hiddenAtOnce && undoGone && good == 50,
+               "Projekt auf einem anderen Thread geladen: Rueckgaengig sofort aus, nach dem naechsten Tick leer; 50 Mal waehrend einer Reise mit "
+                   + juce::String (ticksDuring) + " Ticks dazwischen: danach keine Reise und nichts rueckgaengig zu machen (" + juce::String (good) + " von 50), kein Absturz");
+    }
+
+    // 23: the weather value of the ambient view comes to rest in the bypass
+    {
+        Rig b (256);
+        b.proc.foundEventNow.store (0.7f);
+        const float before = b.proc.foundEventNow.load();
+        juce::AudioBuffer<float> buffer (2, 256);
+        for (int i = 0; i < 20; ++i)
+        {
+            juce::MidiBuffer midi;
+            buffer.clear();
+            b.proc.processBlockBypassed (buffer, midi);
+        }
+        check (before > 0.0f && b.proc.foundEventNow.load() == 0.0f, "Bypass in Ruhe: das Wetter der Ambient-Ansicht steht auf 0");
+    }
+    std::printf ("  (Evolution und Mutation zusammen: %.1f s)\n", 0.001 * (juce::Time::getMillisecondCounterHiRes() - startedAt));
+}
+
+/** Writes a WAV file (16 bit, stereo) with independent white noise in both channels. */
+void writeNoiseWav (const juce::File& file, double seconds, int rate, float amplitude = 0.3f)
+{
+    const int n = (int) (seconds * rate);
+    juce::MemoryOutputStream out;
+    out.write ("RIFF", 4);  out.writeInt (36 + 4 * n);  out.write ("WAVEfmt ", 8);
+    out.writeInt (16);      out.writeShort (1);         out.writeShort (2);
+    out.writeInt (rate);    out.writeInt (4 * rate);    out.writeShort (4);     out.writeShort (16);
+    out.write ("data", 4);  out.writeInt (4 * n);
+    juce::Random random (23);
+    for (int i = 0; i < 2 * n; ++i)
+        out.writeShort ((short) juce::roundToInt (32767.0 * amplitude * (2.0 * random.nextDouble() - 1.0)));
+    file.getParentDirectory().createDirectory();
+    file.replaceWithData (out.getData(), out.getDataSize());
+}
+
+/** Writes a 16 bit WAV file with noise whose header may lie: rate, channels and the size of the data are written as
+    given, the file holds frames frames. A claimed size of 0 writes the true one. */
+void writeCraftedWav (const juce::File& file, int channels, int rate, int frames, juce::uint32 claimedDataBytes = 0)
+{
+    const auto bytes = (juce::uint32) (2 * channels * frames);
+    const auto claimed = claimedDataBytes > 0 ? claimedDataBytes : bytes;
+    juce::MemoryOutputStream out;
+    out.write ("RIFF", 4);  out.writeInt ((int) (36 + claimed));   out.write ("WAVEfmt ", 8);
+    out.writeInt (16);      out.writeShort (1);                     out.writeShort ((short) channels);
+    out.writeInt (rate);    out.writeInt (2 * channels * rate);     out.writeShort ((short) (2 * channels));   out.writeShort (16);
+    out.write ("data", 4);  out.writeInt ((int) claimed);
+    juce::Random random (29);
+    for (int i = 0; i < channels * frames; ++i)
+        out.writeShort ((short) juce::roundToInt (32767.0 * 0.3 * (2.0 * random.nextDouble() - 1.0)));
+    file.getParentDirectory().createDirectory();
+    file.replaceWithData (out.getData(), out.getDataSize());
+}
+
+/** Records the output of a processor (both channels), optionally with an input signal (sample, channel). */
+struct Tape
+{
+    void record (FilterlaborProcessor& proc, double rate, double seconds, const std::function<float (long, int)>& input = {}, int block = 256)
+    {
+        juce::AudioBuffer<float> buffer (2, block);
+        const int blocks = juce::jmax (1, (int) std::ceil (seconds * rate / block));
+        for (int b = 0; b < blocks; ++b)
+        {
+            const long at = (long) l.size();
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < block; ++i)
+                    buffer.setSample (ch, i, input ? input (at + i, ch) : 0.0f);
+            juce::MidiBuffer midi;
+            proc.processBlock (buffer, midi);
+            for (int i = 0; i < block; ++i)
+            {
+                const float a = buffer.getSample (0, i), c = buffer.getSample (1, i);
+                if (! std::isfinite (a) || ! std::isfinite (c)) finite = false;
+                l.push_back (a);
+                r.push_back (c);
+            }
+        }
+    }
+    /** Like record, with a short pause in real time after every 0.25 s: the loader thread collects the loops the
+        player gives back, and the player hands on the next one only in a later block. */
+    void recordSlow (FilterlaborProcessor& proc, double rate, double seconds)
+    {
+        for (double done = 0.0; done < seconds; done += 0.25)
+        {
+            record (proc, rate, 0.25);
+            juce::Thread::sleep (40);
+        }
+    }
+    size_t size() const                             { return l.size(); }
+    double rmsDb (size_t from, size_t to) const
+    {
+        double s = 0.0;
+        long n = 0;
+        for (size_t i = from; i < to && i < l.size(); ++i) { s += 0.5 * ((double) l[i] * l[i] + (double) r[i] * r[i]); ++n; }
+        return 10.0 * std::log10 (s / (double) std::max<long> (1, n) + 1.0e-30);
+    }
+    float peak (size_t from, size_t to) const
+    {
+        float p = 0.0f;
+        for (size_t i = from; i < to && i < l.size(); ++i) p = std::max ({ p, std::abs (l[i]), std::abs (r[i]) });
+        return p;
+    }
+    float maxStep (size_t from, size_t to) const
+    {
+        float p = 0.0f;
+        for (size_t i = std::max<size_t> (from, 1); i < to && i < l.size(); ++i)
+            p = std::max ({ p, std::abs (l[i] - l[i - 1]), std::abs (r[i] - r[i - 1]) });
+        return p;
+    }
+    std::vector<float> l, r;
+    bool finite = true;
+};
+
+/** Polls every 50 ms until done says true or the time runs out. Returns whether it came true, seconds the time. */
+bool waitUntil (const std::function<bool()>& done, double limitSeconds = 30.0, double* seconds = nullptr)
+{
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    bool ok = done();
+    while (! ok && juce::Time::getMillisecondCounterHiRes() - t0 < 1000.0 * limitSeconds)
+    {
+        juce::Thread::sleep (50);
+        ok = done();
+    }
+    if (seconds != nullptr) *seconds = 0.001 * (juce::Time::getMillisecondCounterHiRes() - t0);
+    return ok;
+}
+
+const char* stateName (PadSource::State s)
+{
+    switch (s)
+    {
+        case PadSource::State::empty:     return "empty";
+        case PadSource::State::rendering: return "rendering";
+        case PadSource::State::ready:     return "ready";
+        case PadSource::State::failed:    return "failed";
+    }
+    return "?";
+}
+
+/** The chord tones the surface should take, computed here without the code of the plugin: Ground, Middle, High and
+    Peak of the mood "Fifth" (0, 7, 12, 19 semitones above the root note 24 + 12 * octave + root). */
+std::vector<double> fifthChord (int root, int octave)
+{
+    std::vector<double> hz;
+    for (int interval : { 0, 7, 12, 19 })
+        hz.push_back (440.0 * std::pow (2.0, (double) (24 + 12 * octave + root + interval - 69) / 12.0));
+    return hz;
+}
+
+bool sameNotes (const std::vector<double>& a, const std::vector<double>& b)
+{
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (std::abs (a[i] - b[i]) > 0.01) return false;
+    return true;
+}
+
+juce::String noteList (const std::vector<double>& notes)
+{
+    juce::String s;
+    for (double n : notes) s << (s.isEmpty() ? "" : " ") << juce::String (n, 2);
+    return s;
+}
+
+/** Sound surface in the processor (Source/PadSource.h, Source/PadPlayer.h). */
+void soundSurface()
+{
+    std::printf ("\nKlangflaeche\n");
+    const double startedAt = juce::Time::getMillisecondCounterHiRes();
+    const double rate = 48000.0;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_test_eqpresets").getChildFile ("Klangflaeche");
+    folder.deleteRecursively();
+    const auto noise = folder.getChildFile ("Rauschen.wav");
+    writeNoiseWav (noise, 20.0, 44100);
+    const int aliveBefore = pad::Loop::alive().load();
+    auto isState = [] (FilterlaborProcessor& p, PadSource::State s) { return [&p, s] { return p.padSource.state() == s; }; };
+    const size_t second = (size_t) rate;
+
+    // 1. a state saved without the five parameters loads them with their defaults (and without a surface)
+    {
+        Rig a (256);
+        juce::MemoryBlock state;
+        a.proc.getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        int removed = 0;
+        if (xml != nullptr)
+            for (const char* id : { "morphOn", "morphLevel", "morphTonal", "morphStretch", "morphWidth" })
+                if (auto* child = xml->getChildByAttribute ("id", id))
+                {
+                    xml->removeChildElement (child, true);
+                    ++removed;
+                }
+        juce::MemoryBlock old;
+        if (xml != nullptr)
+            juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        Rig b (256);
+        b.set ("morphOn", 1.0f); b.set ("morphLevel", 7.0f); b.set ("morphTonal", 12.0f); b.set ("morphStretch", 40.0f); b.set ("morphWidth", 80.0f);
+        b.proc.setStateInformation (old.getData(), (int) old.getSize());
+        check (removed == 5 && a.proc.getParameters().size() == 154 && b.get ("morphOn") == 0.0f && std::abs (b.get ("morphLevel") + 6.0f) < 1.0e-4f
+                   && std::abs (b.get ("morphTonal") - 70.0f) < 1.0e-4f && std::abs (b.get ("morphStretch") - 8.0f) < 1.0e-3f
+                   && std::abs (b.get ("morphWidth") - 25.0f) < 1.0e-4f && b.proc.padSource.state() == PadSource::State::empty,
+               juce::String (a.proc.getParameters().size()) + " Parameter, ein Zustand ohne die fuenf der Klangflaeche laedt sie in der Grundstellung (Aus, -6 dB, 70 %, 8x, 25 ct)");
+        auto* stretch = b.proc.apvts.getParameter ("morphStretch");
+        auto* tonal = b.proc.apvts.getParameter ("morphTonal");
+        check (std::abs (stretch->convertFrom0to1 (0.5f) - 8.0f) < 0.01f && stretch->getText (stretch->getValue(), 16) == "8.0x"
+                   && tonal->getText (0.0f, 16) == "recording" && tonal->getText (1.0f, 16) == "chord",
+               "Stretch hat 8x in der Mitte (\"" + stretch->getText (stretch->getValue(), 16) + "\"), Tonal zeigt an den Enden \""
+                   + tonal->getText (0.0f, 16) + "\" und \"" + tonal->getText (1.0f, 16) + "\"");
+    }
+
+    // 2. switched on without a file: bit-equal to a processor with the surface off
+    {
+        Rig a (256), b (256);
+        for (auto* rig : { &a, &b })
+            rig->proc.applyDronePreset (24, true);
+        a.set ("morphOn", 1.0f);
+        Tape ta, tb;
+        ta.record (a.proc, rate, 3.0);
+        tb.record (b.proc, rate, 3.0);
+        check (ta.l == tb.l && ta.r == tb.r && ta.rmsDb (0, ta.size()) > -60.0,
+               "Klangflaeche an, aber ohne Datei: 3 s Drone (Preset 24) bitgleich mit ausgeschalteter Klangflaeche (" + juce::String (ta.rmsDb (0, ta.size()), 1) + " dB)");
+    }
+
+    {
+        Rig r (256);
+        r.proc.setPadSource (noise);
+        double took = 0.0;
+        const bool ready = waitUntil (isState (r.proc, PadSource::State::ready), 30.0, &took);
+        check (ready && r.proc.padSource.file() == noise && r.proc.padSource.name() == "Rauschen",
+               "Datei gesetzt (20 s Stereorauschen, 44,1 kHz): Zustand " + juce::String (stateName (r.proc.padSource.state())) + " nach " + juce::String (took, 2) + " s");
+
+        // 3. sound without drone and without notes
+        r.set ("morphOn", 1.0f);
+        Tape t;
+        t.record (r.proc, rate, 6.0);
+        const double level = t.rmsDb (5 * second, 6 * second);
+        const auto expected = fifthChord (2, 1);
+        check (t.finite && level > -50.0 && sameNotes (r.proc.padSource.notes(), expected) && std::isinf (r.proc.getTailLengthSeconds()),
+               "Klangflaeche allein (Drone aus, Hall-Mix 0): nach 5 s " + juce::String (level, 1) + " dB, Akkordtoene " + noteList (r.proc.padSource.notes())
+                   + " Hz (erwartet " + noteList (expected) + "), Ausklang ohne Ende");
+        const float rampStep = t.maxStep (0, 4 * second), steadyStep = t.maxStep (4 * second, 6 * second);
+        check (rampStep <= 1.5f * steadyStep, "Einblenden ohne Sprung: groesster Schritt " + juce::String (rampStep, 5) + " gegen " + juce::String (steadyStep, 5) + " im laufenden Klang");
+
+        // 4. through the ladder of the drone (filter movement off so that the cutoff stays where it is set)
+        r.set ("droneFilterMove", 0.0f);
+        r.set ("cutoff", 8000.0f);
+        Tape open, shut;
+        open.record (r.proc, rate, 4.0);
+        r.set ("cutoff", 200.0f);
+        shut.record (r.proc, rate, 4.0);
+        const double openDb = open.rmsDb (second, 4 * second), shutDb = shut.rmsDb (second, 4 * second);
+        check (shutDb <= openDb - 10.0, "durch das Ladder: Cutoff 8 kHz " + juce::String (openDb, 1) + " dB, Cutoff 200 Hz " + juce::String (shutDb, 1) + " dB");
+
+        // 5. level: Saturation 0 makes the ladder linear, Drive -12 dB and Resonance 0 on top
+        r.set ("cutoff", 8000.0f); r.set ("saturation", 0.0f); r.set ("drive", -12.0f); r.set ("resonance", 0.0f); r.set ("morphLevel", 0.0f);
+        Tape loud;
+        loud.record (r.proc, rate, 5.0);
+        r.set ("morphLevel", -30.0f);
+        Tape quiet;
+        quiet.record (r.proc, rate, 5.0);
+        r.set ("morphLevel", 0.0f);
+        Tape back;
+        back.record (r.proc, rate, 1.0);
+        const double difference = loud.rmsDb (second, 5 * second) - quiet.rmsDb (second, 5 * second);
+        const float switchStep = back.maxStep (0, second / 2), loudStep = loud.maxStep (second, 5 * second);
+        check (std::abs (difference - 30.0) < 1.0 && switchStep <= 1.5f * loudStep,
+               "Pegel 0 dB gegen -30 dB (Ladder linear): " + juce::String (difference, 2) + " dB Unterschied, groesster Schritt beim Sprung von -30 auf 0 dB "
+                   + juce::String (switchStep, 5) + " gegen " + juce::String (loudStep, 5));
+        r.set ("morphLevel", -6.0f); r.set ("saturation", 1.0f); r.set ("drive", 0.0f); r.set ("resonance", 0.3f);
+
+        // 6. off: exact zeros after 4 s, the tail is finite again (one steady second before for the step)
+        Tape off;
+        off.record (r.proc, rate, 2.0);
+        r.set ("morphOn", 0.0f);
+        off.record (r.proc, rate, 5.0);
+        const float steadyOff = off.maxStep (second, 2 * second), fadeOff = off.maxStep (2 * second, 6 * second);
+        check (off.peak (6 * second, 7 * second) == 0.0f && std::isfinite (r.proc.getTailLengthSeconds()) && fadeOff <= 1.5f * steadyOff,
+               "Klangflaeche aus: nach 4 s Spitze " + juce::String (off.peak (6 * second, 7 * second), 8) + ", Ausklang " + juce::String (r.proc.getTailLengthSeconds(), 1)
+                   + " s, groesster Schritt beim Ausblenden " + juce::String (fadeOff, 5) + " gegen " + juce::String (steadyOff, 5) + " davor");
+
+        // 7. following the drone: root D to F
+        r.set ("morphOn", 1.0f);
+        Tape on;
+        on.record (r.proc, rate, 4.0);
+        r.set ("droneRoot", 5.0f);
+        double left = 0.0, back2 = 0.0;
+        const bool leaves = waitUntil ([&r] { return r.proc.padSource.state() != PadSource::State::ready; }, 5.0, &left);
+        const bool returns = waitUntil (isState (r.proc, PadSource::State::ready), 30.0, &back2);
+        const auto fNotes = fifthChord (5, 1);
+        Tape cross;
+        cross.recordSlow (r.proc, rate, 5.0);
+        juce::Thread::sleep (500);              // the loader collects the old loop
+        const int alive = pad::Loop::alive().load() - aliveBefore;
+        check (leaves && returns && sameNotes (r.proc.padSource.notes(), fNotes) && alive <= 2 && cross.rmsDb (4 * second, 5 * second) > -50.0,
+               "Grundton D nach F: neu gerendert nach " + juce::String (left + back2, 2) + " s, Akkordtoene " + noteList (r.proc.padSource.notes())
+                   + " Hz, nach 5 s Ueberblendung " + juce::String (alive) + " Loops im Speicher");
+
+        // 8. controls: Tonal renders anew, the level does not
+        r.set ("morphTonal", 30.0f);
+        const bool tonalLeaves = waitUntil ([&r] { return r.proc.padSource.state() != PadSource::State::ready; }, 5.0);
+        const bool tonalReturns = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        r.set ("morphLevel", -12.0f);
+        const bool levelLeaves = waitUntil ([&r] { return r.proc.padSource.state() != PadSource::State::ready; }, 1.5);
+        r.set ("morphLevel", -6.0f);
+        check (tonalLeaves && tonalReturns && ! levelLeaves, juce::String ("Tonal 30 % rendert neu (") + (tonalLeaves && tonalReturns ? "ja" : "nein")
+                                                                 + "), der Pegel nicht (" + (levelLeaves ? "doch" : "nein") + ")");
+
+        // 9. state: a second processor takes the file, a deleted file fails and stays silent
+        {
+            juce::MemoryBlock state;
+            r.proc.getStateInformation (state);
+            Rig s (256);
+            s.proc.setStateInformation (state.getData(), (int) state.getSize());
+            const bool sReady = waitUntil (isState (s.proc, PadSource::State::ready), 30.0);
+            check (s.proc.padSource.file() == noise && sReady && s.get ("morphOn") > 0.5f,
+                   "Zustand in einen zweiten Processor: dieselbe Datei, Zustand " + juce::String (stateName (s.proc.padSource.state())));
+
+            const auto gone = folder.getChildFile ("Weg.wav");
+            noise.copyFileTo (gone);
+            juce::MemoryBlock goneState;
+            {
+                Rig g (256);
+                g.proc.setPadSource (gone);
+                g.set ("morphOn", 1.0f);
+                g.proc.getStateInformation (goneState);
+            }
+            gone.deleteFile();
+            Rig h (256);
+            h.proc.setStateInformation (goneState.getData(), (int) goneState.getSize());
+            const bool failed = waitUntil (isState (h.proc, PadSource::State::failed), 30.0);
+            Tape silent;
+            silent.record (h.proc, rate, 2.0);
+            check (failed && silent.peak (0, silent.size()) == 0.0f && silent.finite && h.proc.padSource.notes().empty(),
+                   "Zustand mit geloeschter Datei: " + juce::String (stateName (h.proc.padSource.state())) + ", Spitze " + juce::String (silent.peak (0, silent.size()), 8));
+
+            // an empty file and a file that is no audio fail as well
+            const auto empty = folder.getChildFile ("Leer.wav");
+            empty.replaceWithText ("");
+            h.proc.setPadSource (empty);
+            const bool emptyFails = waitUntil (isState (h.proc, PadSource::State::failed), 30.0);
+            const auto text = folder.getChildFile ("Text.wav");
+            text.replaceWithText ("kein Audio");
+            h.proc.setPadSource (text);
+            const bool textFails = waitUntil (isState (h.proc, PadSource::State::failed), 30.0);
+            silent.record (h.proc, rate, 1.0);
+            check (emptyFails && textFails && silent.peak (0, silent.size()) == 0.0f, "leere Datei und Text als WAV: failed, still");
+        }
+
+        // 10. removing: fades out to exact zeros, no loop is left
+        Tape gone;
+        gone.record (r.proc, rate, 2.0);
+        r.proc.setPadSource ({});
+        const bool empty = waitUntil (isState (r.proc, PadSource::State::empty), 30.0);
+        gone.record (r.proc, rate, 5.0);
+        gone.recordSlow (r.proc, rate, 5.0);
+        juce::Thread::sleep (500);
+        const int leftOver = pad::Loop::alive().load() - aliveBefore;
+        const float steadyGone = gone.maxStep (second, 2 * second), fadeGone = gone.maxStep (2 * second, 6 * second);
+        check (empty && gone.peak (6 * second, gone.size()) == 0.0f && leftOver == 0 && fadeGone <= 1.5f * steadyGone
+                   && r.proc.apvts.state.getProperty ("morphSource").toString().isEmpty() && std::isfinite (r.proc.getTailLengthSeconds()),
+               "Klangflaeche entfernt: Zustand " + juce::String (stateName (r.proc.padSource.state())) + ", nach 4 s Spitze " + juce::String (gone.peak (6 * second, gone.size()), 8)
+                   + ", groesster Schritt " + juce::String (fadeGone, 5) + " gegen " + juce::String (steadyGone, 5) + " davor, " + juce::String (leftOver) + " Loops im Speicher");
+
+        // 11. sample rate: 96 kHz after 48 kHz renders a new loop, the surface sounds again
+        r.proc.setPadSource (noise);
+        waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        Tape at48;
+        at48.record (r.proc, rate, 4.0);
+        r.proc.setRateAndBufferSizeDetails (96000.0, 256);
+        r.proc.prepareToPlay (96000.0, 256);
+        const bool leaves96 = waitUntil ([&r] { return r.proc.padSource.state() != PadSource::State::ready; }, 5.0);
+        double took96 = 0.0;
+        const bool ready96 = waitUntil (isState (r.proc, PadSource::State::ready), 30.0, &took96);
+        Tape at96;
+        at96.record (r.proc, 96000.0, 6.0);
+        const double level96 = at96.rmsDb (5 * 96000, 6 * 96000);
+        check (leaves96 && ready96 && level96 > -50.0 && at96.finite && at48.rmsDb (3 * second, 4 * second) > -50.0,
+               "96 kHz nach 48 kHz: neuer Loop nach " + juce::String (took96, 2) + " s, nach 5 s " + juce::String (level96, 1) + " dB (bei 48 kHz "
+                   + juce::String (at48.rmsDb (3 * second, 4 * second), 1) + " dB)");
+    }
+
+    // 12. limits: everything at the stop with a loud drone preset
+    {
+        Rig rig (256);
+        rig.proc.applyDronePreset (24, true);
+        rig.set ("resonance", 1.0f); rig.set ("drive", 30.0f); rig.set ("morphLevel", 12.0f); rig.set ("morphTonal", 100.0f); rig.set ("morphOn", 1.0f);
+        rig.proc.setPadSource (noise);
+        const bool ready = waitUntil (isState (rig.proc, PadSource::State::ready), 30.0);
+        Tape t;
+        t.record (rig.proc, rate, 6.0);
+        check (ready && t.finite && t.peak (0, t.size()) <= 1.0f,
+               "Resonance 100 %, Drive 30 dB, Pegel +12 dB, Tonal 100 %, lauter Drone: endlich, Spitze " + juce::String (t.peak (0, t.size()), 3));
+    }
+
+    // 13. destruction while the loader works: at once, and after 0.5 s (decoding or rendering)
+    for (int delay : { 0, 500, 700 })
+    {
+        auto p = std::make_unique<FilterlaborProcessor>();
+        p->setRateAndBufferSizeDetails (rate, 256);
+        p->prepareToPlay (rate, 256);
+        p->setPadSource (noise);
+        if (delay > 0) juce::Thread::sleep (delay);
+        const auto during = p->padSource.state();
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        p.reset();
+        const double seconds = 0.001 * (juce::Time::getMillisecondCounterHiRes() - t0);
+        check (seconds < 5.0, "Processor " + juce::String (delay) + " ms nach dem Setzen der Datei geloescht (" + stateName (during) + "): Destruktor nach " + juce::String (seconds, 3) + " s");
+    }
+
+    // 14. effect version: input and surface together
+    {
+        FilterlaborProcessor fx (true);
+        fx.setRateAndBufferSizeDetails (rate, 256);
+        fx.prepareToPlay (rate, 256);
+        auto set = [&fx] (const char* id, float v) { auto* q = fx.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        set ("cutoff", 18000.0f); set ("resonance", 0.0f); set ("droneFilterMove", 0.0f); set ("droneMove", 0.0f); set ("droneWidth", 0.0f);
+        fx.setPadSource (noise);
+        const bool ready = waitUntil ([&fx] { return fx.padSource.state() == PadSource::State::ready; }, 30.0);
+        const auto sine = [rate] (long n, int) { return 0.05f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * (double) n / rate); };
+        Tape both, input, surface;
+        set ("morphOn", 1.0f);
+        both.record (fx, rate, 6.0, sine);
+        set ("morphOn", 0.0f);
+        input.record (fx, rate, 6.0, sine);
+        set ("morphOn", 1.0f); set ("inputOn", 0.0f);
+        surface.record (fx, rate, 6.0, sine);
+        const double pb = both.rmsDb (4 * second, 6 * second), pi = input.rmsDb (4 * second, 6 * second), ps = surface.rmsDb (4 * second, 6 * second);
+        const double sum = 10.0 * std::log10 (std::pow (10.0, pi / 10.0) + std::pow (10.0, ps / 10.0));
+        check (ready && both.finite && input.finite && surface.finite && pi > -50.0 && ps > -50.0 && pb > pi + 0.5 && pb > ps + 0.5 && std::abs (pb - sum) < 1.5,
+               "Effekt-Fassung: Eingang und Klangflaeche zusammen " + juce::String (pb, 1) + " dB, Eingang allein " + juce::String (pi, 1)
+                   + " dB, Klangflaeche allein " + juce::String (ps, 1) + " dB (Summe der Leistungen " + juce::String (sum, 1) + " dB)");
+    }
+
+    // 15. a new file never shows the ready of the one before; the same unchanged file is not read again, a changed one is
+    {
+        Rig r (256);
+        const auto copy = folder.getChildFile ("Kopie.wav");
+        noise.copyFileTo (copy);
+        r.proc.setPadSource (noise);
+        const bool first = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        r.proc.setPadSource (copy);
+        const auto right = r.proc.padSource.state();
+        const bool second = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        check (first && right == PadSource::State::rendering && second,
+               juce::String ("gleich nach dem Setzen einer zweiten Datei: Zustand ") + stateName (right) + " (nicht ready der ersten), danach " + stateName (r.proc.padSource.state()));
+
+        juce::Thread::sleep (300);
+        const int decodes0 = r.proc.padSource.decodeCount(), starts0 = r.proc.padSource.renderStarts();
+        r.proc.setPadSource (copy);
+        const auto same = r.proc.padSource.state();
+        juce::Thread::sleep (1500);
+        const int sameDecodes = r.proc.padSource.decodeCount() - decodes0, sameStarts = r.proc.padSource.renderStarts() - starts0;
+        writeNoiseWav (copy, 21.0, 44100);          // other size, other modification time
+        r.proc.setPadSource (copy);
+        const auto changed = r.proc.padSource.state();
+        double took = 0.0;
+        const bool again = waitUntil (isState (r.proc, PadSource::State::ready), 30.0, &took);
+        const int changedDecodes = r.proc.padSource.decodeCount() - decodes0, changedStarts = r.proc.padSource.renderStarts() - starts0;
+        check (same == PadSource::State::ready && sameDecodes == 0 && sameStarts == 0 && changed == PadSource::State::rendering && again
+                   && changedDecodes == 1 && changedStarts == 1,
+               juce::String ("dieselbe Datei unveraendert noch einmal: ") + stateName (same) + ", " + juce::String (sameDecodes) + " Mal gelesen, "
+                   + juce::String (sameStarts) + " Mal gerendert. Dieselbe Datei geaendert (21 statt 20 s): " + stateName (changed) + ", "
+                   + juce::String (changedDecodes) + " Mal gelesen, " + juce::String (changedStarts) + " Mal gerendert, ready nach " + juce::String (took, 2) + " s");
+    }
+
+    // 16. a watched control that leaves the wanted loop equal never restarts the render: Lift moved every 100 ms for
+    //     3 s while a piece plays in chords (only its root, fifth and octave count) and a render is due
+    {
+        Rig r (256);
+        r.set ("droneFugue", 1.0f);
+        r.set ("droneFugueMode", 0.0f);
+        r.proc.setPadSource (noise);
+        const bool ready = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        juce::Thread::sleep (300);
+        const int starts0 = r.proc.padSource.renderStarts(), finishes0 = r.proc.padSource.renderFinishes(), cancels0 = r.proc.padSource.renderCancels();
+        r.set ("morphTonal", 40.0f);                // a real change: one render is due
+        bool sawRendering = false;
+        for (int i = 0; i < 30; ++i)
+        {
+            r.set ("droneLift", (float) (i % 3));
+            sawRendering = sawRendering || r.proc.padSource.state() == PadSource::State::rendering;
+            juce::Thread::sleep (100);
+        }
+        const bool after = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        juce::Thread::sleep (1000);
+        const int starts = r.proc.padSource.renderStarts() - starts0, finishes = r.proc.padSource.renderFinishes() - finishes0;
+        const int cancels = r.proc.padSource.renderCancels() - cancels0;
+        check (ready && sawRendering && after && starts == 1 && finishes == 1 && cancels == 0
+                   && r.proc.padSource.state() == PadSource::State::ready,
+               "Lift alle 100 ms fuer 3 s bei Bach-Stueck in Akkorden, dazu Tonal 40 %: " + juce::String (starts) + " Render gestartet, "
+                   + juce::String (finishes) + " fertig, " + juce::String (cancels) + " abgebrochen, Zustand " + stateName (r.proc.padSource.state()));
+    }
+
+    // 17. a real chord change during a render stops it at once and the new loop comes (96 kHz: longer renders)
+    {
+        Rig r (256, 96000.0);
+        r.proc.setPadSource (noise);
+        const bool ready = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        juce::Thread::sleep (300);
+        const int starts0 = r.proc.padSource.renderStarts(), finishes0 = r.proc.padSource.renderFinishes(), cancels0 = r.proc.padSource.renderCancels();
+        r.set ("droneRoot", 5.0f);
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        while (r.proc.padSource.renderStarts() == starts0 && juce::Time::getMillisecondCounterHiRes() - t0 < 10000.0)
+            juce::Thread::sleep (2);
+        juce::Thread::sleep (20);                   // the render runs
+        const bool running = r.proc.padSource.renderFinishes() == finishes0;
+        r.set ("droneRoot", 7.0f);
+        const double t1 = juce::Time::getMillisecondCounterHiRes();
+        while (r.proc.padSource.renderCancels() == cancels0 && juce::Time::getMillisecondCounterHiRes() - t1 < 5000.0)
+            juce::Thread::sleep (1);
+        const double stoppedMs = juce::Time::getMillisecondCounterHiRes() - t1;
+        const bool after = waitUntil ([&r] { return r.proc.padSource.state() == PadSource::State::ready; }, 30.0);
+        juce::Thread::sleep (500);
+        const int starts = r.proc.padSource.renderStarts() - starts0, finishes = r.proc.padSource.renderFinishes() - finishes0;
+        const int cancels = r.proc.padSource.renderCancels() - cancels0;
+        const auto gNotes = fifthChord (7, 1);
+        check (ready && running && after && stoppedMs <= 100.0 && starts == 2 && finishes == 1 && cancels == 1 && sameNotes (r.proc.padSource.notes(), gNotes),
+               "Grundton waehrend des Renderns nach F, dann nach G (96 kHz): Render nach " + juce::String (stoppedMs, 1) + " ms abgebrochen, "
+                   + juce::String (starts) + " gestartet, " + juce::String (finishes) + " fertig, Akkordtoene " + noteList (r.proc.padSource.notes())
+                   + " Hz (erwartet " + noteList (gNotes) + ")");
+    }
+
+    // 18. switched off: the decoded file is freed after the fade and the hold time; switched on, it is read again
+    {
+        Rig r (256);
+        r.proc.setPadSource (noise);
+        r.set ("morphOn", 1.0f);
+        const bool ready = waitUntil (isState (r.proc, PadSource::State::ready), 30.0);
+        const bool heldOn = r.proc.padSource.sourceLoaded();
+        r.set ("morphOn", 0.0f);
+        juce::Thread::sleep (2500);
+        const bool heldAfter2 = r.proc.padSource.sourceLoaded();
+        double freedAfter = 0.0;
+        const bool freed = waitUntil ([&r] { return ! r.proc.padSource.sourceLoaded(); }, 10.0, &freedAfter);
+        const int decodes0 = r.proc.padSource.decodeCount(), starts0 = r.proc.padSource.renderStarts();
+        const double onAt = juce::Time::getMillisecondCounterHiRes();
+        r.set ("morphOn", 1.0f);
+        Tape t;
+        t.record (r.proc, rate, 0.5);               // the loop plays at once, without waiting for the file
+        const bool loaded = waitUntil ([&r] { return r.proc.padSource.sourceLoaded(); }, 10.0);
+        const double readAgain = 0.001 * (juce::Time::getMillisecondCounterHiRes() - onAt);
+        const int decodes = r.proc.padSource.decodeCount() - decodes0, starts = r.proc.padSource.renderStarts() - starts0;
+        r.set ("morphTonal", 20.0f);
+        double rerender = 0.0;
+        waitUntil ([&r] { return r.proc.padSource.state() != PadSource::State::ready; }, 5.0);
+        const bool back = waitUntil (isState (r.proc, PadSource::State::ready), 30.0, &rerender);
+        check (ready && heldOn && heldAfter2 && freed && loaded && decodes == 1 && starts == 0 && back && t.rmsDb (0, t.size()) > -90.0
+                   && r.proc.padSource.state() == PadSource::State::ready,
+               "Klangflaeche aus: Quelle noch da nach 2,5 s, freigegeben " + juce::String (2.5 + freedAfter, 2) + " s nach dem Ausschalten. Wieder an: der Loop spielt sofort (eingeblendet, "
+                   + juce::String (t.rmsDb (0, t.size()), 1) + " dB in den ersten 0,5 s), Datei neu gelesen nach " + juce::String (readAgain, 2) + " s, "
+                   + juce::String (starts) + " Mal gerendert. Danach Tonal 20 %: ready nach " + juce::String (rerender, 2) + " s");
+    }
+
+    // 19. paths that must not be opened: a FIFO, a directory, a network path, an unknown extension; refused at once
+    {
+        auto p = std::make_unique<FilterlaborProcessor>();
+        p->setRateAndBufferSizeDetails (rate, 256);
+        p->prepareToPlay (rate, 256);
+        const auto fifo = folder.getChildFile ("Rohr.wav");
+        const bool made = ::mkfifo (fifo.getFullPathName().toRawUTF8(), 0600) == 0;
+        const auto directory = folder.getChildFile ("Ordner.wav");
+        directory.createDirectory();
+        const auto unknown = folder.getChildFile ("Rauschen.xyz");
+        noise.copyFileTo (unknown);
+        juce::StringArray seen;
+        bool all = made;
+        for (const auto& f : { fifo, directory, juce::File ("//server/share/Klang.wav"), unknown })
+        {
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            p->setPadSource (f);
+            const bool failed = waitUntil ([&p] { return p->padSource.state() == PadSource::State::failed; }, 0.1);
+            const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            all = all && failed && ms <= 100.0 && p->padSource.name() == f.getFileNameWithoutExtension();
+            seen.add (f.getFileName() + " " + stateName (p->padSource.state()) + " nach " + juce::String (ms, 1) + " ms");
+        }
+        p->setPadSource (fifo);
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        p.reset();
+        const double destroyMs = juce::Time::getMillisecondCounterHiRes() - t0;
+        check (all && destroyMs < 500.0, "abgelehnt (FIFO, Ordner, Netzpfad, unbekannte Endung): " + seen.joinIntoString (", ") + ", Destruktor nach "
+                                             + juce::String (destroyMs, 1) + " ms");
+        fifo.deleteFile();
+    }
+
+    // 20. a header that lies: rate out of range, too many channels, a claimed length far beyond the file
+    {
+        Rig r (256);
+        juce::StringArray seen;
+        bool all = true;
+        struct Case { const char* name; int channels, rate, frames; juce::uint32 claimed; PadSource::State expected; };
+        for (const Case& c : { Case { "Rate10MHz", 2, 10000000, 44100, 0u, PadSource::State::failed },
+                               Case { "Rate1kHz", 2, 1000, 44100, 0u, PadSource::State::failed },
+                               Case { "NeunKanaele", 9, 44100, 44100, 0u, PadSource::State::failed },
+                               Case { "Luegt", 2, 44100, 5 * 44100, 0xfffffff0u, PadSource::State::failed },   // data longer than the file
+                               Case { "Kurz", 2, 44100, 5 * 44100, 0u, PadSource::State::ready } })                 // the same, honest
+        {
+            const auto f = folder.getChildFile (juce::String (c.name) + ".wav");
+            writeCraftedWav (f, c.channels, c.rate, c.frames, c.claimed);
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            r.proc.setPadSource (f);
+            const bool settled = waitUntil ([&r] { const auto s = r.proc.padSource.state(); return s == PadSource::State::ready || s == PadSource::State::failed; }, 30.0);
+            const double seconds = 0.001 * (juce::Time::getMillisecondCounterHiRes() - t0);
+            const auto s = r.proc.padSource.state();
+            all = all && settled && s == c.expected && seconds < 5.0;
+            seen.add (juce::String (c.name) + " " + stateName (s) + " nach " + juce::String (seconds, 2) + " s");
+        }
+        Tape t;
+        t.record (r.proc, rate, 1.0);
+        check (all && t.finite, "falsche Kopfdaten: " + seen.joinIntoString (", "));
+    }
+
+    juce::Thread::sleep (300);
+    const int atEnd = pad::Loop::alive().load() - aliveBefore;
+    check (atEnd == 0, "am Ende der Klangflaeche: " + juce::String (atEnd) + " Loops im Speicher");
+    folder.deleteRecursively();
+    std::printf ("  (Klangflaeche zusammen: %.1f s)\n", 0.001 * (juce::Time::getMillisecondCounterHiRes() - startedAt));
+}
 }
 
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (std::getenv ("FL_MUTATION_TEST"))          // only evolution and mutation
+    {
+        evolutionAndMutation();
+        return failures ? 1 : 0;
+    }
+    if (std::getenv ("FL_SURFACE_TEST"))           // only the sound surface (its section is at the end)
+    {
+        soundSurface();
+        return failures ? 1 : 0;
+    }
 
     for (double rate : { 44100.0, 48000.0, 96000.0 })
     {
@@ -457,7 +1789,7 @@ int main()
             if (auto* with = dynamic_cast<juce::AudioProcessorParameterWithID*> (p))
                 if (std::abs (a.proc.apvts.getParameter (with->paramID)->getValue() - b.proc.apvts.getParameter (with->paramID)->getValue()) > 1.0e-6f)
                     ++different;
-        check (different == 0 && a.proc.getParameters().size() == 148 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
+        check (different == 0 && a.proc.getParameters().size() == 154 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
                juce::String (a.proc.getParameters().size()) + " Parameter nach dem Laden des Zustands gleich (" + juce::String (different) + " Abweichungen)");
         check (b.proc.dronePresetChoice() == 22 && b.proc.dronePresetName().startsWith (a.proc.dronePresetName().upToFirstOccurrenceOf (" *", false, false)) && b.proc.dronePresetChanged(),
                "Preset-Auswahl ueberlebt das Laden: \"" + b.proc.dronePresetName() + "\", als geaendert erkannt");
@@ -603,6 +1935,46 @@ int main()
         FilterlaborProcessor::setUserDronePresetFolder ({});
     }
 
+    // Measurement with real recordings, only on request: FL_RESPONSE=<folder of the Found Sounds> [FL_RESPONSE_DENSITY=0..1].
+    // How often and how strongly does the drone answer in six minutes? Nothing is written to the folder.
+    if (const char* real = std::getenv ("FL_RESPONSE"))
+    {
+        FoundLibrary::setFolder (juce::File (juce::String::fromUTF8 (real)));
+        Rig rig (256);
+        const char* densityText = std::getenv ("FL_RESPONSE_DENSITY");
+        const float density = densityText != nullptr ? (float) std::atof (densityText) : 0.84f;
+        rig.set ("droneOn", 1.0f);
+        rig.set ("foundOn", 1.0f);
+        rig.set ("foundDensity", density);
+        rig.set ("foundResponse", 1.0f);
+        for (int i = 1; i <= 12; ++i)
+            rig.set (("foundCat" + juce::String (i)).toRawUTF8(), 1.0f);
+        const int parts = 4 * 360;
+        int active = 0, strong = 0, events = 0, counted = 0;
+        double sum = 0.0, liftDb = 0.0;
+        bool inEvent = false;
+        for (int part = 0; part < parts; ++part)
+        {
+            rig.render (0.25);
+            juce::Thread::sleep (40);
+            if (part < 4 * 30)                                  // the first half minute is the landscape setting in
+                continue;
+            const float r = rig.proc.responseNow.load();
+            ++counted;
+            sum += r;
+            liftDb += 20.0 * std::log10 (1.0 + 0.8 * (double) r);
+            if (r > 0.0f) ++active;
+            if (r > 0.5f) ++strong;
+            if (! inEvent && r > 0.5f) { inEvent = true; ++events; }
+            if (inEvent && r == 0.0f) inEvent = false;
+        }
+        std::printf ("Drone folgt, echte Aufnahmen (%d Dateien, Dichte %.0f %%, 5,5 min nach 30 s): aktiv %.1f %%, ueber 50 %%: %.1f %%, Mittel %.3f, "
+                     "Ereignisse %d (%.1f je Minute), obere Schichten im Mittel %+.2f dB, Cutoff im Mittel %+.2f Oktaven\n",
+                     rig.proc.foundLibrary.totalCount(), 100.0 * density, 100.0 * active / counted, 100.0 * strong / counted, sum / counted,
+                     events, events / (counted / 240.0), liftDb / counted, 1.5 * sum / counted);
+        check (rig.finite, "Drone folgt mit echten Aufnahmen: bleibt endlich");
+    }
+
     // Found sounds from a disposable folder (without net): play, delete, turn off, clean up ---
     {
         const auto temp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("filterlabor_found_test");
@@ -675,6 +2047,72 @@ int main()
             check (rig.get ("revMix") == 0.0f && withHall > 0.002f && hallLevel > 1.0e-4f && hallTail > 1.0e-6f && rig.peak == 0.0f && rig.finite,
                    "Hall-Anteil 60 % bei Hall-Mix Aus: die Fundklaenge klingen (" + db (withHall) + "), der Hall arbeitet (Pegel " + db (hallLevel)
                        + "), nach dem Ausblenden bleibt Nachhall (" + db (hallTail) + "), danach exakt still");
+
+            // Drone follows the Found Sounds (foundResponse): a recording that sets in lifts the upper layers and
+            // opens the cutoff. Two plugins side by side, the walkers of both drones run alike.
+            {
+                Rig follow (256), plain (256);
+                for (auto* r : { &follow, &plain })
+                {
+                    r->set ("droneOn", 1.0f);
+                    r->set ("foundOn", 1.0f);
+                    r->set ("foundDensity", 1.0f);
+                    r->set ("foundReverb", 0.0f);
+                }
+                follow.set ("foundResponse", 1.0f);
+                float response = 0.0f, responsePlain = 0.0f, cutoffRatio = 0.0f, layerRatio = 0.0f, subRatio = 0.0f, worst = 0.0f;
+                bool finite = true;
+                for (int part = 0; part < 120; ++part)
+                {
+                    follow.render (0.25);
+                    plain.render (0.25);
+                    juce::Thread::sleep (40);
+                    finite = finite && follow.finite && plain.finite;
+                    worst = juce::jmax (worst, follow.peak);
+                    response = juce::jmax (response, follow.proc.responseNow.load());
+                    responsePlain = juce::jmax (responsePlain, plain.proc.responseNow.load());
+                    const float c = plain.proc.drone.cutoffNow.load(), l = plain.proc.drone.layerNow[3].load(), sub = plain.proc.drone.layerNow[0].load();
+                    if (c > 0.0f) cutoffRatio = juce::jmax (cutoffRatio, follow.proc.drone.cutoffNow.load() / c);
+                    if (l > 0.0f) layerRatio = juce::jmax (layerRatio, follow.proc.drone.layerNow[3].load() / l);
+                    if (sub > 0.0f) subRatio = juce::jmax (subRatio, follow.proc.drone.layerNow[0].load() / sub);
+                }
+                check (finite && worst <= 1.0f && response > 0.9f && responsePlain == 0.0f,
+                       "Drone folgt: ein einsetzender Fundklang steuert bis " + juce::String (response, 2) + " aus, bei Regler 0 bleibt es bei " + juce::String (responsePlain, 2));
+                check (cutoffRatio > 2.0f && cutoffRatio < 3.0f && layerRatio > 1.5f && layerRatio < 1.81f && std::abs (subRatio - 1.0f) < 1.0e-5f,
+                       "Drone folgt: Cutoff bis mal " + juce::String (cutoffRatio, 2) + ", Schicht Hoch bis mal " + juce::String (layerRatio, 2)
+                           + ", Sub mal " + juce::String (subRatio, 3) + ", Spitze am Ausgang " + juce::String (worst, 3));
+
+                // without Found Sounds the control does nothing at all
+                Rig silent (256), reference (256);
+                silent.set ("droneOn", 1.0f);
+                silent.set ("foundResponse", 1.0f);
+                reference.set ("droneOn", 1.0f);
+                silent.render (6.0);
+                reference.render (6.0);
+                check (silent.rms == reference.rms && silent.peak == reference.peak && silent.rms > 0.001f && silent.proc.responseNow.load() == 0.0f,
+                       "Drone folgt ohne Fundklaenge: derselbe Klang wie ohne den Regler (RMS " + db (silent.rms) + ")");
+
+                // a project from the time before does not know the parameter
+                juce::MemoryBlock state;
+                follow.proc.getStateInformation (state);
+                auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+                bool removed = false;
+                if (xml != nullptr)
+                    if (auto* child = xml->getChildByAttribute ("id", "foundResponse"))
+                    {
+                        xml->removeChildElement (child, true);
+                        removed = true;
+                    }
+                juce::MemoryBlock old;
+                if (xml != nullptr)
+                    juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                Rig loaded (256), full (256);
+                loaded.set ("foundResponse", 0.7f);
+                loaded.proc.setStateInformation (old.getData(), (int) old.getSize());
+                full.proc.setStateInformation (state.getData(), (int) state.getSize());
+                check (removed && loaded.get ("foundResponse") == 0.0f && full.get ("foundResponse") == 1.0f,
+                       "Drone folgt: ein altes Projekt laedt mit Regler 0, ein neues mit seinem Wert");
+            }
         }
         {
             Rig rig (256);
@@ -903,6 +2341,14 @@ int main()
                    "MIDI-Datei gelesen: \"" + info.name + "\", " + message + " (aus " + juce::String (info.sourceNotes) + " Noten, " + juce::String (info.seconds, 2) + " s)");
             check ((int) a.get ("droneFugue") == bach::userChoice && std::abs (a.get ("droneFugueCycle") - 10.67f) < 0.05f,
                    "die eigene Fuge ist gewaehlt, der Durchlauf steht auf der Dauer der Datei (" + juce::String (a.get ("droneFugueCycle"), 2) + " s)");
+            {
+                auto* choice = dynamic_cast<juce::AudioParameterChoice*> (a.proc.apvts.getParameter ("droneFugue"));
+                const int entries = choice != nullptr ? choice->choices.size() : 0;
+                check (entries == bach::numChoices && choice->choices[bach::userChoice] == "Own MIDI File" && bach::userChoice == 8
+                       && choice->choices[7] == "Passacaglia c-Moll, BWV 582" && choice->choices[9] == "Air, BWV 1068"
+                       && choice->choices[10] == juce::String::fromUTF8 ("Pr\xc3\xa4ludium C-Dur, BWV 846"),
+                       "Bach: die eigene Datei bleibt auf Wert 8, die neuen Stuecke stehen dahinter (" + juce::String (entries) + " Eintraege)");
+            }
 
             a.set ("droneOn", 1.0f);
             a.set ("droneFugueMode", 1.0f);
@@ -1444,6 +2890,9 @@ int main()
         check (textFollow == "follows Beating" && textValue == "150 %" && textLines == "follows Air" && back == drone::follows,
                "Text fuer den Host: Schwinden \"" + textFollow + "\" und \"" + textValue + "\", Glanz \"" + textLines + "\"");
     }
+
+    evolutionAndMutation();
+    soundSurface();
 
     std::printf (failures == 0 ? "\nAlle Tests bestanden\n" : "\n%d Tests fehlgeschlagen\n", failures);
     return failures == 0 ? 0 : 1;

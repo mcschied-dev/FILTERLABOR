@@ -21,7 +21,6 @@
 */
 namespace bach
 {
-    inline constexpr int userChoice     = numFugues + 1;     // Value of the droneFugue parameter for your own file
     inline constexpr int unitsPerBeat   = 24;                // Ticks per quarter note (32nd note = 3, eighth-note triplet = 8)
     inline constexpr int maxUserEntries = 4096;              // Maximum notes or chords per imported fugue
 

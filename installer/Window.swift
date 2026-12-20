@@ -58,7 +58,7 @@ struct Setup: View {
                 Image(nsImage: Self.cover).resizable().scaledToFill().frame(width: 580, height: 160).clipped()
                 LinearGradient(gradient: Gradient(colors: [.black.opacity(0.82), .black.opacity(0.06)]), startPoint: .leading, endPoint: .trailing)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("BETA 1   /   APPLE SILICON").font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1.7).foregroundColor(orange)
+                    Text("VERSION 1.0   /   APPLE SILICON").font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1.7).foregroundColor(orange)
                     Text("Filterlabor").font(.system(size: 39, weight: .bold, design: .rounded)).foregroundColor(.white)
                 }.padding(26)
             }.frame(width: 580, height: 160)
@@ -103,7 +103,7 @@ struct Setup: View {
                     }.background(Color.primary.opacity(0.045)).cornerRadius(12).disabled(running)
                     Toggle(tr("Download-Quarantäne für die ausgewählten Kopien entfernen", "Remove download quarantine from selected copies"), isOn: $allow)
                         .toggleStyle(CheckboxToggleStyle()).font(.headline).disabled(running)
-                    Text(tr("Diese Beta ist nicht von Apple notarisiert. Die Freigabe überspringt die Quarantäneprüfung beim ersten Öffnen. Wähle sie nur, wenn du der Quelle vertraust.", "This beta is not notarized by Apple. Removing quarantine skips the first-open quarantine check. Only select this if you trust the source."))
+                    Text(tr("Diese Version ist nicht von Apple notarisiert. Die Freigabe überspringt die Quarantäneprüfung beim ersten Öffnen. Wähle sie nur, wenn du der Quelle vertraust.", "This release is not notarized by Apple. Removing quarantine skips the first-open quarantine check. Only select this if you trust the source."))
                         .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     if running {

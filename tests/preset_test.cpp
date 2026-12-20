@@ -113,7 +113,7 @@ int main()
             if (std::strcmp (p.name, dronePresets::all[j].name) == 0) names = false;
 
         bool ok = p.root >= 0 && p.root <= 11 && p.octave >= 0 && p.octave <= 2 && p.mood >= 0 && p.mood < DroneEngine::numMoods
-               && p.wave >= 0 && p.wave <= 3 && p.fugue >= 0 && p.fugue <= bach::numFugues && p.fugueMode >= 0 && p.fugueMode <= 2
+               && p.wave >= 0 && p.wave <= 3 && (p.fugue == 0 || bach::fugue (p.fugue) != nullptr) && p.fugueMode >= 0 && p.fugueMode <= 2
                && p.slope >= 0 && p.slope <= 3
                && within (p.move, 0.0f, 1.0f) && within (p.tempo, 0.1f, 4.0f) && within (p.beat, 0.0f, 3.0f) && within (p.drift, 0.0f, 30.0f)
                && within (p.filterMove, 0.0f, 3.0f) && within (p.width, 0.0f, 1.0f) && within (p.noise, 0.0f, 1.0f)

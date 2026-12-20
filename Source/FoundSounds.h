@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include "SincResampler.h"
 
 /**
     Found Sounds: Recordings from a local folder (loaded by freesound.org or put in it itself) that are slowly
@@ -83,6 +84,34 @@ struct Sample
 
     inline static std::atomic<int> alive { 0 };     // Test counter for leaked clips
 };
+
+/**
+    Converts every channel of a clip to the host rate with the Kaiser windowed sinc of SincResampler.h and sets
+    its rate, so the mixer reads it one to one (step exactly 1) instead of through its Hermite interpolation.
+    Equal rates (within 0.01 Hz) and an unknown host rate (0) change nothing. Allocates: call only in the loader
+    thread, never on the audio thread. The resampler counts samples outside the clip as zero, so the first and
+    last 64 zero crossings (about 1.5 ms) fade slightly. The mixer fades every excerpt in and out over a much
+    longer time, which covers that.
+
+    cancel (optional) aborts a long conversion when the loader has to stop. Returns false when it was set: the
+    sample is then left untouched (both channels are converted into temporaries and moved in only at the end).
+*/
+inline bool toRate (Sample& sample, double hostRate, const std::atomic<bool>* cancel = nullptr)
+{
+    const auto cancelled = [cancel] { return cancel != nullptr && cancel->load (std::memory_order_relaxed); };
+    if (! (hostRate > 0.0) || ! (sample.sampleRate > 0.0) || std::abs (sample.sampleRate - hostRate) < 0.01)
+        return ! cancelled();
+    auto left = spectral::resample (sample.left, sample.sampleRate, hostRate, cancel);
+    if (cancelled()) return false;
+    std::vector<float> right;
+    if (! sample.right.empty())
+        right = spectral::resample (sample.right, sample.sampleRate, hostRate, cancel);
+    if (cancelled()) return false;
+    sample.left = std::move (left);
+    sample.right = std::move (right);
+    sample.sampleRate = hostRate;
+    return true;
+}
 
 struct Strip
 {
@@ -255,6 +284,25 @@ public:
             publish (i);
     }
 
+    /**
+        Reads a clip between samples (4 point Hermite). Only the fallback for a clip whose rate differs from the
+        host rate (a clip loaded before the host rate changed, or before it was known): clips converted with
+        toRate are read with a step of exactly 1 from position 0, and at t = 0 the result is the sample itself.
+        Public for the test.
+    */
+    static float hermite (const std::vector<float>& data, long i, float t) noexcept
+    {
+        const long last = (long) data.size() - 1;
+        const float a = data[(size_t) std::max (0L, i - 1)];
+        const float b = data[(size_t) std::min (last, i)];
+        const float c = data[(size_t) std::min (last, i + 1)];
+        const float d = data[(size_t) std::min (last, i + 2)];
+        const float c1 = 0.5f * (c - a);
+        const float c2 = a - 2.5f * b + 2.0f * c - 0.5f * d;
+        const float c3 = 0.5f * (d - a) + 1.5f * (b - c);
+        return ((c3 * t + c2) * t + c1) * t + b;
+    }
+
     // --- Display (read from the interface) ---
     std::array<std::atomic<int>, numSlots>   tokenNow {};       // which sound runs per place, 0 = none
     std::array<std::atomic<float>, numSlots> progressNow {};    // 0..1
@@ -390,19 +438,6 @@ private:
             s.gainR = s.stereo ? g * (1.0f - 0.3f * std::max (0.0f, -pan)) : g * std::sin (angle);
             s.envelope = 0.0f;
         }
-    }
-
-    static float hermite (const std::vector<float>& data, long i, float t) noexcept
-    {
-        const long last = (long) data.size() - 1;
-        const float a = data[(size_t) std::max (0L, i - 1)];
-        const float b = data[(size_t) std::min (last, i)];
-        const float c = data[(size_t) std::min (last, i + 1)];
-        const float d = data[(size_t) std::min (last, i + 2)];
-        const float c1 = 0.5f * (c - a);
-        const float c2 = a - 2.5f * b + 2.0f * c - 0.5f * d;
-        const float c3 = 0.5f * (d - a) + 1.5f * (b - c);
-        return ((c3 * t + c2) * t + c1) * t + b;
     }
 
     void render (Slot& s, float& l, float& r) noexcept

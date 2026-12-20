@@ -1,4 +1,5 @@
 #pragma once
+#include "AmbientMotion.h"
 
 // Own, pixel-accurate layout for the editor window and the entire screen.
 // All image files are read outside the audio and GUI thread.
@@ -16,6 +17,8 @@ public:
     void userTriedToCloseWindow() override { if (full) toggleScreen(); }
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
+    // Preview hook: draw a fixed weather at a fixed moment instead of following the Found Sounds and the clock.
+    void holdWeather (ambientMotion::Sky held, double seconds) { heldSky = held; heldSeconds = seconds; repaint(); }
 
 private:
     struct Key final : juce::Button
@@ -31,6 +34,8 @@ private:
     void fileDragEnter (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
     void timerCallback() override;
+    void followWeather();
+    ambientMotion::Sky shownSky() const;
     void controls (bool);
     void showGallery (bool);
     void follow();
@@ -59,5 +64,10 @@ private:
     bool full = false, visibleControls = true, grid = false, drag = false, loaded = false;
     juce::CriticalSection resultLock;
     std::vector<Result> results;
+    ambientMotion::Sky sky, heldSky;                  // the weather the Found Sounds bring, smoothed
+    ambientMotion::Weather fadingFrom = ambientMotion::Weather::none;     // previous weather while a change blends
+    float change = 1.0f;                              // progress of that blend, 0 .. 1 over one second
+    std::array<int, found::Mixer::numSlots> slotToken {}, slotCategory {};      // pot per playing sound, looked up once
+    double lastWeather = 0, heldSeconds = -1;
     juce::ThreadPool loader { 1 };
 };

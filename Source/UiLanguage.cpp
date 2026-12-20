@@ -8,20 +8,37 @@ namespace
     // Shared by editors in this module. Sample library workers also produce status messages.
     std::atomic<Language> current { Language::english };
 
-    juce::File preferenceFile()
+    std::atomic<bool> dark { false };
+
+    juce::File preferenceFile (bool theme = false)
     {
        #if FILTERLABOR_UI_PREVIEW
-        // Preview tests must never touch a musician's language preference.
-        static const juce::TemporaryFile isolatedPreference;
-        return isolatedPreference.getFile();
+        // Preview tests must never touch a musician's language or theme preference.
+        static const juce::TemporaryFile isolatedLanguage, isolatedTheme;
+        return (theme ? isolatedTheme : isolatedLanguage).getFile();
        #else
         auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
        #if JUCE_MAC
         folder = folder.getChildFile ("Application Support");
        #endif
-        return folder.getChildFile ("Filterlabor").getChildFile ("ui-language.txt");
+        return folder.getChildFile ("Filterlabor").getChildFile (theme ? "ui-theme.txt" : "ui-language.txt");
        #endif
     }
+}
+
+bool darkTheme() noexcept { return dark.load(); }
+
+void loadTheme()
+{
+    dark = preferenceFile (true).loadFileAsString().trim() == "dark";
+}
+
+bool saveTheme (bool next)
+{
+    dark = next;
+    const auto file = preferenceFile (true);
+    return file.getParentDirectory().createDirectory().wasOk()
+        && file.replaceWithText (next ? "dark" : "light");
 }
 
 Language language() noexcept { return current.load(); }
@@ -58,6 +75,11 @@ juce::String translate (const juce::String& source)
             { "d-Moll, BWV 565", "D minor, BWV 565" },
             { "Musikalisches Opfer, BWV 1079", "A Musical Offering, BWV 1079" },
             { "Passacaglia c-Moll, BWV 582", "Passacaglia in C minor, BWV 582" },
+            { "Präludium C-Dur, BWV 846", "Prelude in C major, BWV 846" },
+            { "Cello-Suite Nr. 1, BWV 1007", "Cello Suite No. 1, BWV 1007" },
+            { "Bourrée e-Moll, BWV 996", "Bourrée in E minor, BWV 996" },
+            { "Goldberg-Bass, BWV 988", "Goldberg bass, BWV 988" },
+            { "cis-Moll, BWV 849 (WTK I)", "C sharp minor, BWV 849 (WTC I)" },
             { "Frequenzgang", "Frequency response" },
             { "Filter A · Frequenzgang", "Filter A · Frequency response" },
             { "Gipfel ziehen · horizontal Cutoff, vertikal Resonanz", "Drag peak · horizontal cutoff, vertical resonance" },
@@ -83,6 +105,10 @@ juce::String translate (const juce::String& source)
             { "Hall-Mix aus · unten rechts aufdrehen oder oben ein Preset wählen", "Reverb mix off · raise the mix at bottom right or select a preset above" },
             { "Pegel des Halls", "Reverb level" },
             { "Aus", "Off" },
+            { "Band 1: Aus", "Band 1: Off" },
+            { "Band 2: Aus", "Band 2: Off" },
+            { "Band 3: Aus", "Band 3: Off" },
+            { "Band 4: Aus", "Band 4: Off" },
             { "EQ ist aus", "EQ is off" },
             { "leer", "empty" },
             { "Zufall", "Random" },
@@ -96,6 +122,8 @@ juce::String translate (const juce::String& source)
             { "Puls", "Pulse" },
             { "Eigener Klang", "Custom sound" },
             { "Ambient-Modus mit Galerie und Vollbild öffnen", "Open Ambient mode with the gallery and full-screen view." },
+            { "Farbschema: hell oder dunkel", "Colour theme: light or dark" },
+            { "Farbschema konnte nicht gespeichert werden.", "The colour theme could not be saved." },
             { "Werkspresets", "Factory presets" },
             { "Eigene Presets", "User presets" },
             { "noch keine, anlegen mit \"Speichern\"", "No presets yet. Use \"Save\" to create one." },
@@ -163,6 +191,8 @@ juce::String translate (const juce::String& source)
             { "Pro neuer Aufnahme variieren Pegel, Höhen und Hall. Ganz links bleiben die eingestellten Werte fest.", "Varies level, treble and reverb for each new recording. Turn fully left to keep the current settings." },
             { "Farbe", "Colour" },
             { "Hall-Anteil", "Reverb send" },
+            { "Drone folgt", "Drone follows" },
+            { "Ereignisse in den Aufnahmen heben die oberen Schichten des Drones und öffnen das Filter. Ganz links bleibt der Drone unberührt.", "Events in the recordings lift the upper drone layers and open the filter. Fully left leaves the drone untouched." },
             { "trocken", "dry" },
             { "Fixierung lösen", "Unpin" },
             { "Fixieren", "Pin" },
@@ -224,7 +254,7 @@ juce::String translate (const juce::String& source)
             { " Freesound-Downloads aus allen Ordnern in den Papierkorb verschieben? Auch Favoriten und fixierte Downloads sind betroffen. Anderen Projekten können diese Dateien fehlen. Eigene Importe bleiben erhalten.", " Freesound downloads across all folders will move to Trash, including favourites and pinned downloads. Other projects may lose access to these files. Personal imports will be kept. Continue?" },
             { "Zufallsauswahl laden", "Download random sounds" },
             { "Eigene Kurve", "Custom curve" },
-            { "Bach-Fuge", "Bach fugue" },
+            { "Bach-Stück", "Bach piece" },
             { "Hall · ", "Reverb · " },
             { "Eigener Raum", "Custom space" },
             { "Speichern", "Save" },
@@ -671,6 +701,52 @@ juce::String translate (const juce::String& source)
             { " Töne, ", " notes, " },
             { " Akkorde", " chords" },
             { " (zu lang, am Ende gekürzt)", " (truncated)" },
+            // Drone page "Wandel": evolution and mutation
+            { "Evolution", "Evolution" },
+            { "Mutation", "Mutation" },
+            { "Minuten", "Minutes" },
+            { "Ziel: ", "Target: " },
+            { "Ziel wählen", "Choose target" },
+            { "noch %1", "%1 left" },
+            { "Ziel erreicht", "Target reached" },
+            { "Die Belegung der Spuren bleibt, wie sie ist.", "The track assignments stay as they are." },
+            { "Der Klang wandert in der gewählten Zeit zum Ziel-Preset: erst der Raum, dann Schichten, Bewegung, Harmonie, zuletzt das Filter.",
+              "The sound travels to the target preset in the chosen time: first the room, then layers, motion, harmony and finally the filter." },
+            { "Behalten", "Keep" },
+            { "Tonart", "Key" },
+            { "Filter", "Filter" },
+            { "Sanft", "Gentle" },
+            { "Mittel", "Medium" },
+            { "Stark", "Strong" },
+            { "Mutieren", "Mutate" },
+            { "rechnet", "working" },
+            { "Rückgängig", "Undo" },          // the undo button of the mutation (not the shared "Zurück")
+            { "Erzeugt einen verwandten Klang. Behalten schützt vor zufälligen Änderungen. Danach versucht Filterlabor, die Pegel anzugleichen, das kann auch geschützte Schichtpegel verändern.",
+              "Creates a related sound. Keep protects groups from random changes. Filterlabor then tries to match the levels, which can also change protected layer levels." },
+            { "Start", "Start" },
+            { "Stop", "Stop" },
+            // Sounds page "Fläche": the sound surface
+            { "Fläche", "Surface" },
+            { "Entfernen", "Remove" },
+            { "Tonal", "Tonal" },
+            { "Dehnung", "Stretch" },
+            { "keine Aufnahme gewählt", "no recording chosen" },
+            { "Im Browser unter Spur: Als Klangfläche", "In the browser under Track: As surface" },
+            { "wird gerechnet", "rendering" },
+            { "bereit", "ready" },
+            { "Datei nicht lesbar", "file not readable" },
+            { "Töne der Fläche", "Tones of the surface" },
+            { "Läuft wie der Drone durch Filter, Fett und Hall und folgt Grundton und Stimmung.",
+              "Runs through filter, Fat and reverb like the drone and follows root and tuning." },
+            { "Als Klangfläche", "As surface" },
+            { "Schleife ", "Loop " },
+            { "Die Fläche rechnet aus einer Aufnahme eine nahtlose Schleife in den Tönen des Drones. Bei Tonal 0 % bleibt die spektrale Form der gedehnten Aufnahme, bei 100 % sammelt sich der Klang in Bändern um die Akkordtöne und ihre Obertöne. Dehnung macht die Aufnahme langsamer, Breite ist die Breite der Bänder.",
+              "The surface renders a recording into a seamless loop in the tones of the drone. At Tonal 0% the sound keeps the spectral shape of the stretched recording, at 100% it gathers in bands around the chord tones and their harmonics. Stretch slows the recording down, Width is the width of the bands." },
+            { "Skizze der Tonhöhen, keine Messung: Orange sind die Akkordtöne, Türkis ihre Obertöne. Tonal hebt die Linien aus dem Rauschband.",
+              "A sketch of the pitches, not a measurement: orange are the chord tones, turquoise their harmonics. Tonal lifts the lines out of the noise band." },
+            { "Bei 0 % bleibt die spektrale Form der gedehnten Aufnahme. Bei 100 % sammelt sich der Klang in Bändern um die Akkordtöne und ihre Obertöne.", "At 0% the sound keeps the spectral shape of the stretched recording. At 100% it gathers in bands around the chord tones and their harmonics." },
+            { "Wie viel langsamer die Aufnahme durch die Schleife läuft.", "How much slower the recording passes through the loop." },
+            { "Breite jeder Linie in Cent.", "Width of every line in cents." },
         };
         std::map<juce::String, juce::String> result;
         for (const auto& pair : pairs)

@@ -5,6 +5,23 @@
 #define private public
 #include "PluginEditor.h"
 #undef private
+#include "AmbientData.h"
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#endif
+
+/** Runs the message loop of the main thread for a while (the main run loop of macOS delivers the messages of JUCE). */
+static void dispatchMessages (double seconds)
+{
+   #if JUCE_MAC
+    CFRunLoopRunInMode (kCFRunLoopDefaultMode, seconds, false);
+   #elif JUCE_MODAL_LOOPS_PERMITTED
+    juce::MessageManager::getInstance()->runDispatchLoopUntil ((int) (1000.0 * seconds));
+   #else
+    juce::Thread::sleep ((int) (1000.0 * seconds));
+   #endif
+}
+
 // Small sample file: C major, melody in quarters over three chords
 static void writeDemoMidi (const juce::File& file)
 {
@@ -32,6 +49,31 @@ static void writeDemoMidi (const juce::File& file)
     juce::FileOutputStream out (file);
     midi.writeTo (out);
 }
+
+// 20 s of white noise as a stereo WAV: the recording for the sound surface
+static void writeNoiseWav (const juce::File& file, double seconds = 20.0)
+{
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    const int rate = 48000, length = (int) (seconds * rate);
+    juce::AudioBuffer<float> noise (2, length);
+    juce::Random random (7);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < length; ++i)
+            noise.setSample (ch, i, 0.25f * (2.0f * random.nextFloat() - 1.0f));
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+    if (stream == nullptr) return;
+    if (auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (24)))
+        writer->writeFromAudioSampleBuffer (noise, 0, length);
+}
+
+// A folder in the temporary directory that is gone at the end of the run
+struct ThrowAwayFolder
+{
+    juce::File folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("filterlabor_preview_surface", "");
+    ~ThrowAwayFolder() { folder.deleteRecursively(); }
+};
 
 int main (int argc, char** argv)
 {
@@ -182,10 +224,186 @@ int main (int argc, char** argv)
     render (80, ! droneTab);
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
     auto* e = dynamic_cast<FilterlaborEditor*> (ed.get());
+    if (std::getenv ("FL_WEATHER_TEST"))
+    {
+        // Living landscape: the weather in the Ambient picture, drawn without the view into 640 x 360 images.
+        int fails = 0;
+        auto check = [&] (bool ok, const juce::String& text) { std::printf ("%s  %s\n", ok ? "OK   " : "FEHLER", text.toRawUTF8()); if (! ok) ++fails; };
+        using ambientMotion::Weather;
+        using ambientMotion::Sky;
+        constexpr int scenes = AmbientData::namedResourceListSize, w = 640, h = 360;
+        std::vector<juce::Image> covers;
+        for (int i = 0; i < scenes; ++i)
+        {
+            int bytes = 0;
+            const auto* data = AmbientData::getNamedResource (AmbientData::namedResourceList[i], bytes);
+            const auto picture = juce::ImageFileFormat::loadFrom (data, (size_t) bytes);
+            juce::Image cover (juce::Image::RGB, w, h, true);
+            juce::Graphics g (cover);
+            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            g.drawImageWithin (picture, 0, 0, w, h, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+            covers.push_back (picture.isValid() ? cover : juce::Image());
+        }
+        check (scenes == 26 && std::all_of (covers.begin(), covers.end(), [] (const juce::Image& im) { return im.isValid(); }), "26 eingebaute Bilder geladen");
+        auto frame = [&] (int scene, double t, const Sky* sky) {
+            auto image = covers[(size_t) scene].createCopy();
+            juce::Graphics g (image);
+            if (sky) ambientMotion::draw (g, image, image.getBounds(), scene, t, 1.0f, *sky);
+            else ambientMotion::draw (g, image, image.getBounds(), scene, t, 1.0f);
+            return image;
+        };
+        auto difference = [&] (const juce::Image& a, const juce::Image& b) {      // mean absolute difference per channel
+            const juce::Image::BitmapData da (a, juce::Image::BitmapData::readOnly), db (b, juce::Image::BitmapData::readOnly);
+            double sum = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const auto p = da.getPixelColour (x, y), q = db.getPixelColour (x, y);
+                    sum += std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue());
+                }
+            return sum / (3.0 * w * h);
+        };
+        const Weather kinds[] { Weather::none, Weather::storm, Weather::frost, Weather::radio, Weather::water, Weather::ground, Weather::room };
+        const char* kindNames[] { "none", "storm", "frost", "radio", "water", "ground", "room" };
+
+        // 1. Calm stays calm: level 0 paints exactly the pixels of the call without a sky.
+        int calmScenes = 0;
+        for (int scene = 0; scene < scenes; ++scene)
+        {
+            bool same = true;
+            for (double t : { 3.7, 41.2 })
+            {
+                const auto plain = frame (scene, t, nullptr);
+                for (auto kind : kinds)
+                {
+                    const Sky sky { kind, 0.0f, 12.0 };
+                    same &= difference (plain, frame (scene, t, &sky)) == 0.0;
+                }
+            }
+            calmScenes += same ? 1 : 0;
+        }
+        check (calmScenes == scenes, juce::String (calmScenes) + " von 26 Szenen bei Pegel 0 pixelgleich (alle Arten, Drift 12)");
+
+        // 2. Every kind is visible at level 1.
+        double flashAt = 10.0;
+        for (int i = 0; i <= 2000; ++i)
+            if (ambientMotion::flash (10.0 + i * 0.001) > ambientMotion::flash (flashAt)) flashAt = 10.0 + i * 0.001;
+        for (int k = 1; k < 7; ++k)
+        {
+            int visible = 0;
+            double smallest = 1.0e9, largest = 0;
+            for (int scene = 0; scene < scenes; ++scene)
+            {
+                const Sky sky { kinds[k], 1.0f, 4.0 };
+                double d = 0;
+                if (kinds[k] == Weather::storm)
+                    for (int m = 0; m < 40; ++m)
+                    {
+                        const double t = 10.0 + 2.0 * m / 39.0;
+                        d = std::max (d, difference (frame (scene, t, nullptr), frame (scene, t, &sky)));
+                    }
+                else d = difference (frame (scene, 11.0, nullptr), frame (scene, 11.0, &sky));
+                visible += d > 0.5 ? 1 : 0;
+                smallest = std::min (smallest, d);
+                largest = std::max (largest, d);
+            }
+            const int needed = kinds[k] == Weather::storm ? 20 : 6;
+            check (visible >= needed, juce::String (kindNames[k]) + ": in " + juce::String (visible) + " von 26 Szenen sichtbar (mindestens "
+                   + juce::String (needed) + "), Abweichung " + juce::String (smallest, 2) + " bis " + juce::String (largest, 2));
+        }
+
+        // 3. No jump with the level.
+        for (auto [scene, kind, name] : { std::tuple { 9, Weather::storm, "storm, Szene 9" }, std::tuple { 21, Weather::room, "room, Szene 21" } })
+        {
+            const Sky none { kind, 0.0f, 3.0 }, full { kind, 1.0f, 3.0 };
+            const double whole = difference (frame (scene, flashAt, &none), frame (scene, flashAt, &full));
+            double step = 0;
+            auto last = frame (scene, flashAt, &none);
+            for (int i = 1; i <= 50; ++i)
+            {
+                const Sky sky { kind, (float) i / 50.0f, 3.0 };
+                auto next = frame (scene, flashAt, &sky);
+                step = std::max (step, difference (last, next));
+                last = next;
+            }
+            check (whole > 0 && step <= 0.08 * whole, juce::String ("Pegel 0 bis 1 in 50 Schritten (") + name + "): groesster Schritt "
+                   + juce::String (100.0 * step / std::max (whole, 1.0e-9), 1) + " % der ganzen Aenderung " + juce::String (whole, 2));
+        }
+
+        // 4. No jump with the speed.
+        {
+            const Sky a { Weather::storm, 0.5f, 5.0 }, b { Weather::storm, 0.5f, 5.033 };
+            const double t = flashAt;
+            const double shifted = difference (frame (9, t, &a), frame (9, t, &b));
+            const double calmFrame = difference (frame (9, t, nullptr), frame (9, t + 0.033, nullptr));
+            check (shifted <= 1.5 * calmFrame, "Drift 5,0 auf 5,033: " + juce::String (shifted, 3) + " gegen ruhigen Regen in einem Bild "
+                   + juce::String (calmFrame, 3) + " (Faktor " + juce::String (shifted / calmFrame, 2) + ", hoechstens 1,5)");
+        }
+
+        // 5. Weather per pot, by name.
+        const std::pair<const char*, Weather> expected[] {
+            { "hydrophone", Weather::water }, { "geophone", Weather::ground }, { "electromagnetic-field", Weather::radio },
+            { "contact-microphone", Weather::ground }, { "abandoned-factory", Weather::room }, { "room-tone", Weather::room },
+            { "shortwave-radio", Weather::radio }, { "metal-resonance", Weather::ground }, { "ice-cracking", Weather::frost },
+            { "distant-thunder", Weather::storm }, { "bunker-ambience", Weather::room }, { "underwater-resonance", Weather::water } };
+        int matched = 0;
+        for (auto [folder, weather] : expected)
+            for (int c = 0; c < found::numCategories; ++c)
+                if (juce::String (found::categories[c].folder) == folder && ambientMotion::weatherFor (c) == weather) ++matched;
+        check (matched == 12 && ambientMotion::weatherFor (-1) == Weather::none && ambientMotion::weatherFor (12) == Weather::none,
+               juce::String (matched) + " von 12 Toepfen mit dem richtigen Wetter, unbekannter Topf ohne Wetter");
+
+        // 6. Time.
+        auto timed = [&] (const Sky* sky) {
+            auto image = covers[9].createCopy();
+            juce::Graphics g (image);
+            const double start = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 200; ++i)
+            {
+                if (sky) ambientMotion::draw (g, image, image.getBounds(), 9, 10.0 + i * 0.033, 1.0f, *sky);
+                else ambientMotion::draw (g, image, image.getBounds(), 9, 10.0 + i * 0.033, 1.0f);
+            }
+            return (juce::Time::getMillisecondCounterHiRes() - start) / 200.0;
+        };
+        auto fastest = [&] (const Sky* sky) { timed (sky); return std::min ({ timed (sky), timed (sky), timed (sky) }); };
+        const Sky storm { Weather::storm, 1.0f, 4.0 }, frost { Weather::frost, 1.0f, 4.0 };
+        const double calmMs = fastest (nullptr), stormMs = fastest (&storm), frostMs = fastest (&frost);
+        check (stormMs < 3.0 * calmMs && frostMs < 3.0 * calmMs, "Zeichnen Szene 9 (schnellster von drei Laeufen): ruhig " + juce::String (calmMs, 3)
+               + " ms, Sturm " + juce::String (stormMs, 3) + " ms (Faktor " + juce::String (stormMs / calmMs, 2) + "), Frost "
+               + juce::String (frostMs, 3) + " ms (Faktor " + juce::String (frostMs / calmMs, 2) + "), hoechstens 3");
+
+        // 7. A change of weather blends: storm to frost at level 0.8 in 30 frames, scene 9, fixed time.
+        {
+            const Sky old { Weather::storm, 0.8f, 7.0 }, fresh { Weather::frost, 0.8f, 7.0 };
+            auto mixed = [&] (float w) { return Sky { Weather::frost, 0.8f * w, 7.0, Weather::storm, 0.8f * (1.0f - w) }; };
+            const auto first = mixed (0.0f), lastSky = mixed (1.0f);
+            check (difference (frame (9, flashAt, &first), frame (9, flashAt, &old)) == 0.0
+                   && difference (frame (9, flashAt, &lastSky), frame (9, flashAt, &fresh)) == 0.0,
+                   "Wechsel: bei 0 pixelgleich mit dem alten Wetter allein, bei 1 mit dem neuen allein");
+            const double whole = difference (frame (9, flashAt, &old), frame (9, flashAt, &fresh));
+            double step = 0;
+            auto previous = frame (9, flashAt, &first);
+            for (int i = 1; i <= 30; ++i)
+            {
+                const float x = (float) i / 30.0f;            // the blend as the view runs it, through smoothstep
+                const auto sky = mixed (x * x * (3.0f - 2.0f * x));
+                auto next = frame (9, flashAt, &sky);
+                step = std::max (step, difference (previous, next));
+                previous = next;
+            }
+            check (whole > 0 && step <= 0.08 * whole, "Wechsel Sturm zu Frost in 30 Bildern (Smoothstep wie in der Ansicht): groesster Schritt "
+                   + juce::String (100.0 * step / std::max (whole, 1.0e-9), 1) + " % der ganzen Aenderung " + juce::String (whole, 2) + " (hoechstens 8 %)");
+        }
+        std::printf ("Wetter: %d Fehler\n", fails);
+        return fails ? 1 : 0;
+    }
     if (std::getenv ("FL_LANGUAGE_TEST"))
     {
         if (ui::language() != ui::Language::english || ui::translate ("Klänge") != "Sounds"
             || ui::format (1240, "Hz") != "1.24 kHz" || ! e->playNote.getTooltip().startsWith ("Play")) return 1;
+        // A disabled EQ band reads "Off" in the English menu (the whole entry is one string)
+        for (int band = 1; band <= 4; ++band)
+            if (ui::translate ("Band " + juce::String (band) + ": Aus") != "Band " + juce::String (band) + ": Off") return 7;
 
         for (int page = 0; page < 6; ++page)
         {
@@ -204,7 +422,35 @@ int main (int argc, char** argv)
         }
         return 0;
     }
+    if (std::getenv ("FL_THEME_TEST"))
+    {
+        // The switch changes only the look: palette, stored preference, own colours of the text fields.
+        auto same = [] (const ui::Theme& a, const ui::Theme& b)
+        {
+            return a.ground == b.ground && a.text == b.text && a.raisedTop == b.raisedTop && a.insetFill == b.insetFill
+                && a.chip == b.chip && a.glowGain == b.glowGain;
+        };
+        if (ui::darkTheme() || ! same (ui::theme, ui::makeTheme (false)) || ui::text.getBrightness() > 0.3f) return 1;
+        for (int page = 0; page < 6; ++page)
+        {
+            e->showTab (page);
+            const auto before = proc.apvts.copyState();
+            e->themeButton.onClick();
+            ui::loadTheme();
+            if (! ui::darkTheme() || ! same (ui::theme, ui::makeTheme (true))) return 2;
+            if (ui::text.getBrightness() < 0.8f || ui::ground.getBrightness() > 0.25f) return 3;
+            if (e->presetName.findColour (juce::TextEditor::textColourId) != ui::text
+                || e->browser.query.findColour (juce::TextEditor::backgroundColourId) != ui::ground) return 4;
+            e->themeButton.onClick();
+            ui::loadTheme();
+            if (ui::darkTheme() || ! same (ui::theme, ui::makeTheme (false)) || e->tab != page
+                || ! before.isEquivalentTo (proc.apvts.copyState())) return 5;
+            if (e->presetName.findColour (juce::TextEditor::textColourId) != ui::text) return 6;
+        }
+        return 0;
+    }
     if (std::getenv ("FL_GERMAN")) e->languageButton.onClick();
+    if (std::getenv ("FL_DARK")) e->themeButton.onClick();
     if (const char* midiPath = std::getenv ("FL_MIDI"))
     {
         // own fugue as via the button "MIDI ...": the same path that the file selection takes at the end
@@ -229,6 +475,28 @@ int main (int argc, char** argv)
         e->tabs.select (3); e->showTab (3);
         e->soundPages.select (atoi (page));
         e->soundPages.onChange (atoi (page));
+    }
+    ThrowAwayFolder surfaceFolder;
+    // Sound surface from 20 s of noise, the page "Fläche" once it is ready
+    if (std::getenv ("FL_SURFACE"))
+    {
+        const auto file = surfaceFolder.folder.getChildFile ("Rauschen.wav");
+        writeNoiseWav (file);
+        proc.setPadSource (file);
+        for (int i = 0; i < 1200 && proc.padSource.state() != PadSource::State::ready && proc.padSource.state() != PadSource::State::failed; ++i)
+            juce::Thread::sleep (50);
+        set ("morphOn", 1.0f);
+        std::printf ("Klangflaeche: Zustand %d, %d Akkordtoene\n", (int) proc.padSource.state(), (int) proc.padSource.notes().size());
+        e->tabs.select (3); e->showTab (3);
+        e->soundPages.select (3);
+        e->soundPages.onChange (3);
+    }
+    // A journey to "Segelflug" (factory preset 32) for the picture of the page "Wandel"
+    if (std::getenv ("FL_EVOLVE"))
+    {
+        proc.apvts.state.setProperty ("evolveTarget", 32, nullptr);
+        e->startOrStopEvolution();
+        std::printf ("Reise zu \"%s\": laeuft %d\n", proc.evolutionTargetName().toRawUTF8(), (int) proc.evolutionRunning());
     }
     if (dropTest)
     {
@@ -547,6 +815,28 @@ int main (int argc, char** argv)
             e->filesDropped ({ file.getFullPathName() }, 10, 10);
             check (e->midiMessageBad && e->midiMessage.isNotEmpty() && proc.midiFugueInfo().loaded(), "unlesbare Datei: Meldung \"" + e->midiMessage + "\", die bisherige Fuge bleibt");
             file.getParentDirectory().deleteRecursively();
+
+            // The wheel follows the order of the menu: the custom file has the value 8, but it comes last
+            {
+                juce::MouseWheelDetails down {}, up {};
+                down.deltaY = -0.5f;
+                up.deltaY = 0.5f;
+                const auto at = e->droneFugue->getLocalBounds().getCentre().toFloat();
+                set ("droneFugue", 7.0f);
+                e->droneFugue->mouseWheelMove (event (e->droneFugue, at, at, false), down);
+                const int afterSeven = (int) raw ("droneFugue");
+                set ("droneFugue", (float) (bach::numChoices - 1));
+                e->droneFugue->mouseWheelMove (event (e->droneFugue, at, at, false), down);
+                const int afterLast = (int) raw ("droneFugue");
+                e->droneFugue->mouseWheelMove (event (e->droneFugue, at, at, false), down);
+                const int atEnd = (int) raw ("droneFugue");
+                e->droneFugue->mouseWheelMove (event (e->droneFugue, at, at, false), up);
+                const int back = (int) raw ("droneFugue");
+                check (afterSeven == 9 && afterLast == bach::userChoice && atEnd == bach::userChoice && back == bach::numChoices - 1
+                       && e->droneFugue->items.size() == bach::numChoices && e->droneFugue->items[9] == "Air, BWV 1068",
+                       "Bach: das Mausrad geht von der Passacaglia zur Air, die eigene Datei steht am Ende ("
+                       + juce::String (afterSeven) + ", " + juce::String (afterLast) + ", " + juce::String (atEnd) + ", " + juce::String (back) + ")");
+            }
             set ("droneFugue", 0.0f);
             e->tabs.select (0);
             e->showTab (0);
@@ -644,6 +934,36 @@ int main (int argc, char** argv)
             e->showTab (0);
         }
 
+        // Sounds tab: the control "Drone follows" and its meter
+        {
+            auto reset = [&] (ParamBar* b) { const auto t = b->track(); const juce::Point<float> at { t.getCentreX(), 0.5f * (float) b->getHeight() }; b->mouseDoubleClick (event (b, at, at, false)); };
+            e->tabs.select (3);
+            e->showTab (3);
+            auto* b = e->foundResponse;
+            const auto meter = e->responseMeterArea;
+            check (b->isVisible() && b->getY() >= e->foundReverb->getBottom() && b->track().getWidth() >= 90.0f
+                   && ! meter.isEmpty() && meter.getY() >= b->getY() && meter.getBottom() <= b->getBottom() + 4
+                   && meter.getX() >= b->getX() && meter.getRight() <= b->getRight(),
+                   "Klaenge: Regler Drone folgt sitzt unter dem Hall-Anteil, die Anzeige darunter");
+            const bool offAtStart = raw ("foundResponse") == 0.0f && b->textFor (0.0f) == "Aus";
+            drag (b, 1.0f);
+            const float full = raw ("foundResponse");
+            drag (b, 0.5f);
+            const float half = raw ("foundResponse");
+            check (offAtStart && full == 1.0f && std::abs (half - 0.5f) < 0.03f,
+                   "Drone folgt: Grundstellung Aus, Ziehen stellt 100 % und " + juce::String (100.0f * half, 0) + " %");
+            proc.responseNow.store (0.6f);
+            e->timerCallback();
+            const float shown = e->responseShown;
+            proc.responseNow.store (0.0f);
+            e->timerCallback();
+            check (std::abs (shown - 0.6f) < 0.001f && e->responseShown == 0.0f, "Drone folgt: die Anzeige zeigt die Aussteuerung und geht wieder auf null");
+            reset (b);
+            check (raw ("foundResponse") == 0.0f, "Drone folgt: Doppelklick stellt zurueck auf Aus");
+            e->tabs.select (0);
+            e->showTab (0);
+        }
+
         {
             const float savedGain = raw ("gain");
             auto& env = e->filterEnvelope;
@@ -737,7 +1057,7 @@ int main (int argc, char** argv)
             check (e->tab == 3 && ! e->response.isVisible() && e->foundNow.isVisible() && e->sampleBars[2][4]->isVisible()
                    && ! e->foundRows[0]->isVisible() && ! e->browser.isVisible(), "Samples führt direkt in den Mixer");
             auto sounds = [&] (int i) {
-                click (&e->soundPages, { (i + 0.5f) * e->soundPages.getWidth() / 3.0f, 16.0f });
+                click (&e->soundPages, { (i + 0.5f) * e->soundPages.getWidth() / (float) e->soundPages.items.size(), 16.0f });
             };
             sounds (0);
             check (e->foundRows[0]->isVisible() && ! e->sampleBars[0][0]->isVisible() && ! e->browser.isVisible(),
@@ -748,6 +1068,184 @@ int main (int argc, char** argv)
             sounds (2);
             drag (e->sampleBars[1][3], 0.3f);
             check (std::abs (raw ("sample2Send") - 0.3f) < 0.01f, "Hall der zweiten Spur per Maus einstellen");
+            e->tabs.select (lastTab);
+            e->showTab (lastTab);
+        }
+
+        // Drone page "Wandel": target, duration, Start and Stop, the locks, Mutate and Undo
+        {
+            const int lastTab = e->tab;
+            auto& state = proc.apvts.state;
+            e->tabs.select (1);
+            e->showTab (1);
+            auto pageAt = [&] (int i) { click (&e->dronePages, { (i + 0.5f) * e->dronePages.getWidth() / 4.0f, 16.0f }); };
+            pageAt (3);
+            check (e->dronePage == 3 && e->evolveStart.isVisible() && e->mutateRun.isVisible() && e->evolveTarget.isVisible()
+                   && ! e->droneMove->isVisible() && ! e->droneLift->isVisible() && ! e->midiLoad.isVisible(),
+                   "Wandel: die vierte Seite zeigt Evolution und Mutation");
+            const int levelY = e->droneLevel->getY();
+            check (e->mutateUndo.getBottom() <= levelY && ! e->mutateRun.getBounds().intersects (e->mutateUndo.getBounds())
+                   && ! e->mutateAmount.getBounds().intersects (e->mutateRun.getBounds()) && e->evolveStart.getRight() <= e->droneLevel->getRight(),
+                   "Wandel: alles ueber dem Pegel, nichts ueberlappt");
+            pageAt (0);
+            const bool motion = e->droneMove->isVisible() && ! e->evolveStart.isVisible() && e->droneLevel->getY() == levelY;
+            pageAt (1);
+            const bool timbre = e->droneLift->isVisible() && ! e->mutateRun.isVisible() && e->droneLevel->getY() == levelY;
+            pageAt (2);
+            // MIDI & FX is 2 pixels higher than the other pages (218 instead of 216), as before
+            const bool details = e->midiLoad.isVisible() && ! e->evolveTarget.isVisible() && std::abs (e->droneLevel->getY() - levelY) <= 2;
+            check (motion && timbre && details, "Bewegung, Klang und MIDI & FX gehen weiter, Pegel steht wie bei Bewegung und Klang");
+            pageAt (3);
+
+            // Duration, and Start without a target does nothing
+            state.removeProperty ("evolveTarget", nullptr);
+            state.removeProperty ("evolveTargetUser", nullptr);
+            e->timerCallback();
+            click (&e->evolveMinutes, { 3.5f * e->evolveMinutes.getWidth() / 5.0f, 12.0f });
+            check ((int) state.getProperty ("evolveMinutes") == 40, "Klick auf 40 speichert die Dauer (" + state.getProperty ("evolveMinutes").toString() + ")");
+            check (e->evolveTarget.text == "Choose target" && e->evolveStart.getAlpha() < 0.6f, "ohne Ziel: \"Choose target\", Start ist gedimmt");
+            click (&e->evolveStart, e->evolveStart.getLocalBounds().toFloat().getCentre());
+            check (! proc.evolutionRunning(), "Start ohne Ziel aendert nichts");
+
+            // With a target: Start runs a journey, the button reads Stop, Stop ends it
+            state.setProperty ("evolveTarget", 32, nullptr);
+            e->timerCallback();
+            check (e->evolveTarget.text.startsWith ("Target: ") && e->evolveStart.getAlpha() == 1.0f, "Ziel gesetzt: \"" + e->evolveTarget.text + "\"");
+            click (&e->evolveStart, e->evolveStart.getLocalBounds().toFloat().getCentre());
+            e->timerCallback();
+            check (proc.evolutionRunning() && e->evolveStart.label == "Stop" && e->evolveText.endsWith (" left"),
+                   "Start: die Reise laeuft, der Knopf heisst Stop, Restzeit \"" + e->evolveText + "\"");
+            click (&e->evolveStart, e->evolveStart.getLocalBounds().toFloat().getCentre());
+            e->timerCallback();
+            check (! proc.evolutionRunning() && e->evolveStart.label == "Start", "Stop beendet die Reise");
+            check (e->evolveText.isEmpty(), "nach Stop steht nicht \"Target reached\" (\"" + e->evolveText + "\")");
+            // A target equal to the current sound: Start runs no journey, and nothing counts as reached
+            proc.applyDronePreset (32, false);
+            click (&e->evolveStart, e->evolveStart.getLocalBounds().toFloat().getCentre());
+            e->timerCallback();
+            check (! proc.evolutionRunning() && e->evolveText.isEmpty() && e->evolveStart.label == "Start",
+                   "Ziel gleich dem Klang: keine Reise, kein \"Target reached\" (\"" + e->evolveText + "\")");
+
+            // Locks: default only Key, every pill toggles its own bit
+            state.removeProperty ("mutateLocks", nullptr);
+            e->mutateLocks.setMask ((unsigned) mutate::key);
+            check (e->mutateLocks.getMask() == (unsigned) mutate::key, "Behalten: in der Grundstellung nur Tonart");
+            const unsigned bits[] { mutate::key, mutate::layers, mutate::motion, mutate::filter, mutate::space, mutate::colour };
+            bool toggled = true;
+            for (int i = 0; i < 6; ++i)
+            {
+                const unsigned before = e->mutateLocks.getMask();
+                click (&e->mutateLocks, e->mutateLocks.cell (i).getCentre());
+                toggled = toggled && (unsigned) (int) state.getProperty ("mutateLocks") == (before ^ bits[i]) && e->mutateLocks.getMask() == (before ^ bits[i]);
+            }
+            check (toggled && e->mutateLocks.getMask() == (63u & ~(unsigned) mutate::key), "jede Pille schaltet ihr eigenes Bit (jetzt " + juce::String ((int) e->mutateLocks.getMask()) + ")");
+            for (int i = 0; i < 6; ++i)
+                click (&e->mutateLocks, e->mutateLocks.cell (i).getCentre());
+            check ((int) state.getProperty ("mutateLocks") == (int) mutate::key, "zurueck auf nur Tonart");
+
+            // Strength, Mutate on the worker thread, Undo
+            click (&e->mutateAmount, { 2.5f * e->mutateAmount.getWidth() / 3.0f, 12.0f });
+            check ((int) state.getProperty ("mutateAmount") == 2, "Klick auf Stark speichert die Staerke");
+            std::vector<std::pair<juce::String, float>> before;
+            for (auto* p : proc.getParameters())
+                if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (p))
+                    before.push_back ({ withId->paramID, p->getValue() });
+            e->timerCallback();
+            // The journey started above cleared the undo stack: nothing to undo, the button is disabled and dimmed
+            const bool hadUndo = proc.canUndoMutation();
+            check (! hadUndo && ! e->mutateUndo.isEnabled() && e->mutateUndo.getAlpha() < 0.6f && ui::translate (e->mutateUndo.label) == "Undo",
+                   "\"Undo\" (deutsch Rueckgaengig) ist aus und gedimmt, solange es nichts zurueckzunehmen gibt (Alpha "
+                       + juce::String (e->mutateUndo.getAlpha(), 2) + ")");
+            click (&e->mutateRun, e->mutateRun.getLocalBounds().toFloat().getCentre());
+            e->timerCallback();
+            check (proc.mutationBusy() && e->mutateRun.label == "rechnet" && e->mutateRun.getAlpha() < 0.6f, "Mutieren rechnet im Hintergrund, der Knopf ist gedimmt");
+            // The result comes back through the message loop: run it until the worker has posted and it is applied
+            // (the main run loop of macOS delivers the messages of JUCE, a few milliseconds at a time).
+            for (int i = 0; i < 1500 && proc.mutationBusy(); ++i)
+                dispatchMessages (0.02);
+            e->timerCallback();
+            int changedDrone = 0;
+            for (const auto& [id, value] : before)
+                if (id.startsWith ("drone") && std::abs (proc.apvts.getParameter (id)->getValue() - value) > 1.0e-6f) ++changedDrone;
+            check (! proc.mutationBusy() && changedDrone > 0 && proc.canUndoMutation() && e->mutateUndo.isEnabled() && e->mutateUndo.getAlpha() == 1.0f
+                       && e->mutateRun.label == "Mutieren",
+                   "Mutieren aendert " + juce::String (changedDrone) + " Drone-Parameter, Rueckgaengig wird aktiv (Alpha "
+                       + juce::String (e->mutateUndo.getAlpha(), 2) + ")");
+            click (&e->mutateUndo, e->mutateUndo.getLocalBounds().toFloat().getCentre());
+            int differing = 0;
+            for (const auto& [id, value] : before)
+                if (std::abs (proc.apvts.getParameter (id)->getValue() - value) > 1.0e-6f) ++differing;
+            e->timerCallback();
+            check (differing == 0 && proc.canUndoMutation() == hadUndo && ! e->mutateUndo.isEnabled() && e->mutateUndo.getAlpha() < 0.6f,
+                   "Rueckgaengig stellt alle Werte wieder her (" + juce::String (differing) + " abweichend) und ist danach wieder aus");
+            state.removeProperty ("mutateAmount", nullptr);
+            e->mutateAmount.select (1);
+            pageAt (0);
+            e->tabs.select (lastTab);
+            e->showTab (lastTab);
+        }
+
+        // Sounds page "Fläche": head line, display, controls, Remove, and the entry in the browser
+        {
+            const int lastTab = e->tab;
+            const auto file = surfaceFolder.folder.getChildFile ("Rauschen.wav");
+            writeNoiseWav (file);
+            e->tabs.select (3);
+            e->showTab (3);
+            click (&e->soundPages, { 3.5f * e->soundPages.getWidth() / 4.0f, 16.0f });
+            proc.setPadSource ({});
+            e->timerCallback();
+            check (e->soundPage == 3 && e->surface.isVisible() && e->morphTonal->isVisible() && ! e->browser.isVisible() && ! e->sampleBars[0][0]->isVisible()
+                   && ! e->foundRows[0]->isVisible(), "Flaeche: die vierte Seite zeigt die Klangflaeche");
+            check (e->surfaceRemove.getAlpha() < 0.6f && e->surfaceName == "no recording chosen" && e->surface.lineCount() == 0,
+                   "ohne Aufnahme: Entfernen gedimmt, \"" + e->surfaceName + "\", keine Linien");
+            proc.setPadSource (file);
+            for (int i = 0; i < 1200 && proc.padSource.state() != PadSource::State::ready && proc.padSource.state() != PadSource::State::failed; ++i)
+            {
+                juce::Thread::sleep (50);
+                e->timerCallback();
+            }
+            e->timerCallback();
+            check (proc.padSource.state() == PadSource::State::ready && e->surfaceName == "Rauschen" && e->surfaceStatus == "ready" && e->surfaceRemove.getAlpha() == 1.0f,
+                   "nach dem Rechnen: Kopfzeile \"" + e->surfaceName + " / " + e->surfaceStatus + "\", Entfernen aktiv");
+            check (e->surface.lineCount() > 3, "die Anzeige zeichnet " + juce::String (e->surface.lineCount()) + " Linien");
+            const float tonalBefore = raw ("morphTonal");
+            drag (e->morphTonal, 0.2f);
+            check (std::abs (raw ("morphTonal") - 20.0f) < 1.0f && raw ("morphTonal") != tonalBefore, "Ziehen stellt Tonal (" + juce::String (raw ("morphTonal"), 1) + " %)");
+            click (e->morphOn, e->morphOn->cell (1).getCentre());
+            check (raw ("morphOn") > 0.5f, "Klick auf An schaltet die Flaeche ein");
+            click (e->morphOn, e->morphOn->cell (0).getCentre());
+            click (&e->surfaceRemove, e->surfaceRemove.getLocalBounds().toFloat().getCentre());
+            for (int i = 0; i < 200 && proc.padSource.state() != PadSource::State::empty; ++i)
+                juce::Thread::sleep (10);           // the loader thread fades the loop out and reports empty
+            e->timerCallback();
+            check (proc.padSource.file() == juce::File() && proc.padSource.state() == PadSource::State::empty && e->surfaceRemove.getAlpha() < 0.6f
+                   && proc.apvts.state.getProperty ("morphSource").toString().isEmpty(), "Entfernen loescht die Quelle");
+            set ("morphTonal", tonalBefore);
+
+            // The row menu of the browser: the new entry, and choosing it sets the source and shows the page
+            click (&e->soundPages, { 0.5f * e->soundPages.getWidth() / 4.0f, 16.0f });
+            FoundLibrary::Hit hit;
+            hit.file = file;
+            hit.local = true;
+            hit.info.name = "Rauschen";
+            e->browser.hits.insert (e->browser.hits.begin(), hit);
+            const int savedPage = e->browser.page;
+            e->browser.page = 0;
+            juce::PopupMenu menu;
+            e->browser.actions[0].onBuildMenu (menu);
+            bool listed = false;
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                listed = listed || (it.getItem().itemID == 6 && it.getItem().text == "As surface");
+            check (listed, "das Menue Spur im Browser hat den Eintrag \"As surface\"");
+            e->browser.actions[0].onChoose (6);
+            check (proc.padSource.file() == file && e->soundPage == 3 && e->surface.isVisible() && e->tab == 3,
+                   "Als Klangflaeche setzt die Quelle und zeigt die Seite Flaeche");
+            e->browser.hits.erase (e->browser.hits.begin());
+            e->browser.page = savedPage;
+            proc.setPadSource ({});
+            e->timerCallback();
+            click (&e->soundPages, { 2.5f * e->soundPages.getWidth() / 4.0f, 16.0f });
             e->tabs.select (lastTab);
             e->showTab (lastTab);
         }
@@ -775,13 +1273,26 @@ int main (int argc, char** argv)
             return ready();
         };
         expect (wait ([&] { return ambient.shown == proc.dronePresetChoice() - 190; }), "Presetbild");
+        if (const char* weather = std::getenv ("FL_WEATHER"))
+        {
+            // Fixed weather <kind>:<level> at the brightest moment of the sheet lightning between 10 and 12 s
+            const auto spec = juce::StringArray::fromTokens (weather, ":", "");
+            const juce::StringArray names { "none", "storm", "frost", "radio", "water", "ground", "room" };
+            double at = 10.0;
+            for (int i = 0; i <= 2000; ++i)
+                if (ambientMotion::flash (10.0 + i * 0.001) > ambientMotion::flash (at)) at = 10.0 + i * 0.001;
+            ambient.holdWeather ({ (ambientMotion::Weather) juce::jmax (0, names.indexOf (spec[0])), spec[1].getFloatValue(), 6.0 }, at);
+            expect (names.contains (spec[0]), "Wetter fuer die Vorschau");
+        }
         if (mode == "gallery" || mode == "test")
         {
             ambient.gallery.onClick();
+            // The gallery opens on the page that holds the scene of the preset (preset 199 is on page 1)
             expect (wait ([&] {
-                for (int i = 0; i < 6; ++i) if (! ambient.scenes[i].thumb.isValid()) return false;
-                return true;
-            }), "Alle sechs Offline-Motive geladen");
+                const int first = ambient.page * 6, last = std::min ((int) ambient.scenes.size(), first + 6);
+                for (int i = first; i < last; ++i) if (! ambient.scenes[(size_t) i].thumb.isValid()) return false;
+                return last > first;
+            }), "Alle Offline-Motive der offenen Galerieseite geladen");
         }
         if (mode == "test")
         {

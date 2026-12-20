@@ -72,10 +72,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
         std::make_unique<Float> (pid ("fatColor"), "Fat Color", Range (0.0f, 1.0f), 0.3f)));
 
     const juce::StringArray sources { "Classic", "Swarm", "Overtones", "Breath", "Choir", "Bowl" };
+    // The values are fixed: 0 = off, 1 to 7 = the first subjects, 8 = the custom file, later pieces behind it
     juce::StringArray fugueNames { "Off" };
-    for (const auto& f : bach::fugues)
-        fugueNames.add (f.name);
-    fugueNames.add ("Own MIDI File");               // bach::userChoice, always the last entry
+    for (int choice = 1; choice < bach::numChoices; ++choice)
+        if (const auto* f = bach::fugue (choice))
+            fugueNames.add (juce::String::fromUTF8 (f->name));
+        else
+            fugueNames.add ("Own MIDI File");           // bach::userChoice
 
     layout.add (std::make_unique<Group> ("drone", "Drone", "|",
         std::make_unique<juce::AudioParameterBool> (pid ("droneOn"), "Drone On", false),
@@ -210,6 +213,29 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
             + juce::String ((int) ResonanceControl::anchors[i]) + " Hz (dB)", Range (-12, 12), 0.0f));
     shaping->addChild (std::make_unique<Choice> (pid ("resMode"), "Smooth Mode", juce::StringArray { "Soft", "Hard" }, 0));
     layout.add (std::move (shaping));
+    layout.add (std::make_unique<Group> ("respond", "Found Sounds Response", "|",
+        std::make_unique<Float> (pid ("foundResponse"), "Found Sounds Drone Response", Range (0.0f, 1.0f), 0.0f)));
+
+    // Sound surface: a recording becomes an endless pad in the key of the drone (PadSource, pad::Player). Not part of
+    // drone presets, journeys or mutations.
+    const auto unit = [] (const char* suffix, int decimals)
+    {
+        const juce::String text (suffix);
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([text, decimals] (float v, int) { return juce::String (v, decimals) + text; })
+            .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); });
+    };
+    const auto tonalText = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([] (float v, int) { return v <= 0.0f ? juce::String ("recording") : v >= 100.0f ? juce::String ("chord")
+                                                                                                         : juce::String (v, 1) + " %"; })
+        .withValueFromStringFunction ([] (const juce::String& s) { const auto t = s.trim();
+                                                                   return t.startsWithIgnoreCase ("r") ? 0.0f : t.startsWithIgnoreCase ("c") ? 100.0f : t.getFloatValue(); });
+    layout.add (std::make_unique<Group> ("morph", "Sound Surface", "|",
+        std::make_unique<juce::AudioParameterBool> (pid ("morphOn"), "Surface", false),
+        std::make_unique<Float> (pid ("morphLevel"), "Surface Level", Range (-36.0f, 12.0f, 0.1f), -6.0f, unit (" dB", 1)),
+        std::make_unique<Float> (pid ("morphTonal"), "Surface Tonal", Range (0.0f, 100.0f, 0.1f), 70.0f, tonalText),
+        std::make_unique<Float> (pid ("morphStretch"), "Surface Stretch", skewed (1.0f, 64.0f, 8.0f), 8.0f, unit ("x", 1)),
+        std::make_unique<Float> (pid ("morphWidth"), "Surface Width", Range (3.0f, 100.0f, 0.1f), 25.0f, unit (" ct", 1))));
     return layout;
 }
 
@@ -227,6 +253,17 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
     synth.setMinimumRenderingSubdivisionSize (4, true);      // MIDI on one sample exactly (4 samples in high beat)
 }
 
+FilterlaborProcessor::~FilterlaborProcessor()
+{
+    // A pending result of an asynchronous mutation must not reach a dead processor.
+    aliveFlag->store (false);
+    stopTimer();
+    // A mutation still rendering stops within one block of its offline render instead of running for seconds.
+    mutationCancel.store (true);
+    if (mutationWorker.joinable())
+        mutationWorker.join();
+}
+
 double FilterlaborProcessor::getTailLengthSeconds() const
 {
     // The drone continues to run without buttons, a held reverb as well: for the host a generator without end.
@@ -234,6 +271,9 @@ double FilterlaborProcessor::getTailLengthSeconds() const
     // independent of the reverb mix).
     const bool reverbOn = value ("revMix") > 0.0f || foundTail.load (std::memory_order_relaxed);
     if (value ("droneOn") > 0.5f || (value ("foundOn") > 0.5f && value ("foundLink") < 0.5f) || (reverbOn && value ("revFreeze") > 0.5f))
+        return std::numeric_limits<double>::infinity();
+    // the sound surface repeats its loop without end
+    if (value ("morphOn") > 0.5f && padPlayer.loaded())
         return std::numeric_limits<double>::infinity();
 
     double tail = (double) juce::jmax (value ("aRelease"), 4.0f);
@@ -271,10 +311,25 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
         (size_t) 2, (size_t) oversamplingStages,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
     oversampling->initProcessing ((size_t) maxBlock);
+    evolutionClock.setRate (sampleRate);                       // a running journey keeps its length in seconds
     // Report only downsampling latency. The synth generates its signal at the higher rate.
     // As an effect, the input runs back and forth: then the whole way applies.
     setLatencySamples (juce::roundToInt ((effect ? 1.0f : 0.5f) * oversampling->getLatencyInSamples()));
     inputScratch.setSize (2, maxBlock << oversamplingStages, false, true, false);
+    // Sound surface: played at the host rate, brought up with the same oversampler settings (latency unchanged, it
+    // is a source like the drone and only the way down lies in the signal path)
+    padOversampling = std::make_unique<juce::dsp::Oversampling<float>> (
+        (size_t) 2, (size_t) oversamplingStages,
+        juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true);
+    padOversampling->initProcessing ((size_t) maxBlock);
+    padHost.setSize (2, maxBlock, false, true, false);
+    padScratch.setSize (2, maxBlock << oversamplingStages, false, true, false);
+    padPlayer.prepare (sampleRate);
+    padSource.setSampleRate (sampleRate);
+    padCoeff = (float) (1.0 - std::exp (-1.0 / (0.020 * juce::jmax (1000.0, sampleRate))));
+    padHoldLength = (long) std::lround (0.5 * sampleRate);
+    padHold = 0;
+    padFresh = true;
     // Effect in the bypass: the input comes out warped around the reported latency, otherwise it slips against other
     // tracks
     dryDelay = juce::jlimit (1, (int) dryRing[0].size(), getLatencySamples());
@@ -295,10 +350,13 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     reverb.prepare (sampleRate);
     air.prepare (sampleRate);
     foundMixer.prepare (sampleRate);
+    foundFollower.prepare (sampleRate);
+    foundDrive = 0.0f;
     foundScratch.setSize (4, maxBlock, false, true, false);
     foundHallSamples = 0;
     equalizer.prepare (sampleRate);
     resonanceControl.prepare (sampleRate);
+    foundLibrary.setHostRate (sampleRate);
     foundLibrary.start();
     synth.allNotesOff (0, false);
     lastGain = -1.0f;           // the first block takes over Gain without a ramp: the first stop of a recording remains completely
@@ -375,6 +433,9 @@ void FilterlaborProcessor::readParameters()
     foundParams.density = value ("foundDensity");
     foundParams.toneHz  = value ("foundTone");
     foundReverb         = value ("foundReverb");
+    foundResponse       = value ("foundResponse");
+    padOn               = value ("morphOn") > 0.5f;
+    padLevel            = juce::Decibels::decibelsToGain (value ("morphLevel"));
     foundParams.allowed = foundCategoryMask();
     foundLibrary.setAllowed (foundParams.allowed, foundParams.linked);
     for (int i = 0; i < 3; ++i)
@@ -537,14 +598,16 @@ juce::String FilterlaborProcessor::dronePresetName() const
 /** The list of affected parameters always comes from a preset, even for the default values. */
 FilterlaborProcessor::PresetValues FilterlaborProcessor::factoryPresetValues (int choice, bool withSamples) const
 {
-    PresetValues values;
     const auto& preset = dronePresets::all[choice > 0 ? choice - 1 : 0];
+    PresetValues values = dronePresetValues (preset);
+    if (choice <= 0)
+        for (auto& v : values)
+            v.second = apvts.getParameter (v.first)->getDefaultValue();
     auto add = [&] (const juce::String& id, float v)
     {
         if (auto* param = apvts.getParameter (id))
             values.push_back ({ id, choice > 0 ? param->convertTo0to1 (v) : param->getDefaultValue() });
     };
-    preset.forEach (add);
     const auto& sound = preset.soundscape;
     if (withSamples || (choice > 0 && sound.mask != 0))
     {
@@ -570,17 +633,33 @@ FilterlaborProcessor::PresetValues FilterlaborProcessor::factoryPresetValues (in
     return values;
 }
 
+FilterlaborProcessor::PresetValues FilterlaborProcessor::dronePresetValues (const DronePreset& preset) const
+{
+    PresetValues values;
+    preset.forEach ([&] (const juce::String& id, float v)
+    {
+        if (auto* param = apvts.getParameter (id))
+            values.push_back ({ id, param->convertTo0to1 (v) });
+    });
+    return values;
+}
+
+void FilterlaborProcessor::setNormalised (juce::RangedAudioParameter& param, float normalised)
+{
+    if (std::abs (param.getValue() - normalised) > 1.0e-6f)
+    {
+        param.beginChangeGesture();
+        param.setValueNotifyingHost (normalised);
+        param.endChangeGesture();
+    }
+}
+
 void FilterlaborProcessor::applyPresetValues (const PresetValues& values, bool switchDroneOn)
 {
     auto setNormalised = [this] (const juce::String& id, float normalised)
     {
         if (auto* param = apvts.getParameter (id))
-            if (std::abs (param->getValue() - normalised) > 1.0e-6f)
-            {
-                param->beginChangeGesture();
-                param->setValueNotifyingHost (normalised);
-                param->endChangeGesture();
-            }
+            this->setNormalised (*param, normalised);
     };
 
     // When returning to an old preset, coupled samples must not suddenly continue to run freely.
@@ -597,13 +676,24 @@ void FilterlaborProcessor::applyPresetValues (const PresetValues& values, bool s
 
 void FilterlaborProcessor::applyDronePreset (int choice, bool switchDroneOn)
 {
+    takeStateRequest();
+    stopEvolution();
+    ++mutationGeneration;                    // a mutation still on its way belongs to the old sound
+    undoStack.clear();                       // an undo would put the old sound's values onto this preset
+    evolutionArrived = false;
     choice = juce::jlimit (0, (int) dronePresets::count, choice);
     if (choice > 0 && dronePresets::all[choice - 1].soundscape.mask != 0)
         foundLibrary.restoreSlots (nullptr);
     applyPresetValues (factoryPresetValues (choice), switchDroneOn);
-    apvts.state.setProperty ("dronePreset", choice, nullptr);
-    apvts.state.setProperty ("dronePresetName", choice > 0 ? juce::String::fromUTF8 (dronePresets::all[choice - 1].name) : juce::String(), nullptr);
-    apvts.state.setProperty ("dronePresetUser", juce::String(), nullptr);
+    selectDronePreset (choice, {});
+}
+
+void FilterlaborProcessor::selectDronePreset (int choice, const juce::String& user)
+{
+    const bool own = user.isNotEmpty();
+    apvts.state.setProperty ("dronePreset", own ? 0 : choice, nullptr);
+    apvts.state.setProperty ("dronePresetName", ! own && choice > 0 ? juce::String::fromUTF8 (dronePresets::all[choice - 1].name) : juce::String(), nullptr);
+    apvts.state.setProperty ("dronePresetUser", own ? user : juce::String(), nullptr);
 }
 
 //==============================================================================
@@ -654,6 +744,10 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
     if (name.isEmpty())
         return false;
 
+    // A journey would go on moving the values just saved and name its own target as the selection at the end.
+    takeStateRequest();
+    stopEvolution();
+
     // The real values (Hz, dB, ...) are stored so that the file remains readable
     juce::XmlElement xml ("DronePreset");
     xml.setAttribute ("name", name);
@@ -676,9 +770,7 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
 
     cachedUserName = name;
     cachedUserValues = std::move (values);
-    apvts.state.setProperty ("dronePreset", 0, nullptr);
-    apvts.state.setProperty ("dronePresetName", juce::String(), nullptr);
-    apvts.state.setProperty ("dronePresetUser", name, nullptr);
+    selectDronePreset (0, name);
     return true;
 }
 
@@ -710,14 +802,17 @@ bool FilterlaborProcessor::applyUserDronePreset (const juce::String& name, bool 
     if (values.empty())
         return false;
 
+    takeStateRequest();
+    stopEvolution();
+    ++mutationGeneration;
+    undoStack.clear();                       // as applyDronePreset
+    evolutionArrived = false;
     if (auto xml = juce::parseXML (userPresetFile (name)))
         if (xml->hasAttribute ("audioSlot0")) foundLibrary.restoreSlots (xml.get());
     applyPresetValues (values, switchDroneOn);
     cachedUserName = name;
     cachedUserValues = std::move (values);
-    apvts.state.setProperty ("dronePreset", 0, nullptr);
-    apvts.state.setProperty ("dronePresetName", juce::String(), nullptr);
-    apvts.state.setProperty ("dronePresetUser", name, nullptr);
+    selectDronePreset (0, name);
     return true;
 }
 
@@ -785,6 +880,358 @@ bool FilterlaborProcessor::dronePresetChanged()
 }
 
 //==============================================================================
+// Evolution: a journey from the current values to a preset, staggered by group (Source/Evolution.h)
+
+bool FilterlaborProcessor::startEvolution (int choice, double minutes)
+{
+    if (choice < 0 || choice > dronePresets::count)
+        return false;
+    stopEvolution();
+    evolutionChoice = choice;
+    evolutionUser.clear();
+    evolutionUserValues.clear();
+    evolutionTarget = dronePresetNames()[choice];
+    return beginEvolution (factoryPresetValues (choice), minutes);
+}
+
+bool FilterlaborProcessor::startEvolutionToUser (const juce::String& name, double minutes)
+{
+    auto values = userPresetValues (name);
+    if (values.empty())
+        return false;
+    stopEvolution();
+    evolutionChoice = 0;
+    evolutionUser = name;
+    evolutionUserValues = values;
+    evolutionTarget = name;
+    return beginEvolution (values, minutes);
+}
+
+/** The target (evolutionChoice, evolutionUser) is set by the caller. */
+bool FilterlaborProcessor::beginEvolution (const PresetValues& target, double minutes)
+{
+    if (target.empty())
+        return false;
+    takeStateRequest();
+    stopEvolution();
+    ++mutationGeneration;                                     // a mutation still on its way must not land in the journey
+    undoStack.clear();                                        // an undo during or after the journey would undo half of it
+    evolutionFinishSeen = false;
+    evolutionArrived = false;
+
+    for (const auto& v : target)
+    {
+        if (v.first == "droneOn" || v.first == "droneBinaural" || v.first == "droneBinauralLevel")
+            continue;
+        auto* param = apvts.getParameter (v.first);
+        if (param == nullptr)
+            continue;
+        EvolutionLane lane;
+        lane.param = param;
+        lane.lane.from = param->getValue();
+        lane.lane.to = v.second;
+        lane.lane.stepped = param->isDiscrete() || param->isBoolean();
+        lane.lane.group = evolve::groupFor (v.first.toRawUTF8());
+        lane.written = lane.lane.from;
+        if (std::abs (lane.lane.to - lane.lane.from) > 1.0e-6f)
+            evolutionLanes.push_back (lane);
+    }
+
+    // A new seed per journey: two journeys to the same preset stagger differently.
+    evolutionSeed = evolve::laneHash (++evolutionCounter ^ (uint32_t) juce::Time::getHighResolutionTicks());
+    const double seconds = 60.0 * juce::jlimit (1.0, 60.0, std::isfinite (minutes) ? minutes : 1.0);
+    evolutionClock.start (seconds, getSampleRate());
+    if (evolutionLanes.empty())
+    {
+        // Nothing to move: the target is the selection at once, and no journey runs (nor counts as arrived).
+        evolutionClock.complete();
+        finishEvolution();
+        evolutionArrived = false;
+        return true;
+    }
+    evolutionActive.store (true);
+    startTimerHz (5);
+    return true;
+}
+
+void FilterlaborProcessor::stopEvolution()
+{
+    evolutionClock.stop();
+    evolutionActive.store (false);
+    stopTimer();
+    evolutionLanes.clear();
+}
+
+void FilterlaborProcessor::takeStateRequest()
+{
+    if (stateRequest.exchange (false))
+    {
+        stopEvolution();
+        undoStack.clear();
+        evolutionArrived = false;
+    }
+}
+
+void FilterlaborProcessor::evolutionTick()
+{
+    takeStateRequest();
+    if (! evolutionActive.load())
+        return;
+
+    // The journey ends only after the clock said finished on two ticks in a row: a reader that once saw a wrong
+    // pair of count and total (Clock::setRate on another thread) cannot end it early.
+    const bool finishedNow = evolutionClock.finished();
+    const bool done = finishedNow && evolutionFinishSeen;
+    evolutionFinishSeen = finishedNow;
+    const double progress = done ? 1.0 : evolutionClock.progress();
+    for (size_t i = 0; i < evolutionLanes.size(); ++i)
+    {
+        auto& lane = evolutionLanes[i];
+        if (! lane.alive)
+            continue;
+        // The user wins: whoever moved the parameter since our last write keeps it for the rest of the journey.
+        if (std::abs (lane.param->getValue() - lane.written) > 1.0e-4f)
+        {
+            lane.alive = false;
+            continue;
+        }
+        const float v = evolve::valueAt (lane.lane, (int) i, progress, evolutionSeed);
+        if (! done && std::abs (v - lane.written) <= 0.0005f)
+            continue;
+
+        const bool unlinks = lane.param->getParameterID() == "foundLink" && lane.written >= 0.5f && v < 0.5f;
+        setNormalised (*lane.param, v);
+        lane.written = lane.param->getValue();
+        // As in applyPresetValues: coupled samples must not suddenly continue to run freely.
+        if (unlinks)
+            if (auto* on = apvts.getParameter ("foundOn"))
+                setNormalised (*on, 0.0f);
+    }
+
+    if (stateRequest.load())
+        takeStateRequest();                  // a project came in meanwhile: its selection stays
+    else if (done)
+    {
+        finishEvolution();
+        evolutionArrived = true;
+    }
+}
+
+void FilterlaborProcessor::finishEvolution()
+{
+    // Every lane has arrived (or belongs to the user now): the target becomes the selection, as if it had been
+    // loaded. A lane the user took over shows as a star.
+    if (evolutionUser.isNotEmpty())
+    {
+        cachedUserName = evolutionUser;
+        cachedUserValues = evolutionUserValues;
+    }
+    selectDronePreset (evolutionChoice, evolutionUser);
+    stopEvolution();
+}
+
+//==============================================================================
+// Mutation: a related sound out of the current one (Source/Mutation.h)
+
+FilterlaborProcessor::MutationParent FilterlaborProcessor::currentDronePreset() const
+{
+    MutationParent parent;
+    auto& p = parent.preset;
+    const auto whole = [this] (const char* id) { return (int) std::lround (value (id)); };
+
+    const int selected = userDronePreset().isEmpty() ? dronePresetChoice() : 0;
+    p.name = selected > 0 ? dronePresets::all[selected - 1].name : "";
+    p.soundscape = selected > 0 ? dronePresets::all[selected - 1].soundscape : found::Soundscape {};
+
+    p.root = whole ("droneRoot");               p.octave = whole ("droneOct");
+    p.mood = whole ("droneMood");               p.wave = whole ("droneWave");
+    for (int i = 0; i < 5; ++i)
+    {
+        p.src[i] = whole (("droneSrc" + juce::String (i + 1)).toRawUTF8());
+        p.layer[i] = value (("droneL" + juce::String (i + 1)).toRawUTF8());
+    }
+    p.move = value ("droneMove");               p.tempo = value ("droneTempo");
+    p.beat = value ("droneBeat");               p.drift = value ("droneDrift");
+    p.filterMove = value ("droneFilterMove");   p.width = value ("droneWidth");
+    p.noise = value ("droneNoise");             p.noiseColor = value ("droneNoiseColor");
+    p.levelDb = value ("droneLevel");
+    p.fugue = whole ("droneFugue");             p.fugueMode = whole ("droneFugueMode");
+    p.fugueCycle = value ("droneFugueCycle");
+    p.cutoff = value ("cutoff");                p.resonance = value ("resonance");
+    p.driveDb = value ("drive");                p.slope = whole ("slope");
+    p.bassComp = value ("bassComp");
+    p.fat = value ("fat");                      p.fatColor = value ("fatColor");
+    p.binauralHz = value ("droneBinaural");     p.binauralDb = value ("droneBinauralLevel");
+    p.lift = whole ("droneLift");               p.smooth = value ("droneSmooth");
+    p.air = value ("droneAir");
+    p.thin = value ("droneThin");               p.saturation = value ("saturation");
+    p.detune = value ("droneDetune");           p.fade = value ("droneFade");
+    p.airLines = value ("droneAirLines");
+    p.ensemble.enabled = value ("droneEnsemble") > 0.5f;
+    p.ensemble.density = value ("droneDensity");
+    p.ensemble.seconds = value ("droneChange");
+    p.ensemble.hold = value ("droneHold") > 0.5f;
+
+    // Hall and EQ count as a preset only when the controls match one. A hall at its default with an open mix and
+    // an EQ whose switch does not fit its bands would not survive the way back through forEach: they count as no match.
+    const int hall = matchingReverbPreset();
+    p.reverbMix = value ("revMix");
+    parent.reverbMatched = hall > 0 || (hall == 0 && p.reverbMix <= 0.0f);
+    p.reverb = parent.reverbMatched ? hall : 0;
+
+    const int eq = matchingEqPreset();
+    parent.eqMatched = eq >= 0 && (value ("eqOn") > 0.5f) == (eq > 0);
+    p.eq = parent.eqMatched ? eq : 0;
+    return parent;
+}
+
+DronePreset FilterlaborProcessor::mutatedChild (const MutationParent& parent, float amount, unsigned locks, uint32_t seed,
+                                                double seconds, double prerollSeconds, const std::atomic<bool>* cancel)
+{
+    if (! parent.reverbMatched)
+        locks |= mutate::space;
+    DronePreset child = mutate::mutated (parent.preset, { amount, locks, seed });
+    if (! parent.eqMatched)
+        child.eq = parent.preset.eq;
+
+    // The child gets the loudness of the parent, both measured with their hall over the same long window
+    // (mutate::matched, a few seconds of work on this background or test thread). A child equal to its parent stays.
+    if (mutate::distance (parent.preset, child) > 0.0f)
+        child = mutate::matched (parent.preset, child, seconds, prerollSeconds, cancel).preset;
+    return child;
+}
+
+FilterlaborProcessor::PresetValues FilterlaborProcessor::parameterSnapshot (const MutationParent& parent) const
+{
+    PresetValues values;
+    for (const auto& v : dronePresetValues (parent.preset))
+        if (auto* param = apvts.getParameter (v.first))
+            values.push_back ({ v.first, param->getValue() });
+    return values;
+}
+
+bool FilterlaborProcessor::applyMutation (const MutationParent& parent, const DronePreset& child, const PresetValues& snapshot)
+{
+    takeStateRequest();
+    stopEvolution();
+
+    // The tolerance of the journey for "somebody else moved it" (evolutionTick).
+    const auto movedMeanwhile = [this, &snapshot] (const juce::String& id)
+    {
+        const auto it = std::find_if (snapshot.begin(), snapshot.end(), [&id] (const auto& s) { return s.first == id; });
+        return it != snapshot.end() && std::abs (apvts.getParameter (id)->getValue() - it->second) > 1.0e-4f;
+    };
+
+    PresetValues values;
+    for (const auto& v : dronePresetValues (child))
+    {
+        const auto& id = v.first;
+        if (id == "droneOn" || id == "foundLink" || id == "droneBinaural" || id == "droneBinauralLevel")
+            continue;
+        if (! parent.reverbMatched && id.startsWith ("rev"))
+            continue;
+        if (! parent.eqMatched && id.startsWith ("eq"))
+            continue;
+        if (movedMeanwhile (id))
+            continue;
+        values.push_back (v);
+    }
+
+    PresetValues before;
+    bool differs = false;
+    for (const auto& v : values)
+    {
+        const float now = apvts.getParameter (v.first)->getValue();
+        before.push_back ({ v.first, now });
+        differs = differs || std::abs (now - v.second) > 1.0e-6f;
+    }
+    if (! differs)
+        return false;
+
+    undoStack.push_back (std::move (before));
+    while (undoStack.size() > 16)
+        undoStack.pop_front();
+    applyPresetValues (values, false);
+    return true;
+}
+
+bool FilterlaborProcessor::mutateNow (float amount, unsigned locks, uint32_t seed, double seconds, double prerollSeconds)
+{
+    ++mutationGeneration;                    // a newer mutation wins over one still on its way
+    takeStateRequest();
+    stopEvolution();
+    const auto parent = currentDronePreset();
+    const auto snapshot = parameterSnapshot (parent);
+    return applyMutation (parent, mutatedChild (parent, amount, locks, seed, seconds, prerollSeconds), snapshot);
+}
+
+void FilterlaborProcessor::mutate (float amount, unsigned locks)
+{
+    if (mutationWorking.exchange (true))
+        return;
+    if (mutationWorker.joinable())
+        mutationWorker.join();               // the last worker has posted its result already
+
+    // The journey stops now, not when the child arrives seconds later: its lanes would move on meanwhile and then
+    // jump back to the child's values. What the user moves meanwhile keeps its value (applyMutation).
+    takeStateRequest();
+    stopEvolution();
+    const auto parent = currentDronePreset();
+    const auto snapshot = parameterSnapshot (parent);
+    const uint32_t generation = mutationGeneration.load();
+    const uint32_t seed = evolve::laneHash (++mutationCounter * 0x9e3779b9u ^ (uint32_t) juce::Time::getHighResolutionTicks());
+    try
+    {
+        mutationWorker = std::thread ([this, parent, snapshot, amount, locks, seed, generation, alive = aliveFlag]
+        {
+            // Any exception (std::system_error from the second render thread, std::bad_alloc) drops the mutation
+            // silently, and the busy flag is always cleared.
+            try
+            {
+                const DronePreset child = mutatedChild (parent, amount, locks, seed, 20.0, 5.0, &mutationCancel);
+                if (mutationCancel.load())
+                {
+                    mutationWorking.store (false);   // the destructor is waiting for this thread: the result is dropped
+                    return;
+                }
+                const bool posted = juce::MessageManager::callAsync ([this, parent, snapshot, child, generation, alive]
+                {
+                    if (! alive->load())             // the processor is gone
+                        return;
+                    // A preset, a project, a journey, an undo or another mutation came in between: the child belongs
+                    // to a sound that is no longer there.
+                    if (mutationGeneration.load() == generation)
+                        applyMutation (parent, child, snapshot);
+                    mutationWorking.store (false);
+                });
+                if (! posted)
+                    mutationWorking.store (false);  // the destructor joins this thread, so the processor still exists
+            }
+            catch (...)
+            {
+                mutationWorking.store (false);
+            }
+        });
+    }
+    catch (...)
+    {
+        mutationWorking.store (false);           // no thread could be started: nothing happens
+    }
+}
+
+void FilterlaborProcessor::undoMutation()
+{
+    ++mutationGeneration;                    // also cancels a mutation still on its way
+    takeStateRequest();
+    if (undoStack.empty())
+        return;
+    stopEvolution();
+    const auto values = std::move (undoStack.back());
+    undoStack.pop_back();
+    applyPresetValues (values, false);
+}
+
+//==============================================================================
 void FilterlaborProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     render (buffer, midi, false);
@@ -815,11 +1262,19 @@ void FilterlaborProcessor::silence (bool keepDry)
     air.reset();
     equalizer.reset();
     resonanceControl.reset();
+    foundFollower.reset();
+    foundDrive = 0.0f;
+    foundEventNow.store (0.0f, std::memory_order_relaxed);
     foundHallSamples = 0;
     foundTail.store (false, std::memory_order_relaxed);
     lastGain = -1.0f;
     if (oversampling != nullptr)
         oversampling->reset();
+    padPlayer.reset();
+    if (padOversampling != nullptr)
+        padOversampling->reset();
+    padHold = 0;
+    padFresh = true;
     if (! keepDry)
     {
         for (auto& ring : dryRing)
@@ -838,6 +1293,7 @@ void FilterlaborProcessor::playMidi (const juce::MidiMessageMetadata& meta)
 void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, bool bypassed)
 {
     juce::ScopedNoDenormals noDenormals;
+    evolutionClock.advance (buffer.getNumSamples());      // the journey runs in sample time (also in bypass)
     if (! effect)
         buffer.clear();                 // as an instrument there is no input, the buffer can contain any
 
@@ -904,6 +1360,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             s.store (0.0f, std::memory_order_relaxed);
         fatActivity.store (0.0f, std::memory_order_relaxed);
         reverbLevel.store (0.0f, std::memory_order_relaxed);
+        foundEventNow.store (0.0f, std::memory_order_relaxed);        // the weather of the ambient view comes to rest
         const float peak = total > 0 ? juce::jmax (buffer.getMagnitude (0, 0, total), buffer.getMagnitude (1, 0, total)) : 0.0f;
         outPeak.store (peak, std::memory_order_relaxed);
         outGuard.store (0.0f, std::memory_order_relaxed);
@@ -962,9 +1419,57 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             synth.renderNextBlock (osBuffer, emptyMidi, done, osLen - done);
         previewVoice.renderNextBlock (osBuffer, 0, osLen);
 
+        // Sound surface: played at the host rate, scaled by its level (smoothed per sample), brought up to the rate of
+        // the drone. While it sounds and for 0.5 s after (the gate of the input path closes), it feeds the drone;
+        // otherwise null pointers keep the drone bit-exact and cost nothing.
+        const float* padUpL = nullptr;
+        const float* padUpR = nullptr;
+        bool padActive = false;
+        if (padOversampling != nullptr && len <= padHost.getNumSamples() && osLen <= padScratch.getNumSamples())
+        {
+            float* pl = padHost.getWritePointer (0);
+            float* pr = padHost.getWritePointer (1);
+            padActive = padPlayer.process (pl, pr, len, padOn);
+            if (padFresh)
+            {
+                padGainNow = padLevel;
+                padFresh = false;
+            }
+            if (padActive)
+                padHold = padHoldLength;
+            else if (padHold > 0)
+                padHold -= len;
+            if (padActive || padHold > 0)
+            {
+                for (int i = 0; i < len; ++i)
+                {
+                    padGainNow += padCoeff * (padLevel - padGainNow);
+                    pl[i] *= padGainNow;
+                    pr[i] *= padGainNow;
+                }
+                juce::dsp::AudioBlock<float> hostBlock (padHost.getArrayOfWritePointers(), 2, (size_t) len);
+                auto up = padOversampling->processSamplesUp (hostBlock);
+                const int upLen = juce::jmin (osLen, (int) up.getNumSamples());
+                padScratch.copyFrom (0, 0, up.getChannelPointer (0), upLen);
+                padScratch.copyFrom (1, 0, up.getChannelPointer (1), upLen);
+                if (upLen < osLen)
+                    padScratch.clear (0, upLen, osLen - upLen);
+                padUpL = padScratch.getReadPointer (0);
+                padUpR = padScratch.getReadPointer (1);
+            }
+            else
+            {
+                padGainNow = padLevel;      // silent: the level may jump
+            }
+        }
+        droneParams.padActive = padActive;
+
         // mix the drone generator (runs without a pressed button), as an effect together with the filtered input
+        // What the Found Sounds did in the block before drives the drone now (its response is far slower than a block)
+        droneParams.respond = foundResponse * foundDrive;
         drone.process (channels[0], channels[1], osBuffer.getNumSamples(), droneParams,
-                       useInput ? inputScratch.getReadPointer (0) : nullptr, useInput ? inputScratch.getReadPointer (1) : nullptr);
+                       useInput ? inputScratch.getReadPointer (0) : nullptr, useInput ? inputScratch.getReadPointer (1) : nullptr,
+                       padUpL, padUpR);
 
         // Fat level behind the filter, still in oversampled beat (less aliasing)
         fattener.process (channels[0], channels[1], osBuffer.getNumSamples());
@@ -992,6 +1497,7 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         auto* sendR = foundScratch.getWritePointer (3);
         foundScratch.clear (0, len);
         foundMixer.process (foundL, foundR, len, foundParams, sendL, sendR);
+        foundDrive = foundFollower.process (foundL, foundR, len);       // always: turning the control up finds a settled follower
 
         // reverb: the sound with the reverb mix, the Found Sounds with their own share. After hiding the Found
         // Sounds, their share continues to apply until their reverberation has faded (in "hold": as long as it
@@ -1012,6 +1518,8 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         playMidi (*midiNext);
 
     reverbLevel.store (reverb.level(), std::memory_order_relaxed);
+    responseNow.store (foundResponse * foundDrive, std::memory_order_relaxed);
+    foundEventNow.store (foundDrive, std::memory_order_relaxed);
     foundTail.store (foundHallSamples > 0 && foundReverb > 0.0f, std::memory_order_relaxed);
 
     // Equalizer on the sum of everything, behind the reverb and before Gain
@@ -1173,11 +1681,38 @@ void FilterlaborProcessor::setStateInformation (const void* data, int sizeInByte
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            if (juce::MessageManager::existsAndIsCurrentThread())
+            {
+                stateRequest.store (false);
+                stopEvolution();
+                undoStack.clear();
+                evolutionArrived = false;
+            }
+            else
+            {
+                // Another thread (some hosts load projects off the message thread): the timer may be iterating the
+                // lanes right now. Only the clock (atomic) stops here, the message thread does the rest at its next
+                // tick or call (takeStateRequest), and canUndoMutation is false until then.
+                evolutionClock.stop();
+                evolutionActive.store (false);
+                evolutionArrived = false;
+                stateRequest.store (true);
+            }
+            ++mutationGeneration;
             foundLibrary.restoreSlots (xml.get());
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
             userCacheStale.store (true);
             restoreMidiFugue();
+            // Sound surface: a path that no longer exists fails (and stays silent), no path removes the surface
+            const auto path = apvts.state.getProperty ("morphSource").toString();
+            padSource.setFile (juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File());
         }
+}
+
+void FilterlaborProcessor::setPadSource (const juce::File& file)
+{
+    padSource.setFile (file);
+    apvts.state.setProperty ("morphSource", file == juce::File() ? juce::String() : file.getFullPathName(), nullptr);
 }
 
 //==============================================================================
@@ -1212,6 +1747,7 @@ void FilterlaborProcessor::restoreMidiFugue()
     const juce::ScopedLock lock (midiLock);
     midiInfo = fugue != nullptr ? describe (*fugue, (double) apvts.state.getProperty ("midiFugueSeconds", 0.0)) : MidiFugueInfo();
     drone.offerUserFugue (fugue != nullptr ? fugue : new bach::UserFugue());       // A blank is removed from the previous
+    padSource.setUserFugueLoaded (midiInfo.loaded());
 }
 
 bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& message)
@@ -1280,6 +1816,7 @@ bool FilterlaborProcessor::loadMidiFugue (const juce::File& file, juce::String& 
         info = midiInfo = describe (*fugue, seconds);
         drone.offerUserFugue (fugue);
     }
+    padSource.setUserFugueLoaded (info.loaded());
 
     // select, and the run starts at the tempo of the file (as far as the control is sufficient)
     auto set = [this] (const char* id, float real)

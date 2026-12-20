@@ -10,10 +10,13 @@
 #   tools/preview.sh tab <n> displays tab 0 through 4 without interaction.
 #   Tab 3 reads the local sample folder without network access.
 #   tools/preview.sh maus runs the instrument and FX mouse tests.
+#   tools/preview.sh wandel shows the Drone page Wandel with a running journey, flaeche the Sounds page Flaeche with a
+#   surface made from 20 s of noise.
 #
 # The images are then in build/preview (other location: environment variable FL_OUT).
 # Run bash build.sh once to fetch JUCE and configure build/. Example size override:
 # FL_SIZE=825 tools/preview.sh drone
+# FL_DARK=1 in front renders the dark theme, FL_GERMAN=1 the German texts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -46,6 +49,8 @@ run_ambient()
     local preset="${1:-191}"
     FL_UNCHANGED=1 FL_AMBIENT=scene "$P" "$OUT/ambient.png" 700 1 0 "$preset" || status=1
     FL_UNCHANGED=1 FL_AMBIENT=gallery "$P" "$OUT/ambient-galerie.png" 700 1 0 "$preset" || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_WEATHER=storm:1 "$P" "$OUT/ambient-sturm.png" 700 1 0 199 || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_WEATHER=frost:0.8 "$P" "$OUT/ambient-frost.png" 700 1 0 199 || status=1
     FL_UNCHANGED=1 FL_AMBIENT=test FL_AMBIENT_TEST="$PWD/Assets/Ambient/eisstation.png" "$P" "$OUT/ambient-test.png" 700 1 0 190 || status=1
 }
 run_ensemble()
@@ -62,6 +67,8 @@ run_midi()    { FL_MIDI="${1:-$OUT/probe.mid}" "$P" "$OUT/midi.png" 700 1; }
 run_klaenge() { mkdir -p "$OUT/fundklaenge"; FL_FOUND="$OUT/fundklaenge" "$P" "$OUT/klaenge.png" 700 1 0 21; }
 run_tab()     { FL_TAB="${1:-0}" "$P" "$OUT/tab${1:-0}.png" 1240; }
 run_fx()      { FL_FX=1 "$P" "$OUT/fx.png" 1240; }
+run_wandel()  { FL_UNCHANGED=1 FL_DRONE_PAGE=3 FL_EVOLVE=1 "$P" "$OUT/wandel.png" 700 1 0 21; }
+run_flaeche() { FL_UNCHANGED=1 FL_SURFACE=1 "$P" "$OUT/flaeche.png" 700 1 0 21; }
 run_maus()
 {
     local name="$1"
@@ -87,9 +94,11 @@ case "$what" in
     klaenge)  run_klaenge ;;
     tab)      run_tab "${2:-0}" ;;
     fx)       run_fx ;;
+    wandel)   run_wandel ;;
+    flaeche)  run_flaeche ;;
     maus)     run_both ;;
     alle)     run_lab; run_drone; run_hall; run_eq; run_midi; run_fx; run_both ;;
-    *)        sed -n 2,18p "$0"; exit 2 ;;
+    *)        sed -n 2,20p "$0"; exit 2 ;;
 esac
 
 echo

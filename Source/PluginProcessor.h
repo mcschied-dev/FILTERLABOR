@@ -6,21 +6,30 @@
 #include "DroneEngine.h"
 #include "DronePresets.h"
 #include "FoundLibrary.h"
+#include "FoundFollower.h"
 #include "Equalizer.h"
 #include "AirLayer.h"
 #include "ResonanceControl.h"
+#include "Evolution.h"
+#include "Mutation.h"
+#include "PadPlayer.h"
+#include "PadSource.h"
+#include <deque>
+#include <memory>
+#include <thread>
 
 // The effect version ("FILTERLABOR FX") is the same plugin with a stereo input: CMake sets FILTERLABOR_FX=1
 #ifndef FILTERLABOR_FX
  #define FILTERLABOR_FX 0
 #endif
 
-class FilterlaborProcessor final : public juce::AudioProcessor
+class FilterlaborProcessor final : public juce::AudioProcessor,
+                                   private juce::Timer
 {
 public:
     /** effectVersion routes stereo input through the filter, Fat stage, reverb and EQ. */
     explicit FilterlaborProcessor (bool effectVersion = FILTERLABOR_FX != 0);
-    ~FilterlaborProcessor() override = default;
+    ~FilterlaborProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -59,6 +68,8 @@ public:
     std::atomic<float> fatActivity { 0.0f };                  // how much the Fat stage is limited, 0..1
     DroneEngine drone;                                        // Read drone.layerNow and drone.cutoffNow
     std::atomic<float> reverbLevel { 0.0f };                  // Level of the reverb (top)
+    std::atomic<float> responseNow { 0.0f };                  // how far the Found Sounds drive the drone right now, 0..1
+    std::atomic<float> foundEventNow { 0.0f };                // what the follower hears in the Found Sounds right now, 0..1 (Ambient weather)
     std::atomic<float> outPeak { 0.0f };                      // Highest peak at the exit in the last block
     std::atomic<float> inPeak { 0.0f };                       // Effect: Highest peak at the input in the last block (in front of the control)
     std::atomic<float> outGuard { 0.0f };                     // 1, if the protection at the output has intervened in the last block
@@ -73,6 +84,14 @@ public:
     found::Mixer foundMixer;
     FoundLibrary foundLibrary { foundMixer };
     unsigned foundCategoryMask() const;                       // Bit mask of selected sample categories
+
+    // Sound surface: the player (audio thread) and its loader (background thread). Order important: the loader is
+    // destroyed first, its thread talks to the player.
+    pad::Player padPlayer;
+    PadSource padSource { padPlayer, apvts };
+    /** Message thread: the file of the surface (an empty File removes it), kept in the state as "morphSource". */
+    void setPadSource (const juce::File&);
+
     inline static constexpr const char* stripIds[3][5] {
         { "sample1Gain", "sample1HP", "sample1LP", "sample1Send", "sample1Random" },
         { "sample2Gain", "sample2HP", "sample2LP", "sample2Send", "sample2Random" },
@@ -136,6 +155,33 @@ public:
 
     EqParams currentEqParams() const;                        // For the display of the curve
 
+    // --- Evolution: the sound travels to a preset over 1 to 60 minutes (message thread unless noted) ---
+    /** choice as in applyDronePreset. false for a preset that does not exist, then nothing changes. */
+    bool startEvolution (int choice, double minutes);
+    bool startEvolutionToUser (const juce::String& name, double minutes);
+    void stopEvolution();                                    // the parameters stay where they are
+    bool evolutionRunning() const noexcept                   { return evolutionActive.load(); }          // any thread
+    float evolutionProgress() const noexcept                 { return (float) evolutionClock.progress(); } // any thread, 0..1
+    double evolutionSecondsLeft() const noexcept             { return evolutionClock.secondsLeft(); }     // any thread
+    juce::String evolutionTargetName() const                 { return evolutionTarget; }
+    /** Writes the values of the journey. Called by an own timer five times a second, public for the tests. */
+    void evolutionTick();
+
+    // --- Mutation: a related sound out of the current one (message thread unless noted) ---
+    /** Synchronous: compute, level, apply. false when nothing was applied. locks are mutate::Lock bits. seconds and
+        prerollSeconds: the window over which parent and child are matched (mutate::matched). The asynchronous mutate
+        uses the defaults; tests pass a short window for speed. */
+    bool mutateNow (float amount, unsigned locks, uint32_t seed, double seconds = 20.0, double prerollSeconds = 5.0);
+    /** Asynchronous: a worker thread computes, the result is applied on the message thread. Ignored while busy. */
+    void mutate (float amount, unsigned locks);
+    bool mutationBusy() const noexcept                       { return mutationWorking.load(); }         // any thread
+    /** false also while a project loaded off the message thread still waits to clear the stack (see stateRequest). */
+    bool canUndoMutation() const noexcept                    { return ! stateRequest.load() && ! undoStack.empty(); }
+    void undoMutation();
+    /** The last journey ran to its target (not stopped, not a target that equalled the sound already). Reset by a
+        preset, a loaded project and a new start. Message thread. */
+    bool evolutionCompleted() const noexcept                 { return evolutionArrived.load(); }
+
     static constexpr int numVoices = 8;
     static constexpr int oversamplingStages = 2;             // 2 steps = 4 times
 
@@ -144,8 +190,62 @@ private:
 
     using PresetValues = std::vector<std::pair<juce::String, float>>;      // Parameter ID and normalized value
     PresetValues factoryPresetValues (int choice, bool withSamples = false) const;
+    PresetValues dronePresetValues (const DronePreset&) const;              // every parameter that the preset sets
     PresetValues userPresetValues (const juce::String& name) const;
     void applyPresetValues (const PresetValues&, bool switchDroneOn);
+    void setNormalised (juce::RangedAudioParameter&, float normalised);    // one gesture, skipped when already there
+    void selectDronePreset (int choice, const juce::String& user);         // stores the selection (factory or own)
+
+    // Evolution
+    struct EvolutionLane
+    {
+        juce::RangedAudioParameter* param = nullptr;
+        evolve::Lane lane;
+        float written = 0.0f;                                 // what the journey wrote last (or from)
+        bool alive = true;                                    // false once somebody else moved the parameter
+    };
+    bool beginEvolution (const PresetValues& target, double minutes);
+    void finishEvolution();
+    void timerCallback() override                            { evolutionTick(); }
+    evolve::Clock evolutionClock;                            // advanced by render in samples of the host
+    std::vector<EvolutionLane> evolutionLanes;
+    uint32_t evolutionSeed = 1, evolutionCounter = 0;
+    std::atomic<bool> evolutionActive { false };
+    bool evolutionFinishSeen = false;                         // the clock said finished at the last tick already
+    std::atomic<bool> evolutionArrived { false };             // see evolutionCompleted()
+    // A project loaded off the message thread must not touch evolutionLanes or undoStack (the timer may iterate the
+    // lanes right then): it stops the clock and sets this flag, the message thread then stops the journey and clears
+    // the undo stack (takeStateRequest, at the start of the next tick and of every function that uses them).
+    std::atomic<bool> stateRequest { false };
+    void takeStateRequest();
+    int evolutionChoice = 0;                                // factory target, used when evolutionUser is empty
+    juce::String evolutionUser, evolutionTarget;
+    PresetValues evolutionUserValues;                         // values of an own target, for the star afterwards
+
+    // Mutation
+    struct MutationParent
+    {
+        DronePreset preset = dronePresets::all[0];             // every field is overwritten from the parameters
+        bool reverbMatched = true, eqMatched = true;          // false: the controls match no hall or EQ preset
+    };
+    MutationParent currentDronePreset() const;               // the current sound, read from the parameters
+    /** cancel: see mutate::matched. A cancelled child is the unlevelled child and must not be applied. */
+    static DronePreset mutatedChild (const MutationParent&, float amount, unsigned locks, uint32_t seed,
+                                     double seconds = 20.0, double prerollSeconds = 5.0,
+                                     const std::atomic<bool>* cancel = nullptr);
+    /** Every parameter whose value differs from snapshot (the values when the mutation was asked for) by more than
+        the journey's tolerance was moved meanwhile and keeps its value: the user wins. */
+    bool applyMutation (const MutationParent&, const DronePreset& child, const PresetValues& snapshot);
+    PresetValues parameterSnapshot (const MutationParent&) const;   // current values of every ID the child could set
+    std::deque<PresetValues> undoStack;                       // newest at the back, at most 16
+    std::thread mutationWorker;
+    std::atomic<bool> mutationWorking { false };
+    std::atomic<bool> mutationCancel { false };               // set by the destructor before it joins the worker
+    // Bumped by everything that replaces the sound (presets, projects, journeys, undo, a synchronous mutation): an
+    // asynchronous mutation applies its child only if the generation is still the one it started from.
+    std::atomic<uint32_t> mutationGeneration { 0 };
+    std::shared_ptr<std::atomic<bool>> aliveFlag { std::make_shared<std::atomic<bool>> (true) };
+    uint32_t mutationCounter = 0;
     juce::String cachedUserName;                              // own preset whose values are currently in memory
     PresetValues cachedUserValues;
     std::atomic<bool> userCacheStale { false };               // Retrieve preset values from disk after loading a project.
@@ -165,11 +265,20 @@ private:
     ReverbParams reverbParams;
     found::MixParams foundParams;
     float foundReverb = 0.0f;                                 // Share of Found Sounds in reverb, 0..1
+    found::Follower foundFollower;                            // Events in the Found Sounds drive the drone
+    float foundResponse = 0.0f, foundDrive = 0.0f;            // the control 0..1 and what the follower reported last
     juce::AudioBuffer<float> foundScratch;                    // the found sounds of a sub-block, in front of the reverb
     long foundHallSamples = 0;                                // As long as their reverb portion continues after hiding
     const bool effect;                                        // Effect mount with stereo input
     AirLayer air;                                             // Drone air layer at the host sample rate before reverb
     juce::AudioBuffer<float> inputScratch;                    // the high-clocked input of a subblock,
+    // Sound surface on the audio thread: its own oversampler (only the way up), the host rate and oversampled buffers
+    std::unique_ptr<juce::dsp::Oversampling<float>> padOversampling;
+    juce::AudioBuffer<float> padHost, padScratch;
+    bool padOn = false;                                       // morphOn
+    float padLevel = 0.5f, padGainNow = 0.5f, padCoeff = 0.001f; // target gain, smoothed gain (20 ms), coefficient
+    bool padFresh = true;                                     // the first block after preparation takes the level without a ramp
+    long padHold = 0, padHoldLength = 24000;                  // the surface still feeds the drone this long after it fell silent
     ResonanceControl resonanceControl;
     Equalizer equalizer;
     EqParams eqParams;

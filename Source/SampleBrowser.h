@@ -10,6 +10,19 @@ public:
         query.setTextToShowWhenEmpty (ui::translate ("Suchbegriff oder Kategorie verwenden"), ui::muted);
     }
 
+    /** The search field keeps colours of its own: set them again after a change of the theme. */
+    void refreshTheme()
+    {
+        query.setColour (juce::TextEditor::backgroundColourId, ui::ground);
+        query.setColour (juce::TextEditor::textColourId, ui::text);
+        query.setColour (juce::TextEditor::outlineColourId, ui::line);
+        query.setColour (juce::TextEditor::focusedOutlineColourId, ui::amber);
+        query.setColour (juce::CaretComponent::caretColourId, ui::text);
+        query.applyColourToAllText (ui::text);
+        refreshLanguage();
+        repaint();
+    }
+
     explicit SampleBrowser (FilterlaborProcessor& processor) : proc (processor), library (proc.foundLibrary)
     {
         addAndMakeVisible (category);
@@ -19,11 +32,7 @@ public:
         addAndMakeVisible (back);
         addAndMakeVisible (forward);
 
-        query.setColour (juce::TextEditor::backgroundColourId, ui::ground);
-        query.setColour (juce::TextEditor::textColourId, ui::text);
-        query.setColour (juce::TextEditor::outlineColourId, ui::line);
-        query.setColour (juce::TextEditor::focusedOutlineColourId, ui::amber);
-        query.setColour (juce::CaretComponent::caretColourId, ui::text);
+        refreshTheme();
         query.setIndents (9, 8);
         query.setInputRestrictions (120);
         query.onReturnKey = [this] { runSearch(); };
@@ -57,6 +66,7 @@ public:
                 chosen = hits[index];
                 for (int i = 0; i < 3; ++i)
                     m.addItem (i + 1, ui::translate ("Auf Spur ") + juce::String (i + 1) + ui::translate (" fixieren"), true, target == i);
+                m.addItem (6, ui::translate ("Als Klangfläche"));
                 m.addSeparator();
                 m.addItem (5, chosen.favourite ? ui::translate ("Aus Favoriten entfernen") : ui::translate ("Als Favorit markieren"));
                 m.addSeparator();
@@ -70,6 +80,7 @@ public:
                     if (library.setFavourite (chosen.file, ! chosen.favourite) && favouritesOnly) refresh();
                 }
                 else if (id == 4) onTrash (chosen.file);
+                else if (id == 6) { if (onSurface) onSurface (chosen.file); }
                 else { onAssign (id - 1, chosen.info); target = -1; repaint(); }
             };
             listen->onClick = [this, row] {
@@ -90,6 +101,7 @@ public:
 
     std::function<void (int, FoundLibrary::Info)> onAssign;
     std::function<void (juce::File)> onTrash;
+    std::function<void (juce::File)> onSurface;          // "Als Klangfläche": the file becomes the sound surface
     int folderIndex() const { return selectedCategory; }
     void replace (int slot, int folder)
     {
@@ -189,7 +201,7 @@ public:
             g.setColour (ui::text);
             g.setFont (ui::font (14.0f, true));
             g.drawText ((hit.favourite ? ui::U ("★  ") : juce::String()) + hit.info.name, textArea.removeFromTop (24), juce::Justification::centredLeft, true);
-            auto info = hit.info.author == "eigene Datei" ? ui::translate ("eigene Datei") : hit.info.author;
+            auto info = hit.info.author.equalsIgnoreCase ("eigene Datei") ? ui::translate ("eigene Datei") : hit.info.author;
             if (online && hit.local) info = ui::U (found::categories[hit.info.category].label) + ui::U ("   ·   ") + info;
             if (hit.info.license.isNotEmpty()) info += ui::U ("   ·   ") + ui::translate (hit.info.license);
             if ((double) hit.meta["duration"] > 0.0) info += ui::U ("   ·   ") + juce::String (juce::roundToInt ((double) hit.meta["duration"])) + " s";

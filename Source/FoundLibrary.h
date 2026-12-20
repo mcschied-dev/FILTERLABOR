@@ -19,6 +19,10 @@ public:
     /** Starts the background thread, which reads folders and prepares sounds. */
     void start();
 
+    /** The host rate the loader converts every clip to before handing it to the mixer (prepareToPlay sets it).
+        0 = not known yet: clips keep the rate of their file. */
+    void setHostRate (double rate) noexcept             { hostRate.store (rate, std::memory_order_relaxed); }
+
     // --- Places ---
     static juce::File folder();                         // ~/Library/Application Support/Filterlabor/Fundklaenge
     static void setFolder (const juce::File&);          // Only for tests
@@ -107,6 +111,7 @@ private:
     std::array<std::atomic<int>, found::numCategories> counts {};
     std::array<std::atomic<int>, found::numCategories> curatedCounts {};
     std::atomic<bool> fetching { false }, scanWanted { true };
+    std::atomic<double> hostRate { 0.0 };
 
     juce::CriticalSection textLock;                     // Protects statusText and playing (never used by the audio thread)
     juce::String statusText;

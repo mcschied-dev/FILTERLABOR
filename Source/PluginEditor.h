@@ -13,15 +13,57 @@ namespace ui
 
 namespace ui
 {
-    const juce::Colour ground { 0xffe0e6e2 }, panel { 0xffe6ebe7 }, line { 0xff98a69f },
-                       text { 0xff151e1a }, muted { 0xff46544e }, ink { 0xff291809 },
-                       amber { 0xffff7639 }, cyan { 0xff08bfae }, tealText { 0xff006d64 }, orangeText { 0xffa43e05 };
-    // Own palette for the dark ads.
+    /** Everything that differs between the light and the dark theme. */
+    struct Theme
+    {
+        juce::Colour ground, panel, line, text, muted, tealText, orangeText;
+        juce::Colour onAccent;                      // label on a lit button
+        juce::Colour screenLight, screenEdge;       // glow and rim of the displays
+        // Soft relief: raised and embedded shapes, meters, dial grooves, the feedback chip.
+        juce::Colour metalTop, metalBottom;         // satin aluminium of slider thumbs and dial hubs
+        juce::Colour raisedTop, raisedBottom, edgeTop, edgeBottom, glow, shade;
+        float glowGain, shadeGain;                  // strength of the metal reflection and of the contact shadow
+        juce::Colour insetFill, insetLight, insetShade, meterTop, meterBottom, groove, grooveEdge, chip, chipText;
+        juce::Colour knobAccent;                    // value arc of the rotary knobs
+    };
+
+    /** Static layers of the rotary knobs (scale, groove, shadow, body, cap), shared by all dials. Keyed by diameter,
+        physical pixels and the theme's panel colour, at most eight entries. Design by Codex
+        (docs/codex-drehknoepfe-2026-12-20.md). */
+    struct KnobCache
+    {
+        struct Entry
+        {
+            float diameter = 0.0f;
+            int pixels = 0;
+            juce::Image image;
+        };
+
+        juce::Colour panelKey;
+        std::array<Entry, 8> entries {};
+        std::size_t next = 0;
+    };
+
+    Theme makeTheme (bool dark);
+
+    // The current theme. applyTheme() writes it, painting reads it, both on the message thread.
+    inline Theme theme = makeTheme (false);
+    inline juce::Colour &ground = theme.ground, &panel = theme.panel, &line = theme.line, &text = theme.text,
+                        &muted = theme.muted, &tealText = theme.tealText, &orangeText = theme.orangeText;
+
+    /** Switches the palette. Everything visible has to be repainted afterwards. */
+    inline void applyTheme (bool dark)                   { theme = makeTheme (dark); }
+
+    // Accents and the palette of the dark displays are the same in both themes: a component may keep one of them.
+    const juce::Colour ink { 0xff291809 }, amber { 0xffff7639 }, cyan { 0xff08bfae };
     const juce::Colour screen { 0xff14201c }, grid { 0x1affffff }, legend { 0xffe2f5ee },
                        orange { 0xffff9055 }, mint { 0xff70deca };
 
     inline juce::String U (const char* utf8)             { return juce::String::fromUTF8 (utf8); }
     juce::Font font (float height, bool bold = false);
+    /** Pills, tabs, dropdowns and buttons are drawn this much lower at top and bottom, inside their unchanged click
+        areas. Small ones keep almost all of their height. */
+    inline float slimFor (float height)     { return height >= 30.0f ? 2.5f : (height >= 24.0f ? 1.5f : 0.5f); }
     juce::Font mono (float height);
     juce::String format (float value, const juce::String& unit);
 }
@@ -63,6 +105,7 @@ private:
     juce::Rectangle<float> track() const;
     void setFromX (float x);
     void paintDial (juce::Graphics&);
+    juce::SharedResourcePointer<ui::KnobCache> knobCache;
     bool rotary = false;
     float lastPosition = 0.0f, dragPosition = 0.0f;
 
@@ -105,9 +148,11 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void setItem (int i, const juce::String& text);            // Change text of an entry (name of the MIDI file)
+    void setOrder (std::vector<int> valuesInMenuOrder);        // Menu and wheel show the values in this order
 
 private:
     juce::StringArray items;
+    std::vector<int> order;                                     // values of the parameter in the order of the menu
     juce::Colour colour;
     int index = 0;
     juce::LookAndFeel_V4 menuLook;
@@ -149,11 +194,16 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
+    /** Draws a small sun or moon in place of the label (button for the colour theme). */
+    enum class Icon { none, sun, moon };
+    void setIcon (Icon i) { if (icon != i) { icon = i; repaint(); } }
+
     std::function<void()> onClick;
 
 private:
     juce::String label;
     bool down = false, lit = false;
+    Icon icon = Icon::none;
 };
 
 //==============================================================================
@@ -166,12 +216,35 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void select (int i)                     { selected = i; repaint(); }
+    int current() const noexcept            { return selected; }
+    float fontSize = 13.5f;
 
     std::function<void (int)> onChange;
 
 private:
     juce::StringArray items;
     int selected = 0;
+};
+
+//==============================================================================
+/** Switches without parameters that each toggle by themselves: a bit mask, one bit per pill, in one or more rows. */
+class TogglePills final : public juce::Component
+{
+public:
+    TogglePills (juce::StringArray names, int numRows);
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void setMask (unsigned m)               { if (mask != m) { mask = m; repaint(); } }
+    unsigned getMask() const noexcept       { return mask; }
+    juce::Rectangle<float> cell (int i) const;
+
+    std::function<void (unsigned)> onChange;
+
+private:
+    juce::StringArray items;
+    int rows = 1;
+    unsigned mask = 0;
 };
 
 //==============================================================================
@@ -395,6 +468,40 @@ private:
 
 //==============================================================================
 /**
+    The tones of the sound surface: one vertical line per chord tone and accepted harmonic over a logarithmic axis
+    from 30 Hz to 16 kHz. A sketch of the pitches, not a measurement: chord tones tall and amber, harmonics lower
+    with rising number. Tonal sets how far the lines stand out of a faint noise band, the width of each line follows
+    the width control in cents. A marker at the bottom edge runs with the position of the loop.
+*/
+class SurfaceView final : public juce::Component, public ui::TranslatedTooltip
+{
+public:
+    explicit SurfaceView (FilterlaborProcessor&);
+
+    void paint (juce::Graphics&) override;
+    /** Reads the surface and repaints only when something changed noticeably. */
+    void tick();
+    int lineCount() const noexcept          { return (int) lines.size(); }
+    static constexpr double lowHz = 30.0, highHz = 16000.0;
+
+private:
+    struct Line
+    {
+        double hz = 0.0;
+        int harmonic = 1;                   // 1 = a chord tone
+    };
+    float xOf (double hz, juce::Rectangle<float> plot) const;
+
+    FilterlaborProcessor& proc;
+    std::vector<double> notes;
+    std::vector<Line> lines;
+    int state = -1;
+    float widthCents = -1.0f, tonal = -1.0f, position = -1.0f;
+    bool playing = false;
+};
+
+//==============================================================================
+/**
     A line with hooks for a category of Found Sounds: on or off, name, sound character, number of files in the
     folder.
 */
@@ -519,6 +626,10 @@ private:
     void refreshLanguage();
     ui::Language displayedLanguage = ui::Language::english;
     TextKnob languageButton { "EN" };
+    // Light or dark theme: one preference for all instances, like the language.
+    void refreshTheme();
+    bool displayedDark = false;
+    TextKnob themeButton { "" };
     TextKnob ambientButton { "Ambient" };
     std::unique_ptr<AmbientView> ambient;
     bool ambientActive = false;
@@ -535,8 +646,38 @@ private:
     void importSound (int slot, const juce::File&);
     void confirmTrash (const juce::File&);
     SampleBrowser browser { proc };
-    TabPills soundPages { { "Quellen", "Browser", "Mixer" } };
-    TabPills dronePages { { "Bewegung", "Klang", "MIDI & FX" } };
+    TabPills soundPages { { "Quellen", "Browser", "Mixer", juce::String::fromUTF8 ("Fl\xc3\xa4" "che") } };
+    TabPills dronePages { { "Bewegung", "Klang", "MIDI & FX", "Wandel" } };
+
+    // Drone page "Wandel": evolution (a journey to a target preset) and mutation (a related sound with undo)
+    ActionDrop evolveTarget;
+    juce::StringArray targetUserPresets;        // own presets, as they are in the open target menu
+    TabPills evolveMinutes { { "5", "10", "20", "40", "60" } };
+    TextKnob evolveStart { "Start" };
+    TogglePills mutateLocks { { "Tonart", "Schichten", "Bewegung", "Filter", "Raum", "Farbe" }, 2 };
+    TabPills mutateAmount { { "Sanft", "Mittel", "Stark" } };
+    TextKnob mutateRun { "Mutieren" }, mutateUndo { juce::String::fromUTF8 ("R\xc3\xbc" "ckg\xc3\xa4" "ngig") };
+    juce::Rectangle<int> evolveMeterArea, evolveTextArea, evolveHelpArea;
+    float evolveShown = 0.0f;                   // progress of the journey as drawn
+    juce::String evolveText;                    // remaining time or "reached" as drawn
+    juce::String evolveTargetKey;               // target and language of the label as shown
+    bool evolveWasRunning = false, evolveReached = false;
+    static constexpr int evolveMinuteChoices[] { 5, 10, 20, 40, 60 };
+    static constexpr float mutateAmounts[] { 0.2f, 0.45f, 0.8f };
+    void fillPresetMenu (juce::PopupMenu&, int choice, const juce::String& user, bool withDefault, juce::StringArray& users);
+    void updateChangePage (bool recheck = false);   // recheck: whether a finished journey reached its target
+    void startOrStopEvolution();
+
+    // Sounds page "Fläche": the sound surface
+    SurfaceView surface { proc };
+    ChoicePills* morphOn = nullptr;
+    ParamBar *morphLevel = nullptr, *morphTonal = nullptr, *morphStretch = nullptr, *morphWidth = nullptr;
+    TextKnob surfaceRemove { "Entfernen" };
+    juce::Rectangle<int> surfaceHeadArea, surfaceCaptionArea, surfaceNoteArea;
+    juce::String surfaceName, surfaceStatus;    // head line as drawn
+    int surfaceStateShown = -1;
+    void updateSurfaceState();
+    void showSurfacePage();
     TextKnob sampleLink { ui::U ("Samples mischen") };
     int soundPage = 0, dronePage = 0;
     bool linkedShown = false;
@@ -588,7 +729,9 @@ private:
     ParamBar *lfoRate, *lfoDepth, *gain, *fat, *fatColor, *revMix;
     ParamBar *revDecay, *revSize, *revPreDelay, *revDiffusion, *revDamp, *revLowCut, *revMod, *revWidth, *revShimmer;
     ChoicePills *revMode, *revPitch, *revFreeze, *foundOn, *foundLink;
-    ParamBar *foundLevel, *foundDensity, *foundTone, *foundReverb;
+    ParamBar *foundLevel, *foundDensity, *foundTone, *foundReverb, *foundResponse;
+    juce::Rectangle<int> responseMeterArea;     // how far the Found Sounds drive the drone right now
+    float responseShown = 0.0f;
 
     // Equalizers
     ParamBar *resSoften = nullptr, *resThreshold = nullptr, *resSmooth = nullptr;

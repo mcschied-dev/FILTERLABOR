@@ -281,6 +281,7 @@ void AmbientView::readResults()
 void AmbientView::timerCallback()
 {
     readResults();
+    followWeather();
     const double t = nowMs();
     if (blend < 1)
     {
@@ -302,6 +303,62 @@ void AmbientView::timerCallback()
     }
     if (full && visibleControls && ! grid && ! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown() && ! drag && t - lastMove > 3500 && ! Component::getCurrentlyModalComponent())
         controls (false);
+}
+
+void AmbientView::followWeather()
+{
+    // The picture listens to the same follower as "Drone folgt", independent of that control. The weather comes
+    // from the pot of the loudest slot right now; while no slot plays, the last weather stays.
+    const double now = nowMs();
+    const double dt = lastWeather > 0 ? jlimit (0.0, 0.1, (now - lastWeather) * 0.001) : 0.0;
+    lastWeather = now;
+    float loudest = 0.0f;
+    auto wanted = sky.kind;
+    for (size_t i = 0; i < (size_t) found::Mixer::numSlots; ++i)
+    {
+        const int token = proc.foundMixer.tokenNow[i].load (std::memory_order_relaxed);
+        const float envelope = proc.foundMixer.envelopeNow[i].load (std::memory_order_relaxed);
+        if (token <= 0) continue;
+        if (token != slotToken[i])          // the library is asked only when a slot starts a new sound
+        {
+            slotToken[i] = token;
+            slotCategory[i] = proc.foundLibrary.info (token).category;
+        }
+        if (envelope > loudest && slotCategory[i] >= 0)
+        {
+            loudest = envelope;
+            wanted = ambientMotion::weatherFor (slotCategory[i]);
+        }
+    }
+    const float target = jlimit (0.0f, 1.0f, proc.foundEventNow.load (std::memory_order_relaxed));
+    const double tau = target > sky.level ? 0.12 : 1.6;
+    sky.level += (target - sky.level) * (float) (1.0 - std::exp (-dt / tau));
+    if (target == 0.0f && sky.level < 1.0e-4f) sky.level = 0.0f;       // back to exactly the calm picture
+    sky.drift += sky.level * dt;
+
+    // A new weather blends in over one second while the old one fades; a further change waits for the end of it.
+    if (change < 1.0f)
+        change = jmin (1.0f, change + (float) dt);
+    else if (wanted != sky.kind)
+    {
+        fadingFrom = sky.kind;
+        sky.kind = wanted;
+        change = sky.level < 0.02f ? 1.0f : 0.0f;
+    }
+}
+
+ambientMotion::Sky AmbientView::shownSky() const
+{
+    if (heldSeconds >= 0) return heldSky;
+    auto shown = sky;
+    if (change < 1.0f)
+    {
+        const float w = change * change * (3.0f - 2.0f * change);
+        shown.level = sky.level * w;
+        shown.other = fadingFrom;
+        shown.otherLevel = sky.level * (1.0f - w);
+    }
+    return shown;
 }
 
 void AmbientView::controls (bool visible)
@@ -369,17 +426,19 @@ void AmbientView::drawScene (Graphics& g, Rectangle<int> area)
     Graphics::ScopedSaveState save (g);
     g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
     g.fillAll (Colour (0xff0a1315));
-    const double seconds = nowMs() * 0.001;
+    const bool held = heldSeconds >= 0;
+    const double seconds = held ? heldSeconds : nowMs() * 0.001;
+    const auto weather = shownSky();
     if (previous.isValid())
     {
         drawCover (g, previous, area);
         if (motion.getToggleState() && isPositiveAndBelow (outgoing, builtIn))
-            ambientMotion::draw (g, previous, area, outgoing, seconds, 1.0f);
+            ambientMotion::draw (g, previous, area, outgoing, seconds, 1.0f, weather);
     }
     g.setOpacity (blend);
     drawCover (g, current, area);
     if (motion.getToggleState() && isPositiveAndBelow (shown, builtIn))
-        ambientMotion::draw (g, current, area, shown, seconds, blend);
+        ambientMotion::draw (g, current, area, shown, seconds, blend, weather);
 }
 
 void AmbientView::paint (Graphics& g)

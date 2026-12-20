@@ -125,7 +125,11 @@ public:
         formats.registerBasicFormats();
     }
 
-    ~Feeder() override      { stopThread (4000); }
+    ~Feeder() override
+    {
+        stopConversion.store (true, std::memory_order_relaxed);     // aborts a long conversion before the wait
+        stopThread (4000);
+    }
 
     void run() override
     {
@@ -153,6 +157,8 @@ public:
                     delete done;
                 }
 
+                if (stopConversion.load (std::memory_order_relaxed))
+                    break;
                 if (owner.mixer.active() && owner.mixer.wants (slot) && ! threadShouldExit())
                     feed (slot);
             }
@@ -281,6 +287,19 @@ private:
 
     void submit (int slot, found::Sample* sample, Info info, int command)
     {
+        // A clip for a command that has changed meanwhile would be rejected anyway: do not convert it first.
+        if (command != owner.mixer.commands[slot].load())
+        {
+            delete sample;
+            return;
+        }
+        // Only what will be played is converted (the excerpt, not the file), here in the loader thread.
+        // A conversion cancelled because the loader stops drops the clip like a rejected one.
+        if (! found::toRate (*sample, owner.hostRate.load (std::memory_order_relaxed), &stopConversion))
+        {
+            delete sample;
+            return;
+        }
         sample->command = command;
         const int token = sample->token;
         const juce::ScopedLock lock (owner.textLock);
@@ -406,6 +425,7 @@ private:
     std::vector<juce::File> recentFiles;
     juce::Random random;
     std::array<int, 3> failed {};
+    std::atomic<bool> stopConversion { false };     // set before the thread is stopped, aborts found::toRate
 };
 
 //==============================================================================
