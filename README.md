@@ -12,6 +12,8 @@ The short preview moves from **Vowel Mist** through **Glass Hymn**, **Slow Twin*
 
 ![Vowel Mist with the Root layer open, two XY pads and the grain position over the waveform](docs/bilder/dark/atlas-en.png)
 
+[Explore the studio gallery](docs/gallery/) · 41 screenshots of the generators, stereo controls, filters and preset manager.
+
 ## Turn a drone into new material
 
 1. Start with the output low. Choose **Breath & Bow → Vowel Mist** in Ambient. A named preset starts playing when you select it.
