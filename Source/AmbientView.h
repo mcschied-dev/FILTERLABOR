@@ -8,9 +8,9 @@ class AmbientView final : public juce::Component, public juce::FileDragAndDropTa
 public:
     explicit AmbientView (FilterlaborProcessor&);
     ~AmbientView() override;
-    std::function<void()> leave, toggleScreen, toggleDrone;
+    std::function<void()> leave, toggleScreen, toggleDrone, savePreset;
     std::function<void (juce::PopupMenu&)> makeMenu;
-    std::function<void (int)> choosePreset;
+    std::function<void (int)> choosePreset, stepPreset;
     void enter();
     void pause();
     void setFull (bool);
@@ -51,6 +51,7 @@ private:
     FilterlaborProcessor& proc;
     Key studio { ui::U ("‹  Studio") }, screen { "Vollbild" }, gallery { "Galerie" },
         motion { "Bewegung" }, lock { "Bild halten" }, slideshow { "Diashow" }, play { "Start" }, sound { "Preset" },
+        soundUp { ui::U ("↑") }, soundDown { ui::U ("↓") }, save { "Speichern" },
         add { "Importieren" }, prev { ui::U ("‹") }, next { ui::U ("›") };
     juce::Slider volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
@@ -60,6 +61,7 @@ private:
     juce::String message, lastPreset;
     double fadeStart = 0, lastMove = 0, selectedAt = 0, messageUntil = 0;
     float blend = 1;
+    int presetTick = 0;
     int selected = -1, shown = -1, page = 0, outgoing = -1;
     bool full = false, visibleControls = true, grid = false, drag = false, loaded = false;
     juce::CriticalSection resultLock;

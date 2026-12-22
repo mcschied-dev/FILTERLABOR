@@ -4,6 +4,9 @@
 #include <complex>
 #define private public
 #include "PluginEditor.h"
+#include "LayerEditor.h"
+#include "FilterMatrixPanel.h"
+#include "PresetManager.h"
 #undef private
 #include "AmbientData.h"
 #if JUCE_MAC
@@ -86,18 +89,23 @@ int main (int argc, char** argv)
     juce::TemporaryFile ambientTmp;
     if (std::getenv ("FL_AMBIENT_TEST"))
         FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
-    // Export factory patches as portable user presets for earlier builds.
-    if (const char* path = std::getenv ("FL_EXPORT_AMBIENT"))
+    if (std::getenv ("FL_MANAGER_TEST") || std::getenv ("FL_MANAGER"))
+        FilterlaborProcessor::setUserDronePresetFolder (ambientTmp.getFile().getChildFile ("Presets"));
+    // Export factory patches as portable user presets for matching builds.
+    const auto* atlasPath = std::getenv ("FL_EXPORT_ATLAS");
+    if (const char* path = atlasPath ? atlasPath : std::getenv ("FL_EXPORT_AMBIENT"))
     {
         const juce::File folder (path);
         if (folder.exists() || ! folder.createDirectory().wasOk()) return 6;
         FilterlaborProcessor::setUserDronePresetFolder (folder);
         FoundLibrary::setFolder (ambientTmp.getFile().getChildFile ("Fundklaenge"));
         FilterlaborProcessor writer, reader;
-        for (int i = dronePresets::ambientFirst; i <= dronePresets::count; ++i)
+        const int first = atlasPath ? dronePresets::first + nocturne::originalCount : dronePresets::ambientFirst;
+        for (int i = first; i <= (atlasPath ? dronePresets::count : dronePresets::ambientLast); ++i)
         {
             writer.applyDronePreset (i, false);
-            auto name = "AO Soft " + juce::String (i) + " - " + writer.dronePresetName();
+            auto name = (atlasPath ? juce::String (i - first + 1).paddedLeft ('0', 2) + " " : "AO Soft " + juce::String (i) + " - ")
+                      + writer.dronePresetName();
             if (! writer.saveUserDronePreset (name) || ! reader.applyUserDronePreset (name, false)
                 || reader.dronePresetChanged()) return 7;
             for (auto* param : writer.getParameters())
@@ -121,7 +129,16 @@ int main (int argc, char** argv)
         juce::StringArray categories;
         for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
             if (it.getItem().subMenu != nullptr) categories.add (it.getItem().text);
-        ok &= categories.joinIntoString ("/") == "Ambient Drones/Sound Generators";
+        ok &= categories.joinIntoString ("/") == "Half Light/Night Lines/Distant Voices/Deep Field/Wave Gardens/Glass Choirs/Twin Horizons/Velvet Circuits/Low Orbits/Breath & Bow";
+        if (! fx)
+        {
+            view.ambient->play.onClick();
+            ok &= proc.dronePresetChoice() == dronePresets::first && proc.apvts.getRawParameterValue ("droneOn")->load() == 1;
+            view.ambient->play.onClick();
+            proc.applyDronePreset (0, false);
+            view.ambient->play.onClick();
+            ok &= proc.dronePresetChoice() == 0 && proc.apvts.getRawParameterValue ("droneOn")->load() == 1;
+        }
         view.setAmbient (false);
         ok &= ! (bool) proc.apvts.state.getProperty ("ambientView");
         proc.editorBeingDeleted (editor.get());
@@ -173,6 +190,7 @@ int main (int argc, char** argv)
         set ("cutoff", 700.0f); set ("resonance", 0.55f); set ("fat", 0.3f);
     }
     proc.apvts.state.setProperty ("uiTab", 1, nullptr); }
+    if (const char* choice = std::getenv ("FL_WANDER")) proc.applyDronePreset (atoi (choice), true);
     if (const char* hall = std::getenv ("FL_HALL"))
     {
         proc.applyReverbPreset (atoi (hall));
@@ -224,6 +242,71 @@ int main (int argc, char** argv)
     render (80, ! droneTab);
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorAndMakeActive());
     auto* e = dynamic_cast<FilterlaborEditor*> (ed.get());
+    if (std::getenv ("FL_MANAGER_TEST"))
+    {
+        auto check = [] (bool ok, const char* text) { std::printf ("%s  %s\n", ok ? "OK" : "FAIL", text); return ok; };
+        e->tabs.select (1);
+        e->showTab (1);
+        proc.applyDronePreset (dronePresets::count, true);
+        e->presetDown.onClick();
+        bool ok = check (proc.dronePresetChoice() == dronePresets::first, "Wrap to first public preset");
+        e->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        ok &= check (proc.dronePresetChoice() == dronePresets::count, "Reverse wrap without legacy patches");
+        e->presetManage.onClick();
+        auto& m = *e->manager;
+        ok &= check (m.isVisible() && m.getNumRows() == 68 && ! m.rename.isVisible() && ! m.remove.isVisible(), "Protected factory list");
+        m.search.setText ("Wave Gardens", false);
+        m.search.onTextChange();
+        ok &= check (m.getNumRows() == 8 && proc.dronePresetChoice() == dronePresets::count, "Filter by family without changing sound");
+        m.rows.selectRow (1);
+        m.edit.onClick();
+        ok &= check (proc.dronePresetName() == "Rain Dial" && ! m.isVisible(), "Open selection in Studio");
+        set ("cutoff", 1700);
+        e->updatePresetState();
+        ok &= check (e->presetSave.lit, "Save lights up on edits");
+        e->presetSave.onClick();
+        e->presetName.setText ("Test A", false);
+        e->presetSave.onClick();
+        ok &= check (! e->namingPreset && proc.userDronePreset() == "Test A" && ! e->presetSave.lit, "Save factory edit to personal bank");
+        proc.apvts.state.setProperty ("genFilterAxis0", 3, nullptr);
+        e->updatePresetState();
+        ok &= check (e->presetSave.lit, "Pad editing lights up Save");
+        set ("cutoff", 1840);
+        e->presetSave.onClick();
+        ok &= check (! e->namingPreset && ! proc.dronePresetChanged() && proc.userDronePresetNames().size() == 1, "Quick save");
+        set ("cutoff", 2500);
+        e->presetManage.onClick();
+        m.own.onClick();
+        m.name.setText ("Rain Dial", false);
+        m.rename.onClick();
+        ok &= check (proc.userDronePreset() == "Test A" && m.message.isNotEmpty(), "Block duplicate name");
+        m.name.setText ("Test B", false);
+        m.rename.onClick();
+        ok &= check (proc.userDronePreset() == "Test B" && proc.dronePresetChanged(), "Rename preserves unsaved edits");
+        m.edit.onClick();
+        proc.reapplyDronePreset();
+        ok &= check (std::abs (proc.apvts.getRawParameterValue ("cutoff")->load() - 1840) < .1f && ! proc.dronePresetChanged(),
+                     "Rename preserves saved XML");
+        e->setAmbient (true);
+        set ("cutoff", 1730);
+        e->ambient->presetTick = 0;
+        e->ambient->timerCallback();
+        ok &= check (e->ambient->save.isVisible(), "Ambient Save on edits");
+        e->ambient->save.onClick();
+        ok &= check (! proc.dronePresetChanged() && e->ambientActive, "Ambient quick save");
+        e->ambient->soundDown.onClick();
+        ok &= check (proc.dronePresetChoice() == dronePresets::first, "Ambient down from last user sound");
+        e->ambient->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        ok &= check (proc.userDronePreset() == "Test B", "Ambient up includes personal sounds");
+        e->openPresetManager();
+        m.remove.onClick();
+        ok &= check (m.confirming && proc.userDronePresetNames().size() == 1, "Confirm before delete");
+        m.remove.onClick();
+        ok &= check (proc.userDronePresetNames().isEmpty() && proc.userDronePreset().isEmpty(), "Remove user preset");
+        m.close.onClick();
+        proc.editorBeingDeleted (ed.get());
+        return ok ? 0 : 13;
+    }
     if (std::getenv ("FL_WEATHER_TEST"))
     {
         // Living landscape: the weather in the Ambient picture, drawn without the view into 640 x 360 images.
@@ -465,6 +548,20 @@ int main (int argc, char** argv)
             e->midiMessageTicks = 1;            // otherwise in the picture is the message instead of the current sound
     }
     int bad = 0;
+    if (const auto* mode = std::getenv ("FL_LAYER_MODE"))
+    {
+        set ("genMode3", (float) atoi (mode));
+        e->lanes.editLayer (2);
+        if (std::getenv ("FL_STEREO"))
+        {
+            e->lanes.editor->stereo.onClick();
+            e->lanes.editor->presets.onChoose (2);
+        }
+        if (std::getenv ("FL_FREEZE")) e->lanes.editor->freeze.onClick();
+    }
+    if (std::getenv ("FL_MATRIX")) e->filterButton.onClick();
+    if (std::getenv ("FL_MANAGER")) e->presetManage.onClick();
+    if (std::getenv ("FL_ATLAS_LAYER")) e->lanes.editLayer (1);
     if (const auto* page = std::getenv ("FL_DRONE_PAGE"))
     {
         e->dronePages.select (atoi (page));
@@ -623,6 +720,116 @@ int main (int argc, char** argv)
         auto click = [&] (juce::Component* c, juce::Point<float> at) { c->mouseDown (event (c, at, at, false)); c->mouseUp (event (c, at, at, false)); };
         auto raw = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
         auto check = [&] (bool ok, const juce::String& text) { std::printf ("%s  %s\n", ok ? "OK   " : "FEHLER", text.toRawUTF8()); if (! ok) ++bad; };
+
+        if (std::getenv ("FL_MATRIX"))
+        {
+            auto& m = *e->matrix;
+            int visited = 0;
+            bool ok = m.isVisible() && e->filterButton.isVisible();
+            for (int row = 0; row < fmodel::numModels; ++row)
+                for (int col = 0; col < 14; ++col)
+                {
+                    const auto t = m.cell (row, col);
+                    const auto at = m.boundsFor (row, col).getCentre();
+                    auto* target = m.getComponentAt (at);
+                    if (! fmodel::has (t.model, t.type, t.slope)) { ok &= target == &m; continue; }
+                    if (! target || target == &m) { ok = false; continue; }
+                    click (target, target->getLocalBounds().toFloat().getCentre());
+                    ok &= raw ("filterModel") == t.model && raw ("filterType") == t.type && raw ("slope") == t.slope;
+                    ++visited;
+                }
+            check (ok && visited == 58, "Matrix hits all 58 cells and skips unsupported responses");
+            e->timerCallback();
+            check (! e->bassComp->isEnabled() && ! e->saturation->isEnabled(), "Phaser has no bass compensation or saturation");
+            auto* svf = m.getComponentAt (m.boundsFor (3, 1).getCentre());
+            if (svf) click (svf, svf->getLocalBounds().toFloat().getCentre());
+            click (&m.left, m.left.area().getBottomRight());
+            click (&m.right, m.right.area().getTopLeft());
+            check (raw ("cutoff") > 15000 && raw ("resonance") == 0 && raw ("drive") == -12 && raw ("saturation") == 1, "Global XY controls both pairs");
+            m.right.axes[0].onChoose (6);
+            click (&m.right, m.right.area().getBottomRight());
+            check (raw ("droneWidth") == 1 && raw ("drive") == -12, "Remap a filter pad to stereo width");
+            m.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            check (! m.isVisible(), "Escape closes matrix");
+            e->showTab (0);
+            e->timerCallback();
+            check (! e->bassComp->isEnabled() && e->saturation->isEnabled(), "SVF hides ineffective compensation");
+            e->labPresets.onChoose (1);
+            e->timerCallback();
+            check (raw ("filterModel") == 0 && raw ("filterType") == 0 && e->bassComp->isEnabled(), "Lab Init restores the original ladder");
+            return bad ? 1 : 0;
+        }
+        if (std::getenv ("FL_LAYER_MODE"))
+        {
+            auto& lane = e->lanes;
+            lane.sources[2]->choose (drone::granular);
+            auto* pane = lane.editor.get();
+            check (pane && lane.sources[2]->current() == drone::granular && raw ("genMode3") == 1, "Granular zeigt den Editor");
+            if (! pane) return 1;
+            auto& a = pane->first;
+            auto& b = pane->second;
+            click (&a, a.area().getTopRight());
+            click (&b, b.area().getBottomLeft());
+            check (raw ("genPosition3") == 1 && raw ("genSize3") == 1 && raw ("genSpread3") == 0
+                   && raw ("genDensity3") == 0 && raw ("genSize2") < 1, "XY trifft beide Ecken nur in Schicht 3");
+            a.mouseDoubleClick (event (&a, {}, {}, false));
+            b.mouseDoubleClick (event (&b, {}, {}, false));
+            check (std::abs (raw ("genPosition3") - 0.42f) < 1e-4f && std::abs (raw ("genDensity3") - 0.55f) < 1e-4f,
+                   "Doppelklick setzt beide Achsen zurueck");
+            lane.sources[2]->choose (drone::choir);
+            check (raw ("genMode3") == 0 && (int) raw ("droneSrc3") == drone::choir, "Chor waehlt wieder den alten Parameter");
+            lane.sources[2]->choose (drone::granular);
+            click (&lane.editor->freeze, lane.editor->freeze.getLocalBounds().toFloat().getCentre());
+            dispatchMessages (0.25);
+            lane.editor->refresh();
+            check (proc.materials.info (2).state == LayerMaterials::State::frozen, "Live Freeze per Mausklick");
+            lane.editor->first.axes[0].onChoose (5);
+            click (&lane.editor->first, lane.editor->first.area().getTopRight());
+            check (raw ("genGrain3_4") == 1 && raw ("genPosition3") < .43f, "XY-Ziel Vorschub wirkt unabhaengig von Position");
+            lane.sources[2]->choose (drone::wavetable);
+            pane = lane.editor.get();
+            click (pane, pane->graph.getTopLeft().translated (16, 50));
+            check (raw ("genTable3_0") == 0, "Ziehen in der Wavetable setzt Morph");
+            pane->presets.onChoose (3);
+            pane->next.onClick();
+            check (raw ("genTable3_10") == 62 && raw ("genTable3_4") > .5f && pane->source == drone::wavetable,
+                   "Wavetable-Vorlage und Wechsel der Tabelle");
+            lane.sources[2]->choose (drone::fm);
+            pane = lane.editor.get();
+            pane->selector.onChoose (3);
+            click (&pane->pages, { pane->pages.getWidth() * .91f, 10 });
+            check (pane->bars[26]->isVisible() && ! pane->bars[0]->isVisible() && raw ("genFM3_10") == 2,
+                   "FM schaltet auf OP 4 und den ausgewaehlten Algorithmus");
+            pane->stereo.onClick();
+            pane->presets.onChoose (2);
+            click (&pane->first, pane->first.area().getTopRight());
+            check (raw ("genPair3") == 1 && raw ("genStereo3_0") == 1 && raw ("genStereo3_1") == 1
+                   && raw ("genPair2") == 0 && raw ("genFM3_10") == 2, "Stereo-XY steuert Verstimmung und Phase pro Schicht");
+            pane->stereo.onClick();
+            check (pane->bars[26]->isVisible() && ! pane->stereoBars[0]->isVisible(), "Zurueck zu FM erhaelt den Operator");
+            lane.editLayer (1);
+            check (lane.editor->layer == 1 && raw ("genTable2_10") == 0, "Schicht 2 bleibt unveraendert");
+            lane.sources[2]->choose (drone::granular);
+            check (lane.editor->paired() && lane.editor->first.index[0] == 4 && raw ("genGrain3_4") == 1 && raw ("genTable3_10") == 62
+                   && raw ("genFM3_10") == 2 && proc.materials.info (2).state == LayerMaterials::State::frozen,
+                   "Modellwechsel erhaelt Regler, Achsenziele, Tabelle, Algorithmus und Freeze");
+            set ("genMode3", 4);
+            lane.tick();
+            check (lane.editor->source == drone::resonator, "Reglerpult folgt der Host-Automation");
+            for (int j = 0; j < drone::numSources; ++j)
+            {
+                lane.sources[2]->choose (j);
+                pane = lane.editor.get();
+                pane->presets.onChoose (1);
+                pane->reset.onClick();
+                check (pane->source == j && pane->bars[7]->isVisible() && pane->bars[8]->getWidth() > 0,
+                       juce::String (layerui::english[j]) + " zeigt Regler und Stimmung");
+            }
+            lane.editor->close.onClick();
+            lane.tick();
+            check (! lane.expanded() && lane.getWidth() < 710, "Zurueck zeigt die Schichtverlaeufe");
+            return bad ? 1 : 0;
+        }
 
         for (auto* dial : { e->cutoffDial, e->resDial, e->fA, e->fD, e->fS, e->fR, e->aA, e->aD, e->aS, e->aR, e->fat, e->fatColor, e->revMix })
         {
@@ -1272,7 +1479,10 @@ int main (int argc, char** argv)
             }
             return ready();
         };
-        expect (wait ([&] { return ambient.shown == proc.dronePresetChoice() - 190; }), "Presetbild");
+        const int soundId = proc.dronePresetChoice();
+        const int expectedImage = soundId >= dronePresets::first ? nocturne::bank[soundId - dronePresets::first].picture
+                                                               : soundId - dronePresets::ambientFirst;
+        expect (wait ([&] { return ambient.shown == expectedImage; }), "Presetbild");
         if (const char* weather = std::getenv ("FL_WEATHER"))
         {
             // Fixed weather <kind>:<level> at the brightest moment of the sheet lightning between 10 and 12 s
@@ -1322,7 +1532,7 @@ int main (int argc, char** argv)
             ambient.lock.onClick();
             expect (wait ([&] { return ambient.shown == 5; }), "Bild folgt dem Klang");
             bool paired = true;
-            for (int preset = 196; preset <= dronePresets::count; ++preset)
+            for (int preset = 196; preset <= dronePresets::ambientLast; ++preset)
             {
                 proc.applyDronePreset (preset, false);
                 ambient.timerCallback();

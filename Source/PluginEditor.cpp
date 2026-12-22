@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#include "LayerEditor.h"
+#include "FilterMatrixPanel.h"
+#include "PresetManager.h"
 #include "SpectralPad.h"
 #include <complex>
 
@@ -1068,18 +1071,38 @@ ChoiceDrop::ChoiceDrop (juce::RangedAudioParameter& p, juce::StringArray names, 
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
+void ChoiceDrop::extend (juce::RangedAudioParameter& p, std::function<void()> onExtended)
+{
+    baseCount = items.size() - (p.getNumSteps() - 1);
+    onExtension = std::move (onExtended);
+    extension = std::make_unique<juce::ParameterAttachment> (p, [this] (float value) { extra = juce::roundToInt (value); repaint(); });
+    extension->sendInitialUpdate();
+}
+
+void ChoiceDrop::choose (int choice)
+{
+    if (extension && choice >= baseCount)
+    {
+        extension->setValueAsCompleteGesture ((float) (choice - baseCount + 1));
+        onExtension();
+        return;
+    }
+    attach.setValueAsCompleteGesture ((float) choice);
+    if (extension) { extension->setValueAsCompleteGesture (0); onExtension(); }
+}
+
 void ChoiceDrop::paint (Graphics& g)
 {
-    paintDropBox (g, getLocalBounds().toFloat(), ui::translate (items[juce::jlimit (0, items.size() - 1, index)]), index > 0, colour);
+    paintDropBox (g, getLocalBounds().toFloat(), ui::translate (items[juce::jlimit (0, items.size() - 1, current())]), current() > 0, colour);
 }
 
 void ChoiceDrop::mouseDown (const juce::MouseEvent&)
 {
     juce::PopupMenu menu;
     for (int i : order)
-        menu.addItem (i + 1, ui::translate (items[i]), true, i == index);
+        menu.addItem (i + 1, ui::translate (items[i]), true, i == current());
     styleDropMenu (menuLook, colour);       // colours of the theme of now
-    openDropMenu (*this, menuLook, std::move (menu), [this] (int id) { attach.setValueAsCompleteGesture ((float) (id - 1)); });
+    openDropMenu (*this, menuLook, std::move (menu), [this] (int id) { choose (id - 1); });
 }
 
 void ChoiceDrop::setOrder (std::vector<int> valuesInMenuOrder)
@@ -1109,10 +1132,9 @@ void ChoiceDrop::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheel
         return;
 
     // The wheel walks through the entries as the menu shows them
-    const int place = (int) (std::find (order.begin(), order.end(), index) - order.begin());
+    const int place = (int) (std::find (order.begin(), order.end(), current()) - order.begin());
     const int next = order[(size_t) juce::jlimit (0, (int) order.size() - 1, place + (wheel.deltaY < 0.0f ? 1 : -1))];
-    if (next != index)
-        attach.setValueAsCompleteGesture ((float) next);
+    if (next != current()) choose (next);
 }
 
 //==============================================================================
@@ -1467,21 +1489,14 @@ float ResponseView::dbToY (double db) const
     return juce::jlimit (p.getY() + 4.0f, p.getBottom(), p.getY() + p.getHeight() * (float) ((24.0 - db) / 72.0));
 }
 
-// Small signal frequency response of the ladder at the selected tap, with feedback and bass compensation
+// Small-signal curve of the active cell. Use the same input compensation as the audio path.
 double ResponseView::responseDb (double hz) const
 {
-    // the greatest feedback depends on saturation: linearly, the peak remains flatter (see LadderFilter::maxFeedback)
-    const double k    = juce::jmin (3.9, LadderFilter::maxFeedback ((double) saturation) * (double) resonance);
-    const double comp = (double) proc.apvts.getRawParameterValue ("bassComp")->load();
-    const int    taps = 1 + (int) proc.apvts.getRawParameterValue ("slope")->load();
-
-    const std::complex<double> G = 1.0 / std::complex<double> (1.0, hz / (double) cutoff);
-    const auto G2 = G * G, G4 = G2 * G2;
-    std::complex<double> Gn = G;
-    for (int i = 1; i < taps; ++i)
-        Gn *= G;
-
-    const double mag = std::abs ((1.0 + comp * k) * Gn / (1.0 + k * G4));
+    const auto displayCell = proc.currentFilter();
+    const double displayRate = (proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0) * (1 << FilterlaborProcessor::oversamplingStages);
+    const double displayRes = fmodel::curveResonance (displayCell, resonance, saturation);
+    const double displayGain = fmodel::inputGain (displayCell, displayRes, saturation, proc.apvts.getRawParameterValue ("bassComp")->load());
+    const double mag = displayGain * fmodel::magnitude (displayCell, hz, cutoff, displayRes, saturation, displayRate);
     return 20.0 * std::log10 (juce::jmax (1.0e-6, mag));
 }
 
@@ -1588,9 +1603,6 @@ void ResponseView::paint (Graphics& g)
     g.setColour (ui::text);
     g.setFont (ui::font (17.0f, true));
     g.drawText (showSpectrum ? ui::translate ("Frequenzgang") : ui::translate ("Filter A · Frequenzgang"), head, Justification::centredLeft, false);
-    g.setColour (ui::muted);
-    g.setFont (ui::font (13.0f));
-    g.drawText (ui::translate ("Gipfel ziehen · horizontal Cutoff, vertikal Resonanz"), head, Justification::centredRight, false);
 
     displayBackground (g, p);
     g.saveState();
@@ -1802,7 +1814,7 @@ void EnvelopeView::paint (Graphics& g)
 //==============================================================================
 CircuitView::CircuitView (FilterlaborProcessor& p)
     : proc (p),
-      slopeAttach (parameter (p, "slope"), [this] (float v) { slope = juce::roundToInt (v); repaint(); })
+      slopeAttach (parameter (p, "slope"), [this] (float) { repaint(); })
 {
     slopeAttach.sendInitialUpdate();
 }
@@ -1828,7 +1840,9 @@ CircuitView::Layout CircuitView::layout() const
 
 bool CircuitView::updateMeters()
 {
-    bool changed = false;
+    const auto cell = proc.currentFilter();
+    bool changed = cell.model != shownCell.model || cell.type != shownCell.type || cell.slope != shownCell.slope;
+    shownCell = cell;
     for (size_t i = 0; i < 4; ++i)
     {
         const float target = proc.stageSat[i].load (std::memory_order_relaxed);
@@ -1875,6 +1889,47 @@ void CircuitView::paint (Graphics& g)
     auto head = getLocalBounds().toFloat().withHeight (26.0f);
     g.setColour (ui::text);
     g.setFont (ui::font (17.0f, true));
+    const auto cell = proc.currentFilter();
+    if (cell.type != fmodel::lowPass || cell.model >= fmodel::stateVariable)
+    {
+        // Only a cascade low pass is a simple tap. Show actual response choices for other cells.
+        g.drawText (fmodel::modelName (cell.model), head, Justification::centredLeft);
+        g.setColour (ui::muted);
+        g.setFont (ui::font (13));
+        g.drawText (ui::translate ("Resonanz") + "  " + ui::format (res, "%"), head, Justification::centredRight);
+        auto draw = [&] (Rectangle<float> r, const String& title, const String& value, bool selected)
+        {
+            raised (g, r, 17, 5);
+            if (selected)
+            {
+                g.setColour (ui::amber);
+                g.drawRoundedRectangle (r, 17, 1.75f);
+            }
+            g.setColour (selected ? ui::orangeText : ui::text);
+            g.setFont (ui::font (14, true));
+            g.drawText (title, r.withTrimmedBottom (19), Justification::centred);
+            g.setColour (ui::muted);
+            g.setFont (ui::font (12.5f));
+            g.drawText (value, r.withTrimmedTop (22), Justification::centred);
+        };
+        draw (l.in, "IN", proc.isEffect() ? (inShownDb > -80 ? String (inShownDb) + " dB" : ui::translate ("still")) : String(), false);
+        draw (l.drive, "Drive", ui::format (drive, "dB"), false);
+        draw (l.out, "OUT", "", false);
+        for (int i = 0; i < 4; ++i)
+        {
+            if (! fmodel::has (cell.model, cell.type, i)) continue;
+            const auto r = l.stage[(size_t) i];
+            draw (r, fmodel::displayResponse ({ cell.model, cell.type, i }),
+                  fmodel::phaseRow (cell.model) ? layerui::local ("Stufen", "Stages") : layerui::local ("dB / Okt.", "dB / oct"),
+                  i == cell.slope);
+        }
+        if (fmodel::usesSaturation (cell.model))
+        {
+            auto bar = l.stage[0].getUnion (l.stage[3]).translated (0, 99).withHeight (8);
+            meter (g, bar, *std::max_element (glow.begin(), glow.end()));
+        }
+        return;
+    }
     g.drawText (ui::translate ("Schaltung"), head, Justification::centredLeft, false);
     g.setColour (ui::muted);
     g.setFont (ui::font (13.0f));
@@ -1930,7 +1985,7 @@ void CircuitView::paint (Graphics& g)
     {
         const auto r = l.stage[(size_t) i];
         const float sat = juce::jlimit (0.0f, 1.0f, glow[(size_t) i]);
-        const bool tap = i == slope;
+        const bool tap = i == cell.slope;
         raised (g, r, 17, 5);
         if (tap)
         {
@@ -1956,8 +2011,9 @@ void CircuitView::paint (Graphics& g)
 void CircuitView::mouseDown (const juce::MouseEvent& e)
 {
     const auto l = layout();
+    const auto cell = proc.currentFilter();
     for (int i = 0; i < 4; ++i)
-        if (l.stage[(size_t) i].contains (e.position))
+        if (fmodel::has (cell.model, cell.type, i) && l.stage[(size_t) i].contains (e.position))
             slopeAttach.setValueAsCompleteGesture ((float) i);
 }
 
@@ -1969,32 +2025,94 @@ DroneLanes::DroneLanes (FilterlaborProcessor& p) : proc (p)
         addAndMakeVisible (levels.add (new ParamBar (parameter (p, id), {}, "%", 0)));
 
     static const char* sourceIds[] = { "droneSrc1", "droneSrc2", "droneSrc3", "droneSrc4", "droneSrc5" };
-    const juce::StringArray sourceNames { "Klassisch", "Schwarm", ui::U ("Obertöne"), "Atem", "Chor", "Klangschale" };
-    for (auto* id : sourceIds)
-        addAndMakeVisible (sources.add (new ChoiceDrop (parameter (p, id), sourceNames, ui::cyan)));
+    const juce::StringArray sourceNames { "Klassisch", "Schwarm", ui::U ("Obertöne"), "Atem", "Chor", "Klangschale",
+                                          "Granular", "Wavetable", "FM", "Resonator", "Pulsar", "Spectral Freeze" };
+    for (int i = 0; i < 5; ++i)
+    {
+        auto* menu = sources.add (new ChoiceDrop (parameter (p, sourceIds[i]), sourceNames, ui::cyan));
+        menu->extend (*p.apvts.getParameter ("genMode" + String (i + 1)), [this, i] { editLayer (i); });
+        addAndMakeVisible (menu);
+        auto* button = edit.add (new TextKnob ("Edit"));
+        button->onClick = [this, i] { editLayer (i); };
+        addAndMakeVisible (button);
+    }
+    addChildComponent (master.add (new ParamBar (parameter (p, "cutoff"), "Cutoff", "Hz", 76)));
+    addChildComponent (master.add (new ParamBar (parameter (p, "resonance"), "Resonanz", "%", 76)));
+    addChildComponent (master.add (new ParamBar (parameter (p, "droneLevel"), "Drone", "dB", 76)));
+}
+
+DroneLanes::~DroneLanes() = default;
+
+void DroneLanes::refreshLanguage()
+{
+    if (editor) editLayer (editing);
+}
+
+void DroneLanes::editLayer (int i)
+{
+    editing = i;
+    editor = std::make_unique<LayerEditor> (proc, i);
+    addAndMakeVisible (*editor);
+    if (onLayout) onLayout();
+    resized();
+    repaint();
+}
+
+void DroneLanes::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < 5; ++i)
+        if (lane (i).contains (e.getPosition())) { editLayer (i); return; }
 }
 
 Rectangle<int> DroneLanes::lane (int i) const
 {
+    if (expanded()) return { 16, 51 + 106 * i, 274, 94 };
     const int h = getHeight() / 5;
     return { 0, i * h, getWidth(), h - 6 };
 }
 
 void DroneLanes::resized()
 {
-    // per layer two lines: top name, sound and level, including the generator
     for (int i = 0; i < levels.size(); ++i)
     {
         const auto r = lane (i);
-        levels[i]->setBounds (r.withTrimmedLeft (128).withWidth (210).withHeight (28));
-        sources[i]->setBounds (r.withWidth (338).withTrimmedTop (r.getHeight() - 26).reduced (0, 1));
+        edit[i]->setLit (editing == i && expanded());
+        if (expanded())
+        {
+            levels[i]->setBounds (r.getX() + 5, r.getY() + 57, 264, 31);
+            sources[i]->setBounds (r.getX() + 6, r.getY() + 24, 200, 33);
+            edit[i]->setBounds (r.getX() + 210, r.getY() + 24, 58, 33);
+        }
+        else
+        {
+            levels[i]->setBounds (r.withTrimmedLeft (128).withWidth (210).withHeight (28));
+            edit[i]->setBounds (r.getX() + 284, r.getBottom() - 30, 55, 33);
+            sources[i]->setBounds (r.withWidth (280).withTrimmedTop (r.getHeight() - 26).reduced (0, 1));
+        }
     }
+    for (int i = 0; i < master.size(); ++i)
+    {
+        master[i]->setVisible (expanded());
+        master[i]->setBounds (20, 615 + 34 * i, 266, 30);
+    }
+    if (editor) editor->setBounds (getLocalBounds().withTrimmedLeft (320));
 }
 
 void DroneLanes::tick()
 {
-    if (++divider < 4)
-        return;
+    if (editor)
+    {
+        if (! editor->isVisible())
+        {
+            editor.reset();
+            editing = -1;
+            if (onLayout) onLayout();
+            resized();
+        }
+        else if (editor->sourceChanged()) editLayer (editing);
+        else editor->refresh();
+    }
+    if (++divider < 4) return;
     divider = 0;
 
     for (size_t i = 0; i < 5; ++i)
@@ -2013,6 +2131,41 @@ void DroneLanes::paint (Graphics& g)
     const int root = 24 + 12 * (int) proc.apvts.getRawParameterValue ("droneOct")->load()
                         + (int) proc.apvts.getRawParameterValue ("droneRoot")->load();
     const int latest = (head + historySize - 1) % historySize;
+    if (expanded())
+    {
+        g.fillAll (ui::ground);
+        g.setColour (ui::panel);
+        g.fillRoundedRectangle (0, 0, 306, (float) getHeight(), 15);
+        g.setColour (ui::text);
+        g.setFont (ui::font (16, true));
+        g.drawText (ui::translate ("Schichten"), 21, 7, 265, 36, Justification::centredLeft);
+        g.drawText ("Master", 21, 581, 265, 30, Justification::centredLeft);
+        for (int i = 0; i < 5; ++i)
+        {
+            auto r = lane (i).toFloat();
+            const auto ink = i == editing ? ui::tealText : ui::muted;
+            g.setColour (i == editing ? ui::cyan.withAlpha (.11f) : ui::ground.withAlpha (.58f));
+            g.fillRoundedRectangle (r, 9);
+            g.setColour (i == editing ? ui::cyan : ui::line);
+            g.drawRoundedRectangle (r, 9, 1);
+            auto top = r.reduced (10, 3).withHeight (21);
+            g.setFont (ui::mono (12));
+            g.setColour (ink);
+            g.drawText ("0" + String (i + 1), top.removeFromLeft (26), Justification::centredLeft);
+            g.setFont (ui::font (14, true));
+            g.setColour (ui::text);
+            g.drawText (ui::translate (layerui::layers[i]), top.removeFromLeft (98), Justification::centredLeft);
+            g.setColour (ink);
+            g.setFont (ui::mono (12));
+            g.drawText (juce::MidiMessage::getMidiNoteName (root + shown[i], true, true, 4), top.removeFromRight (45), Justification::centredRight);
+            auto rail = top.withSizeKeepingCentre (89, 4);
+            g.setColour (ui::line);
+            g.fillRoundedRectangle (rail, 2);
+            g.setColour (ui::cyan);
+            g.fillRoundedRectangle (rail.withWidth (rail.getWidth() * juce::jlimit (0.0f, 1.0f, history[i][latest])), 2);
+        }
+        return;
+    }
     int lead = -1;
     if (ensemble)
         for (int i = 2; i < 5; ++i)
@@ -2779,8 +2932,8 @@ ChoiceDrop& FilterlaborEditor::drop (const char* id, juce::StringArray names, Co
 
 namespace
 {
-// IDs of the drone preset menus: factory choice + 1, own presets from firstUserId, deleting the selected own preset
-enum { firstUserId = 1000, deleteId = 5000 };
+// IDs of the drone preset menus. Leave room for future factory banks.
+enum { manageId = 900, firstUserId = 1000 };
 
 // Lab presets include Fat, Colour and Reverb mix. Keep output gain, FX input, room settings, drone and EQ unchanged.
 constexpr const char* labNames[] { "Init", "Warmer Bass", "Gläserne Welle", "Puls" };
@@ -2790,6 +2943,7 @@ struct LabSetting
     std::array<float, 3> values;
 };
 constexpr LabSetting labSettings[] {
+    { "filterModel", { 0, 0, 0 } }, { "filterType", { 0, 0, 0 } },
     { "cutoff", { 330, 3700, 560 } }, { "resonance", { 0.42f, 0.56f, 0.78f } },
     { "drive", { 18, 14, 14 } }, { "saturation", { 1, 1, 1 } }, { "slope", { 3, 3, 3 } },
     { "bassComp", { 0.5f, 0.5f, 0.5f } }, { "keyTrack", { 0.5f, 0.5f, 0.5f } },
@@ -2839,23 +2993,17 @@ void FilterlaborEditor::fillPresetMenu (juce::PopupMenu& menu, int choice, const
     const auto factory = FilterlaborProcessor::dronePresetNames();
     const bool factoryChosen = user.isEmpty() && (withDefault || choice > 0);
 
-    juce::PopupMenu generators;
-    if (withDefault)
-    {
-        generators.addItem (1, ui::translate (factory[0]), true, factoryChosen && choice == 0);
-        generators.addSeparator();
-    }
     menu.addSectionHeader (ui::translate ("Werkspresets"));
     for (const auto& group : dronePresets::groups)
     {
         juce::PopupMenu inner;
         for (int i = group.first; i <= group.last && i < factory.size(); ++i)
             inner.addItem (i + 1, ui::translate (factory[i]), true, factoryChosen && choice == i);
-        auto& parent = group.first == dronePresets::ambientFirst ? menu : generators;
-        parent.addSubMenu (ui::translate (group.name), inner, true, nullptr, factoryChosen && choice >= group.first && choice <= group.last);
+        menu.addSubMenu (ui::translate (group.name), inner, true, nullptr, factoryChosen && choice >= group.first && choice <= group.last);
     }
 
-    menu.addSubMenu ("Sound Generators", generators, true, nullptr, factoryChosen && choice < dronePresets::ambientFirst);
+    if (withDefault)
+        menu.addItem (1, ui::translate (factory[0]), true, factoryChosen && choice == 0);
     menu.addSectionHeader (ui::translate ("Eigene Presets"));
     users = FilterlaborProcessor::userDronePresetNames();
     for (int i = 0; i < users.size(); ++i)
@@ -2937,29 +3085,35 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     addAndMakeVisible (presetSave);
     addChildComponent (presetName);
 
-    // Menu of presets: basic setting, factory presets, own presets, deleting
+    addAndMakeVisible (presetUp);
+    addAndMakeVisible (presetDown);
+    addAndMakeVisible (presetManage);
+    presetUp.onClick = [this] { stepPreset (-1); };
+    presetDown.onClick = [this] { stepPreset (1); };
+    presetManage.onClick = [this] { openPresetManager(); };
+    manager = std::make_unique<PresetManager> (proc);
+    addChildComponent (*manager);
+    manager->setBounds (0, 0, designW, designH);
+    manager->setAlwaysOnTop (true);
+    manager->load = [this] (int id, const String& user) { loadPreset (id, user); };
+    manager->saveAs = [this] { beginPresetNaming (true); };
+    manager->changed = [this]
+    {
+        updatePresetState();
+        if (! manager->isVisible() && isShowing()) grabKeyboardFocus();
+    };
     presets.onBuildMenu = [this] (juce::PopupMenu& menu)
     {
-        const auto current = proc.userDronePreset();
-        fillPresetMenu (menu, proc.dronePresetChoice(), current, true, menuUserPresets);
-
-        menuDeleteName = current;
-        if (current.isNotEmpty())
-        {
-            menu.addSeparator();
-            menu.addItem (deleteId, ui::translate ("Löschen (in den Papierkorb): ") + current);
-        }
+        menu.addItem (manageId, layerui::local ("Presets verwalten …", "Manage presets …"));
+        menu.addSeparator();
+        fillPresetMenu (menu, proc.dronePresetChoice(), proc.userDronePreset(), true, menuUserPresets);
     };
     presets.onChoose = [this] (int id)
     {
-        // a preset turns the drone on right away, the default setting leaves the switch as it is
-        if (id == deleteId)
-            proc.deleteUserDronePreset (menuDeleteName);        // The name that was in the menu
-        else if (id >= firstUserId)
-            proc.applyUserDronePreset (menuUserPresets[id - firstUserId], true);
-        else
-            proc.applyDronePreset (id - 1, id > 1);
-        updatePresetState();
+        if (id == manageId) openPresetManager();
+        else if (id >= firstUserId && id - firstUserId < menuUserPresets.size())
+            loadPreset (0, menuUserPresets[id - firstUserId]);
+        else if (id > 0 && id <= dronePresets::count + 1) loadPreset (id - 1, {});
     };
     presetReset.onClick = [this]
     {
@@ -2973,8 +3127,12 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     {
         if (namingPreset)
             endPresetNaming (true);
-        else
-            beginPresetNaming();
+        else if (proc.userDronePreset().isNotEmpty() && proc.dronePresetChanged())
+        {
+            if (proc.saveUserDronePreset (proc.userDronePreset())) updatePresetState();
+            else beginPresetNaming();
+        }
+        else beginPresetNaming (true);
     };
 
     presetName.setMultiLine (false);
@@ -2993,6 +3151,19 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     addAndMakeVisible (response);
     addAndMakeVisible (circuit);
     addAndMakeVisible (lanes);
+    addAndMakeVisible (filterButton);
+    filterButton.setTooltip (ui::U ("Filtermatrix und XY-Pads öffnen"));
+    matrix = std::make_unique<FilterMatrixPanel> (proc);
+    addChildComponent (*matrix);
+    matrix->setBounds (0, 0, designW, designH);
+    matrix->setAlwaysOnTop (true);
+    filterButton.onClick = [this]
+    {
+        matrix->refresh();
+        matrix->setVisible (true);
+        matrix->toFront (isShowing());
+    };
+    lanes.onLayout = [this] { layout(); canvas.repaint(); };
     addAndMakeVisible (reverbView);
     addAndMakeVisible (hallPresets);
     addAndMakeVisible (eqPresets);
@@ -3195,7 +3366,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         updateChangePage();
     };
 
-    droneOnly = { &lanes, droneLift, droneSmooth, droneAir, droneAirLines, droneThin, droneDetune, droneFade, &presets, &presetReset, &presetSave, &midiLoad, droneRoot, droneOct, droneMood, droneWave, droneFugue, droneFugueMode, droneFugueCycle,
+    droneOnly = { &lanes, droneLift, droneSmooth, droneAir, droneAirLines, droneThin, droneDetune, droneFade, &presets, &presetUp, &presetDown, &presetManage, &presetReset, &presetSave, &midiLoad, droneRoot, droneOct, droneMood, droneWave, droneFugue, droneFugueMode, droneFugueCycle,
                   droneMove, droneTempo, droneBeat, droneDrift, droneFilterMove, droneWidth, droneNoise, droneNoiseColor, droneLevel,
                   droneBinaural, droneBinauralLevel, droneEnsemble, droneDensity, droneChange, droneHold, &dronePages, &sampleLink,
                   &evolveTarget, &evolveMinutes, &evolveStart, &mutateLocks, &mutateAmount, &mutateRun, &mutateUndo };
@@ -3420,6 +3591,18 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
         proc.setPadSource ({});
         updateSurfaceState();
     };
+    browser.onGranular = [this] (int i, juce::File file)
+    {
+        proc.foundLibrary.preview.stop();
+        proc.materials.load ((size_t) i, file);
+        auto& mode = *proc.apvts.getParameter ("genMode" + String (i + 1));
+        mode.beginChangeGesture();
+        mode.setValueNotifyingHost (mode.convertTo0to1 (1));
+        mode.endChangeGesture();
+        tabs.select (1);
+        showTab (1);
+        lanes.editLayer (i);
+    };
     browser.onSurface = [this] (juce::File file)
     {
         proc.foundLibrary.preview.stop();
@@ -3512,7 +3695,7 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     gain     = &bar ("gain", "Gain", "dB");
     for (auto* b : { cutoffDial, resDial, fA, fD, fS, fR, aA, aD, aS, aR, fat, fatColor, revMix })
         b->useDial();
-    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+    solver->setVisible (tab == 0 && fmodel::usesSaturation (proc.currentFilter().model) && saturation->currentValue() > 0.0f);
     for (auto* b : { fA, fD, fS, fR })
         b->onValueChange = [this] { filterEnvelope.repaint(); };
     for (auto* b : { aA, aD, aS, aR })
@@ -3548,13 +3731,14 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
     tabs.onChange = [this] (int t)
     {
         showTab (t);
-        if (t == 0 && getPeer() != nullptr) grabKeyboardFocus();
+        if (t <= 1 && getPeer() != nullptr) grabKeyboardFocus();
     };
 
     juce::Component::addAndMakeVisible (canvas);
     canvas.setBounds (0, 0, designW, designH);
     refreshTheme();
     refreshLanguage();
+    refreshFilter();
     showTab (tab);
 
     // Retractable at the bottom right corner and through the host, with fixed aspect ratio.
@@ -3590,7 +3774,13 @@ void FilterlaborEditor::stopPreview()
 
 bool FilterlaborEditor::keyPressed (const juce::KeyPress& key)
 {
-    if (ambientActive) return false;
+    if (ambientActive || manager->isVisible() || matrix->isVisible()) return false;
+    if (tab == 1 && ! namingPreset && (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey))
+    {
+        if (dynamic_cast<juce::TextEditor*> (Component::getCurrentlyFocusedComponent())) return false;
+        stepPreset (key == juce::KeyPress::upKey ? -1 : 1);
+        return true;
+    }
     if (namingPreset || key.getModifiers().isAnyModifierKeyDown()) return false;
     if (key == juce::KeyPress::escapeKey && (noteKey || noteTicks))
     {
@@ -3628,7 +3818,7 @@ void FilterlaborEditor::showTab (int newTab)
     if (newTab != 3) proc.foundLibrary.preview.stop();
     stopPreview();
     tab = newTab;
-    setWantsKeyboardFocus (tab == 0);
+    setWantsKeyboardFocus (tab <= 1);
     if (tab == 0) updateLabPreset();
     if (tab == 1) updatePresetState();
     if (tab == 2) updateHallPreset();
@@ -3663,8 +3853,12 @@ void FilterlaborEditor::refreshLanguage()
     const bool english = displayedLanguage == ui::Language::english;
     languageButton.setLabel (english ? "EN" : "DE");
     languageButton.setTooltip (english ? "Language: English / Deutsch" : "Sprache: Deutsch / English");
+    presetUp.setTooltip (layerui::local ("Vorheriges Preset ↑", "Previous preset ↑"));
+    presetDown.setTooltip (layerui::local ("Nächstes Preset ↓", "Next preset ↓"));
+    presetManage.setTooltip (layerui::local ("Presets verwalten", "Manage presets"));
     presetName.setTextToShowWhenEmpty (ui::translate ("Name des Presets"), ui::muted);
     browser.refreshLanguage();
+    if (lanes.expanded()) lanes.refreshLanguage();
     if (tab == 0) updateLabPreset();
     if (tab == 1) updatePresetState();
     if (tab == 2) updateHallPreset();
@@ -3689,6 +3883,17 @@ void FilterlaborEditor::refreshTheme()
     repaint();
 }
 
+void FilterlaborEditor::refreshFilter()
+{
+    const auto c = proc.currentFilter();
+    filterButton.setLabel (String (fmodel::modelName (c.model)) + ui::U (" · ") + fmodel::displayResponse (c) + ui::U ("  ▾"));
+    if (matrix->isVisible()) matrix->refresh();
+    bassComp->setEnabled (fmodel::usesBassCompensation (c.model, c.type));
+    saturation->setEnabled (fmodel::usesSaturation (c.model));
+    bassComp->setAlpha (bassComp->isEnabled() ? 1.f : .45f);
+    saturation->setAlpha (saturation->isEnabled() ? 1.f : .45f);
+}
+
 void FilterlaborEditor::timerCallback()
 {
     if (displayedDark != ui::darkTheme()) refreshTheme();
@@ -3701,10 +3906,11 @@ void FilterlaborEditor::timerCallback()
     const bool running = parameter (proc, "droneOn").getValue() > 0.5f;
     playDrone.setLit (running);
     playDrone.setLabel (running ? ui::U ("■  Drone") : ui::U ("▶  Drone"));
-    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+    solver->setVisible (tab == 0 && fmodel::usesSaturation (proc.currentFilter().model) && saturation->currentValue() > 0.0f);
     fatColor->setAlpha (fat->currentValue() > 0.0f ? 1.0f : 0.54f);
 
     spectrum.update (proc);
+    refreshFilter();
     response.repaint();
 
     if (tab == 5) smoothView.repaint();
@@ -3778,7 +3984,8 @@ void FilterlaborEditor::timerCallback()
             for (int i = 1; i <= 5 && ! usesWave; ++i)
             {
                 const auto n = String (i);
-                usesWave = proc.apvts.getRawParameterValue ("droneSrc" + n)->load() <= (float) drone::swarm
+                usesWave = proc.apvts.getRawParameterValue ("genMode" + n)->load() == 0
+                           && proc.apvts.getRawParameterValue ("droneSrc" + n)->load() <= (float) drone::swarm
                            && proc.apvts.getRawParameterValue ("droneL" + n)->load() > 0;
             }
             droneWave->setAlpha (usesWave ? 1.0f : 0.54f);
@@ -4173,28 +4380,91 @@ void FilterlaborEditor::updateBinauralState()
     }
 }
 
+void FilterlaborEditor::openPresetManager()
+{
+    if (ambientActive) setAmbient (false);
+    if (tab != 1) { tabs.select (1); showTab (1); }
+    endPresetNaming (false);
+    manager->open();
+}
+
+void FilterlaborEditor::stepPreset (int delta)
+{
+    if (namingPreset || manager->isVisible()) return;
+    const auto users = proc.userDronePresetNames();
+    const auto name = proc.userDronePreset();
+    const int total = nocturne::count + users.size();
+    int index = proc.dronePresetChoice() - dronePresets::first;
+    if (name.isNotEmpty() && users.contains (name)) index = nocturne::count + users.indexOf (name);
+    if (index < 0) index = delta > 0 ? -1 : 0;
+    index = (index + delta + total) % total;
+    if (index < nocturne::count) loadPreset (dronePresets::first + index, {});
+    else loadPreset (0, users[index - nocturne::count]);
+}
+
+void FilterlaborEditor::loadPreset (int choice, const String& name)
+{
+    auto apply = [self = Component::SafePointer<FilterlaborEditor> (this), choice, name] (int result)
+    {
+        if (! self || result != 1) return;
+        if (name.isEmpty()) self->proc.applyDronePreset (choice, choice > 0);
+        else if (! self->proc.applyUserDronePreset (name, true))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Filterlabor",
+                layerui::local ("Preset konnte nicht geladen werden.", "Could not load preset."), "OK", self.getComponent());
+            return;
+        }
+        self->manager->setVisible (false);
+        self->updatePresetState();
+        if (! self->ambientActive && self->isShowing()) self->grabKeyboardFocus();
+    };
+    if (! proc.dronePresetChanged()) { apply (1); return; }
+    using layerui::local;
+    presetDialog = juce::AlertWindow::showScopedAsync (juce::MessageBoxOptions().withAssociatedComponent (ambientActive ? static_cast<Component*> (ambient.get()) : this)
+        .withTitle (local ("Preset wechseln?", "Switch presets?"))
+        .withMessage (local ("Ungespeicherte Änderungen gehen verloren.", "Unsaved changes will be lost."))
+        .withButton (local ("Abbrechen", "Cancel"), 0).withButton (local ("Verwerfen", "Discard"), 1), apply);
+}
+
 void FilterlaborEditor::updatePresetState()
 {
     // Star = adjusted since loading
     const auto userName = proc.userDronePreset();
-    presets.show ((userName.isEmpty() ? ui::translate (proc.dronePresetName()) : userName) + (proc.dronePresetChanged() ? " *" : ""),
+    const bool dirty = proc.dronePresetChanged();
+    presetSave.setLit (dirty && ! namingPreset);
+    if (! namingPreset)
+        presetSave.setLabel (! dirty || userName.isEmpty() ? layerui::local ("Speichern …", "Save as …") : layerui::local ("Speichern", "Save"));
+    presets.show ((userName.isEmpty() ? ui::translate (proc.dronePresetName()) : userName) + (dirty ? " *" : ""),
                   proc.userDronePreset().isNotEmpty() || proc.dronePresetChoice() > 0);
 }
 
 /** "Save": instead of selecting, a field appears for the name Enter or OK backup, Esc or abandon. */
-void FilterlaborEditor::beginPresetNaming()
+void FilterlaborEditor::beginPresetNaming (bool copy)
 {
     namingPreset = true;
     presetName.setColour (juce::TextEditor::outlineColourId, ui::cyan);
     presetName.setColour (juce::TextEditor::focusedOutlineColourId, ui::cyan);
     const auto current = proc.userDronePreset();
-    presetName.setText (current.isNotEmpty() ? current : ui::translate ("Mein Drone"), false);
+    auto suggestion = current.isNotEmpty() ? current : ui::translate (proc.dronePresetName());
+    if (copy && (current.isNotEmpty() || proc.dronePresetChoice() > 0))
+        suggestion = suggestion.substring (0, 39) + layerui::local (" Kopie", " Copy");
+    else if (current.isEmpty()) suggestion = ui::translate ("Mein Drone");
+    const auto users = proc.userDronePresetNames();
+    const auto base = suggestion;
+    if (copy)
+        for (int i = 2; users.contains (suggestion, true); ++i) suggestion = base.substring (0, 42) + " " + String (i);
+    presetName.setText (suggestion, false);
+    presetUp.setVisible (false);
+    presetDown.setVisible (false);
+    presetManage.setVisible (false);
+    presetSave.setLit (false);
     presets.setVisible (false);
     presetName.setVisible (true);
-    presetName.grabKeyboardFocus();
+    if (isShowing()) presetName.grabKeyboardFocus();
     presetName.selectAll();
     presetSave.setLabel ("OK");
     presetReset.setLabel (ui::translate ("Abbruch"));
+    if (lanes.expanded()) layout();
 }
 
 void FilterlaborEditor::endPresetNaming (bool save)
@@ -4206,10 +4476,11 @@ void FilterlaborEditor::endPresetNaming (bool save)
     if (save)
     {
         // Keep user preset names distinct from factory presets.
-        auto name = FilterlaborProcessor::legalDronePresetName (presetName.getText());
-        if (FilterlaborProcessor::dronePresetNames().contains (name))
+        auto name = presetName.getText().trim();
+        if (FilterlaborProcessor::dronePresetNames().contains (name, true))
             name << ui::translate (" (eigen)");
-        if (! proc.saveUserDronePreset (name))
+        if (name != FilterlaborProcessor::legalDronePresetName (name) || proc.userDronePresetNames().contains (name, true)
+            || ! proc.saveUserDronePreset (name))
         {
             // empty name or file could not be written: field remains open, red border
             namingPreset = true;
@@ -4222,8 +4493,13 @@ void FilterlaborEditor::endPresetNaming (bool save)
 
     presetName.setVisible (false);
     presets.setVisible (tab == 1);
+    presetUp.setVisible (tab == 1);
+    presetDown.setVisible (tab == 1);
+    presetManage.setVisible (tab == 1);
     presetSave.setLabel ("Speichern");
     presetReset.setLabel ("Reset");
+    if (lanes.expanded()) layout();
+    if (tab == 1 && isShowing()) grabKeyboardFocus();
     updatePresetState();
 }
 
@@ -4286,7 +4562,10 @@ void FilterlaborEditor::layout()
     playNote.setBounds (578, 20, 58, 38);
     ambientButton.setBounds (638, 20, 70, 38);
     const Rectangle<int> selection = tab == 0 ? Rectangle<int> (712, 22, 130, 34) : Rectangle<int> (712, 22, 283, 34);
-    presets.setBounds (selection);
+    presets.setBounds (selection.withWidth (184));
+    presetUp.setBounds (898, 22, 32, 34);
+    presetDown.setBounds (930, 22, 32, 34);
+    presetManage.setBounds (962, 22, 34, 34);
     presetName.setBounds (selection);
     labPresets.setBounds (selection);
     hallPresets.setBounds (selection);
@@ -4299,7 +4578,7 @@ void FilterlaborEditor::layout()
     solver->setBounds (845, 22, 150, 34);
     themeButton.setBounds (998, 20, 36, 38);
     languageButton.setBounds (1036, 20, 38, 38);
-    solver->setVisible (tab == 0 && saturation->currentValue() > 0.0f);
+    solver->setVisible (tab == 0 && fmodel::usesSaturation (proc.currentFilter().model) && saturation->currentValue() > 0.0f);
 
     // In the case of sound sources, the frequency response makes room for the ongoing recordings.
     // In the EQ, its curve is at the top, filter A below it.
@@ -4307,6 +4586,7 @@ void FilterlaborEditor::layout()
     const int responseH = tab == 4 ? 244 : tab == 1 ? 270 : 300;
     response.showSpectrum = tab != 4;
     response.setVisible (tab != 3 && tab != 5);
+    filterButton.setVisible (response.isVisible());
     cutoffDial->setVisible (tab != 3 && tab != 5);
     resDial->setVisible (tab != 3 && tab != 5);
     if (tab != 3 && tab != 5)
@@ -4316,6 +4596,7 @@ void FilterlaborEditor::layout()
         cutoffDial->setBounds (knobs.removeFromTop (knobs.getHeight() / 2).reduced (0, 2));
         resDial->setBounds (knobs.reduced (0, 2));
         response.setBounds (display.withTrimmedRight (12));
+        filterButton.setBounds (response.getRight() - 230, response.getY() - 5, 230, 35);
     }
 
     const int fatH = 164;
@@ -4357,7 +4638,7 @@ void FilterlaborEditor::layout()
         };
 
         const int labRow = inputOn != nullptr ? 23 : 25;
-        auto f = stack ("Filter A · Transistor-Ladder", (inputOn != nullptr ? 6 : 5) * labRow);
+        auto f = stack ("Filter A", (inputOn != nullptr ? 6 : 5) * labRow);
         if (inputOn != nullptr)
         {
             // Effect mount: the input running through the filter
@@ -4560,11 +4841,28 @@ void FilterlaborEditor::layout()
             row.removeFromLeft (18);
             droneChange->setBounds (row);
         }
-        lanes.setBounds (content.withTrimmedTop (5).withTrimmedBottom (8));
+        if (lanes.expanded())
+        {
+            lanes.setBounds (leftX, top, designW - 2 * leftX, bottom - top);
+            lanes.toFront (false);
+            filterButton.setBounds (leftX + 88, top + 579, 202, 35);
+            filterButton.toFront (false);
+        }
+        else lanes.setBounds (content.withTrimmedTop (5).withTrimmedBottom (8));
 
         const auto dronePanel = addPanel ({ rightX, top, rightW, bottom - fatH - gap - top }, "Drone-Generator");
         presetReset.setBounds (dronePanel.getRight() - pad - 154, dronePanel.getY() + 2, 68, 34);
         presetSave.setBounds (dronePanel.getRight() - pad - 84, dronePanel.getY() + 2, 84, 34);
+        if (lanes.expanded())
+        {
+            presetSave.setBounds (leftX + 198, top + 8, 92, 34);
+            presetSave.toFront (false);
+            if (namingPreset)
+            {
+                presetReset.setBounds (leftX + 112, top + 8, 84, 34);
+                presetReset.toFront (false);
+            }
+        }
         auto d = dronePanel.reduced (pad, 0).withTrimmedTop (titleH);
 
         // Labelling, including the control
@@ -5001,6 +5299,15 @@ void FilterlaborEditor::setAmbient (bool on)
         ambient->toggleDrone = playDrone.onClick;
         ambient->makeMenu = presets.onBuildMenu;
         ambient->choosePreset = presets.onChoose;
+        ambient->stepPreset = [this] (int d) { stepPreset (d); };
+        ambient->savePreset = [this]
+        {
+            if (! proc.dronePresetChanged()) return;
+            if (proc.userDronePreset().isNotEmpty() && proc.saveUserDronePreset (proc.userDronePreset())) return;
+            setAmbient (false);
+            if (tab != 1) { tabs.select (1); showTab (1); }
+            beginPresetNaming (true);
+        };
     }
     ambientActive = on;
     proc.apvts.state.setProperty ("ambientView", on, nullptr);
@@ -5022,7 +5329,7 @@ void FilterlaborEditor::setAmbient (bool on)
         ambient->setVisible (false);
         canvas.setVisible (true);
         showTab (tab);
-        if (tab == 0 && isShowing()) grabKeyboardFocus();
+        if (tab <= 1 && isShowing()) grabKeyboardFocus();
     }
 }
 

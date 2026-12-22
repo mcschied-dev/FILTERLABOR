@@ -1057,7 +1057,7 @@ void soundSurface()
         Rig b (256);
         b.set ("morphOn", 1.0f); b.set ("morphLevel", 7.0f); b.set ("morphTonal", 12.0f); b.set ("morphStretch", 40.0f); b.set ("morphWidth", 80.0f);
         b.proc.setStateInformation (old.getData(), (int) old.getSize());
-        check (removed == 5 && a.proc.getParameters().size() == 154 && b.get ("morphOn") == 0.0f && std::abs (b.get ("morphLevel") + 6.0f) < 1.0e-4f
+        check (removed == 5 && a.proc.getParameters().size() == 931 && b.get ("morphOn") == 0.0f && std::abs (b.get ("morphLevel") + 6.0f) < 1.0e-4f
                    && std::abs (b.get ("morphTonal") - 70.0f) < 1.0e-4f && std::abs (b.get ("morphStretch") - 8.0f) < 1.0e-3f
                    && std::abs (b.get ("morphWidth") - 25.0f) < 1.0e-4f && b.proc.padSource.state() == PadSource::State::empty,
                juce::String (a.proc.getParameters().size()) + " Parameter, ein Zustand ohne die fuenf der Klangflaeche laedt sie in der Grundstellung (Aus, -6 dB, 70 %, 8x, 25 ct)");
@@ -1478,9 +1478,507 @@ void soundSurface()
 }
 }
 
+// Stress every valid filter on each generator. Measure after each 60 ms crossfade has finished.
+static void allGeneratorFilters()
+{
+    auto engine = std::make_unique<DroneEngine>();
+    constexpr int size = 1024;
+    int hits = 0;
+    for (int source = 0; source < drone::numSources; ++source)
+    {
+        engine->prepare (192000);
+        DroneParams p;
+        p.on = true;
+        p.layer = { 0, 0, .7f, 0, 0 };
+        p.source[2] = source;
+        p.noise = 0;
+        auto& g = p.generators[2];
+        g.paired = true;
+        g.stereo = { .36f, .81f, .46f, .16f, .74f, .26f, .28f, 1 };
+        if (source == drone::wavetable) g.choice = 42;
+        if (source == drone::fm) g.choice = 2;
+        for (int model = 0; model < fmodel::numModels; ++model)
+            for (int type = 0; type < fmodel::numTypes; ++type)
+                for (int slope = 0; slope < 4; ++slope)
+                {
+                    if (! fmodel::has (model, type, slope)) continue;
+                    p.model = model;
+                    p.type = type;
+                    p.slope = slope;
+                    double energy = 0;
+                    bool finite = true;
+                    for (int block = 0; block < 24; ++block)
+                    {
+                        float left[size] {}, right[size] {};
+                        engine->process (left, right, size, p);
+                        for (int j = 0; j < size; ++j)
+                        {
+                            const double power = left[j] * left[j] + right[j] * right[j];
+                            finite &= std::isfinite (power);
+                            if (block >= 12) energy += power;
+                        }
+                    }
+                    if (finite && energy > 0) ++hits;
+                    else check (false, juce::String (layerui::english[source]) + " " + fmodel::modelName (model)
+                                       + " " + fmodel::displayResponse ({ model, type, slope }));
+                }
+    }
+    check (hits == 696, "12 stereo generators x 58 filter settings");
+}
+
+// FL_WANDER_TEST=1 also measures movement and mono compatibility after the plug-in effects.
+// FL_WANDER_EXPORT=<new directory> exports one stereo float clip at 48 kHz and one XML per preset.
+static void wanderBank()
+{
+    const char* output = std::getenv ("FL_WANDER_EXPORT");
+    juce::TemporaryFile temp;
+    const auto folder = output ? juce::File (juce::String::fromUTF8 (output)) : temp.getFile();
+    if (folder.exists() || folder.createDirectory().failed())
+    {
+        check (false, "Wander export needs a new directory");
+        return;
+    }
+    FilterlaborProcessor::setUserDronePresetFolder (folder);
+    if (std::getenv ("FL_WANDER_TEST")) allGeneratorFilters();
+    int models[fmodel::numModels] {}, sources[drone::numSources] {};
+    bool reels[drone::atlas::first + drone::atlas::count] {};
+    for (int i = 0; i < nocturne::count; ++i)
+    {
+        Rig r (480);
+        const auto& scene = nocturne::bank[i].patch;
+        const int choice = dronePresets::first + i;
+        r.proc.applyDronePreset (choice, true);
+        auto matches = [&]
+        {
+            if (r.get ("filterModel") != scene.cell.model || r.get ("filterType") != scene.cell.type
+                || r.get ("slope") != scene.cell.slope || ! fmodel::has (scene.cell.model, scene.cell.type, scene.cell.slope)
+                || scene.cell.type != (fmodel::phaseRow (scene.cell.model) ? fmodel::poles : fmodel::lowPass)
+                || r.get ("genPair1") || (! r.get ("genPair2") && ! r.get ("genPair3"))
+                || ! r.get ("droneEnsemble") || r.get ("revMix") < .57f
+                || std::abs (r.get ("revDecay") - nocturne::bank[i].room.decay) > .005f
+                || r.proc.dronePresetChanged()) return false;
+            for (int j = 0; j < 5; ++j)
+            {
+                const auto n = juce::String (j + 1);
+                const int mode = (int) r.get (("genMode" + n).toRawUTF8());
+                const int src = mode ? drone::granular + mode - 1 : (int) r.get (("droneSrc" + n).toRawUTF8());
+                const auto& voice = scene.layers[(size_t) j];
+                if (src != voice.source || (bool) r.get (("genPair" + n).toRawUTF8()) != voice.g.paired) return false;
+                if (src == drone::granular && r.get (("genGrain" + n + "_10").toRawUTF8()) != voice.g.choice) return false;
+            }
+            return true;
+        };
+        bool ok = matches();
+        if (i == nocturne::count - 1)
+        {
+            juce::MemoryBlock state;
+            r.proc.getStateInformation (state);
+            r.proc.applyDronePreset (1, false);
+            r.proc.setStateInformation (state.getData(), (int) state.getSize());
+            check (matches() && r.proc.dronePresetChoice() == choice, "Project recalls the last 1.1 preset");
+            auto legacy = r.proc.apvts.copyState().createXml();
+            for (auto id : { "filterModel", "filterType" })
+                legacy->removeChildElement (legacy->getChildByAttribute ("id", id), true);
+            juce::AudioProcessor::copyXmlToBinary (*legacy, state);
+            r.proc.setStateInformation (state.getData(), (int) state.getSize());
+            check (r.get ("filterModel") == 0 && r.get ("filterType") == 0, "Previous projects default to the ladder low pass");
+            r.proc.applyDronePreset (choice, true);
+        }
+        ++models[scene.cell.model];
+        for (auto& v : scene.layers)
+        {
+            ++sources[v.source];
+            if (v.source == drone::granular && juce::isPositiveAndBelow (v.g.choice, drone::atlas::first + drone::atlas::count)) reels[v.g.choice] = true;
+        }
+        const auto name = juce::String (i + 1).paddedLeft ('0', 2) + " " + juce::String::fromUTF8 (scene.name);
+        ok &= r.proc.saveUserDronePreset (name);
+        r.proc.applyDronePreset (1, true);
+        ok &= (int) r.get ("filterModel") == fmodel::ladder && (int) r.get ("filterType") == fmodel::lowPass && ! r.get ("genPair3");
+        ok &= r.proc.applyUserDronePreset (name, true) && matches();
+        check (ok, name + " / factory, filter, stereo, XML recall");
+        if (! output && ! std::getenv ("FL_WANDER_TEST")) continue;
+
+        r.proc.applyDronePreset (choice, true);
+        r.render (10);
+        constexpr int seconds = 30;
+        std::unique_ptr<juce::FileOutputStream> file;
+        if (output) file = folder.getChildFile (juce::String (choice) + ".f32").createOutputStream();
+        double energy = 0, mono = 0, low = 1, high = -1, peak = 0;
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> audio (2, 480);
+        float interleaved[960];
+        for (int window = 0; window < seconds * 4; ++window)
+        {
+            double l2 = 0, r2 = 0;
+            for (int block = 0; block < 25; ++block)
+            {
+                audio.clear();
+                r.proc.processBlock (audio, midi);
+                for (int k = 0; k < 480; ++k)
+                {
+                    const double l = interleaved[2*k] = audio.getSample (0, k);
+                    const double h = interleaved[2*k + 1] = audio.getSample (1, k);
+                    peak = std::max ({ peak, std::abs (l), std::abs (h) });
+                    l2 += l*l;
+                    r2 += h*h;
+                    mono += .25 * (l+h) * (l+h);
+                }
+                if (file) ok &= file->write (interleaved, sizeof (interleaved));
+            }
+            energy += .5 * (l2 + r2);
+            const double balance = (l2 - r2) / (l2 + r2 + 1.e-20);
+            low = std::min (low, balance);
+            high = std::max (high, balance);
+        }
+        const double rms = std::sqrt (energy / (seconds * 48000));
+        const double retention = std::sqrt (mono / energy);
+        check (ok && (! output || file) && std::isfinite (rms) && rms > .002 && peak <= 1.0 && retention > .5 && high - low > .04,
+               name + " / RMS " + juce::String (20 * std::log10 (rms), 2) + " dB, peak " + juce::String (peak, 3)
+               + ", mono " + juce::String (20 * std::log10 (retention), 2) + " dB, L/R span " + juce::String (high - low, 3));
+    }
+    check (*std::min_element (std::begin (sources), std::end (sources)) > 0
+           && *std::min_element (std::begin (models), std::end (models)) > 0
+           && std::all_of (reels + 1, std::end (reels), [] (bool used) { return used; }), "12 generators, eight models, 53 granular materials");
+    FilterlaborProcessor::setUserDronePresetFolder ({});
+    if (! output) folder.deleteRecursively();
+}
+
+static void layerGenerators()
+{
+    using State = LayerMaterials::State;
+    auto ready = [] (Rig& r, size_t i, State state)
+    {
+        return waitUntil ([&] { return r.proc.materials.info (i).state == state; }, 5);
+    };
+    juce::TemporaryFile temp;
+    const auto folder = temp.getFile();
+    folder.createDirectory();
+    FilterlaborProcessor::setUserDronePresetFolder (folder);
+    {
+        LayerMaterials m;
+        m.prepare (48000);
+        std::vector<float> l (13 * 48000), r (l.size());
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            l[i] = 0.6f * (float) std::sin (drone::waves::tau * 330.0 * i / 48000);
+            r[i] = (float) i / l.size();
+        }
+        m.record (l.data(), r.data(), (int) l.size());
+        const bool ok = m.freeze (0, 110) && waitUntil ([&] { return m.info (0).state == State::frozen; }, 5);
+        std::array<drone::GeneratorParams, 5> g {};
+        m.beginBlock (g);
+        const auto* clip = g[0].clip;
+        bool same = ok && clip && clip->samples.size() == 480000;
+        for (size_t i = 0; same && i < clip->samples.size(); ++i)
+            same = std::abs (clip->samples[i].l - l[i + 144000]) < 0.000016f && std::abs (clip->samples[i].r - r[i + 144000]) < 0.000016f;
+        check (same, "Freeze erhaelt beide Kanaele der letzten 480000 Frames in zeitlicher Reihenfolge");
+        check (clip && std::abs (clip->spectra[32][0].hz - 330) < 0.5, "FFT erkennt 330 Hz mit weniger als 0,5 Hz Abweichung");
+        check (clip && clip->octaves[0].size() == 240000 && clip->octaves[2].size() == 60000,
+               "Tiefpassstufen fuer aufwaerts transponierte Koerner");
+    }
+    {
+        // With a centred layer, no noise and no global pan, only the voice pair can create sides.
+        auto engine = std::make_unique<DroneEngine>();
+        DroneParams p;
+        p.on = true;
+        p.width = p.noise = p.filterMoveOct = p.move = p.driftCents = 0;
+        p.layer = { 0, 0, .7f, 0, 0 };
+        p.oversampling = 1;
+        auto& model = p.generators[2];
+        model.stereo = { .4f, .8f, .55f, .32f, .55f, .32f, .33f, 1.f };
+        std::vector<float> l (48000), r (48000);
+        auto side = [&]
+        {
+            std::fill (l.begin(), l.end(), 0.f);
+            std::fill (r.begin(), r.end(), 0.f);
+            engine->process (l.data(), r.data(), (int) l.size(), p);
+            double diff = 0, sum = 0;
+            for (size_t j = 0; j < l.size(); ++j)
+            {
+                diff += std::abs (l[j] - r[j]);
+                sum += std::abs (l[j]) + std::abs (r[j]);
+            }
+            return diff / (1e-10 + sum);
+        };
+        bool all = true;
+        for (int source = 0; source < drone::numSources; ++source)
+        {
+            p.source[2] = source;
+            engine->prepare (48000);
+            model.paired = false;
+            const double off = side();
+            model.paired = true;
+            side();
+            const double on = side();
+            model.paired = false;
+            side();
+            const double reset = side();
+            all &= off < .001 && on > .005 && reset < .001;
+            std::printf ("L/R %-15s aus %.4f, an %.4f, aus %.4f\n", layerui::english[source], off, on, reset);
+        }
+        check (all, "Stereo-Paar erzeugt bei allen Quellen Seitenanteile und kehrt zur Mitte zurueck");
+        p.source[2] = drone::classic;
+        model.paired = true;
+        model.stereo = { 0, 1, .6f, .3f, .6f, .8f, 0, 1 };
+        engine->prepare (48000);
+        side();
+        check (side() > .1, "Gegenphasige Filter- und Pegelbewegung wirkt auch ohne Verstimmung");
+    }
+    Rig a (127);
+    a.render (0.25);
+    check (! a.proc.freezeLayer (2), "Stille vor dem Start wird nicht als Freeze geladen");
+    a.set ("droneOn", 1);
+    a.set ("droneSrc3", 5);
+    a.render (12.4, {}, 971);
+    check (a.proc.freezeLayer (2) && ready (a, 2, State::frozen) && a.proc.materials.info (2).seconds == 10.0,
+           "Freeze nach Ringumlauf erfasst zehn Sekunden");
+    a.set ("genMode3", 1);
+    a.set ("genPosition3", 0.81f);
+    a.set ("genTune3", -7);
+    a.set ("droneNoise", 0);
+    for (auto* id : { "droneL1", "droneL2", "droneL4", "droneL5" }) a.set (id, 0);
+    a.render (3);
+    a.render (2);
+    check (a.finite && a.rms > 0.0001f && a.peak <= 1, "Granular allein aus Freeze " + db (a.rms));
+    const auto wav = folder.getChildFile ("layer.wav");
+    writeWav (wav, 0.6, 330, 0.31f);
+    const auto tableFile = folder.getChildFile ("cycles.wav");
+    writeWav (tableFile, 4096.0 / 48000, 48000.0 / 2048, .64f, 48000);
+    a.proc.materials.load (7, tableFile);
+    check (ready (a, 7, State::file), "Wavetable mit zwei Frames importiert");
+    const auto preview = a.proc.materials.info (7).preview;
+    check (preview && preview->data.cycles.size() == 2 && preview->data.cycles.front()[0] == preview->data.cycles.front()[2048],
+           "Wavetable-Vorschau mit geschlossenen Perioden");
+    a.set ("genMode3", 2);
+    a.set ("genTable3_10", 64);
+    a.set ("genTable3_0", .27f);
+    a.set ("genTable3_4", .36f);
+    a.render (1);
+    check (a.finite && a.rms > .001f, "Wavetable aus Datei " + db (a.rms));
+    a.set ("genMode3", 3);
+    a.set ("genFM3_10", 2);
+    a.set ("genFM3_27", .47f);
+    a.set ("genPair3", 1);
+    a.set ("genStereo3_1", .63f);
+    a.render (1);
+    check (a.finite && a.rms > .001f, "Vier FM-Operatoren " + db (a.rms));
+    check (a.proc.freezeLayer (2, 2, true) && ready (a, 12, State::frozen) && a.proc.materials.info (12).seconds == 2
+           && a.proc.materials.info (2).seconds == 10 && a.proc.materials.info (7).state == State::file,
+           "Granular, Spectral und Wavetable halten ihr eigenes Material in Schicht 3");
+    a.set ("genMode3", 1);
+    a.proc.materials.load (11, wav);
+    a.set ("genMode2", 6);
+    check (ready (a, 11, State::file) && a.proc.materials.info (2).state == State::frozen,
+           "Eigene Aufnahme und Live Freeze sind pro Schicht unabhaengig");
+    juce::MemoryBlock state;
+    a.proc.getStateInformation (state);
+    Rig b (64, 96000);
+    b.proc.setStateInformation (state.getData(), (int) state.getSize());
+    check (ready (b, 11, State::file) && ready (b, 2, State::frozen) && ready (b, 7, State::file) && ready (b, 12, State::frozen)
+           && b.get ("genPair3") == 1 && std::abs (b.get ("genStereo3_1") - .63f) < .001f
+           && b.get ("genTable3_10") == 64 && b.get ("genFM3_10") == 2 && std::abs (b.get ("genFM3_27") - .47f) < .001f && b.get ("genMode3") == 1
+           && std::abs (b.get ("genTune3") + 7) < 0.001f && std::abs (b.get ("genPosition3") - 0.81f) < 0.001f
+           && b.get ("droneSrc3") == 5 && b.proc.apvts.getParameter ("droneSrc3")->getNumSteps() == 6,
+           "Zustand mit Freeze, Datei, XY und alter Automation bei 96 kHz geladen");
+    b.set ("droneL2", 0.8f);
+    b.set ("droneL3", 0);
+    b.render (3);
+    check (b.finite && b.rms > 0.001f, "Spectral Freeze aus Datei " + db (b.rms));
+    a.proc.apvts.state.setProperty ("genPosition3Axis0", 5, nullptr);
+    a.proc.apvts.state.setProperty ("genFilterAxis3", 6, nullptr);
+    check (a.proc.saveUserDronePreset ("Wolke"), "Preset mit Freeze schreiben");
+    a.proc.applyDronePreset (1, false);
+    check (a.get ("genMode3") == 0 && ready (a, 2, State::internal), "Werkspreset holt alte Generatoren zurueck");
+    a.proc.apvts.state.setProperty ("genPosition3Axis0", 2, nullptr);
+    a.proc.apvts.state.setProperty ("genFilterAxis3", 0, nullptr);
+    check (a.proc.applyUserDronePreset ("Wolke", false) && (int) a.proc.apvts.state.getProperty ("genPosition3Axis0") == 5
+           && (int) a.proc.apvts.state.getProperty ("genFilterAxis3") == 6 && ready (a, 2, State::frozen) && ready (a, 11, State::file)
+           && ready (a, 7, State::file) && ready (a, 12, State::frozen) && a.get ("genTable3_10") == 64
+           && std::abs (a.get ("genFM3_27") - .47f) < .001f
+           && a.get ("genPair3") == 1 && a.get ("genMode3") == 1 && ! a.proc.dronePresetChanged(), "Preset stellt Freeze und Datei wieder her");
+    for (int i = 1; i <= 5; ++i)
+    {
+        const auto n = juce::String (i);
+        a.set (("genMode" + n).toRawUTF8(), 1);
+        a.set (("genSize" + n).toRawUTF8(), 1);
+        a.set (("genDensity" + n).toRawUTF8(), 1);
+        a.set (("droneL" + n).toRawUTF8(), 0.5f);
+        a.proc.materials.load ((size_t) i - 1, wav);
+    }
+    bool loaded = true;
+    for (size_t i = 0; i < 5; ++i) loaded &= ready (a, i, State::file);
+    a.render (1);
+    const auto t = juce::Time::getMillisecondCounterHiRes();
+    a.render (4, {}, 64);
+    const auto took = (juce::Time::getMillisecondCounterHiRes() - t) / 1000;
+    check (loaded && a.finite && a.rms > 0.0001f && a.peak <= 1, "5 Granularschichten bei voller Dichte, 4 s in "
+           + juce::String (took, 3) + " s, Spitze " + db (a.peak));
+    a.proc.materials.load (1, folder.getChildFile ("missing.wav"));
+    check (ready (a, 1, State::failed) && a.proc.dronePresetChanged(), "Fehlende Datei meldet Fehler");
+    a.proc.materials.load (1, {});
+    check (ready (a, 1, State::internal), "Zurueck zum eingebauten Klang");
+    // A project written before model-specific parameters used the granular IDs for all six engines.
+    auto old = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    old->removeAttribute ("genSchema");
+    old->getChildByAttribute ("id", "genMode3")->setAttribute ("value", 2);
+    old->deleteAllChildElementsWithTagName ("LayerMaterial");
+    old->removeChildElement (old->getChildByAttribute ("id", "genTable3_0"), true);
+    old->removeChildElement (old->getChildByAttribute ("id", "genTable3_8"), true);
+    juce::AudioProcessor::copyXmlToBinary (*old, state);
+    b.proc.setStateInformation (state.getData(), (int) state.getSize());
+    check (std::abs (b.get ("genTable3_0") - .81f) < .001f && std::abs (b.get ("genTable3_8") + 7) < .001f,
+           "Bisherige Projekte uebernehmen Position und Stimmung ins aktive Modell");
+    FilterlaborProcessor::setUserDronePresetFolder ({});
+    folder.deleteRecursively();
+}
+
+// Real note allocation and note-off at the internal rate. The amplifier follows the filter,
+// so the tail must retain the voice without adding samples to the mix.
+static void phaseRelease()
+{
+    constexpr int rate = 192000, block = 192; // one millisecond
+    for (int model : { fmodel::allpass, fmodel::phaser, fmodel::lowPassGate })
+    {
+        VoiceParams p;
+        p.cutoffHz = model == fmodel::allpass ? 50.f : model == fmodel::phaser ? 3000.f : 18000.f;
+        p.envAmountOct = p.keyTrack = 0;
+        p.resonance = .5f;
+        p.ampEnv = { .001f, .001f, 1.f, .005f };
+        LabSynth synth;
+        auto* voice = new LabVoice (p);
+        synth.addVoice (voice);
+        synth.addSound (new LabSound());
+        synth.setCurrentPlaybackSampleRate (rate);
+        juce::AudioBuffer<float> audio (2, block);
+        const auto step = [&]
+        {
+            audio.clear();
+            voice->renderNextBlock (audio, 0, block);
+            return audio.getMagnitude (0, block);
+        };
+        synth.noteOn (1, 33, .85f);
+        for (int i = 0; i < 500; ++i) step();
+        const auto cell = fmodel::nearest (model, fmodel::poles, 3);
+        p.model = model; p.type = cell.type; p.slope = cell.slope;
+        const int beforeOff = model == fmodel::lowPassGate ? 1000 : 20;
+        for (int i = 0; i < beforeOff; ++i) step();
+        synth.noteOff (1, 33, 0, true);
+        const double ring = fmodel::ringSeconds (cell, p.cutoffHz, p.resonance, p.saturation, rate);
+        const double fadeLeft = model == fmodel::lowPassGate ? 0 : fmodel::PhaseChain::preRollSeconds + fmodel::Slot::fadeSeconds - .020;
+        const double limit = ring + .005 + (fadeLeft > 0. ? fmodel::Slot::phaseTransitionSeconds : 0.);
+        int blocks = 0;
+        bool silent = true;
+        while (voice->isVoiceActive() && blocks < 1000 * (limit + .025))
+        {
+            const float peak = step();
+            if (++blocks > 6) silent &= peak == 0;
+        }
+        check (silent && ! voice->isVoiceActive() && blocks + .01 >= limit * 1000 && blocks <= limit * 1000 + 3,
+               juce::String (fmodel::modelName (model)) + " note off, ring " + juce::String (ring, 5)
+               + " s, fade remaining " + juce::String (fadeLeft, 3) + " s, voice released after " + juce::String (blocks) + " ms");
+    }
+
+    {
+        FilterlaborProcessor fx (true);
+        auto set = [&] (const char* id, float v)
+        {
+            auto* p = fx.apvts.getParameter (id);
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+        };
+        set ("droneMove", 0); set ("droneFilterMove", 0); set ("droneWidth", 0);
+        set ("lfoDepth", 0); set ("revMix", 0); set ("inputOn", 1);
+        set ("saturation", .5f); set ("resonance", 1);
+        set ("filterModel", fmodel::otaCascade);
+        const auto infinite = fx.getTailLengthSeconds();
+        set ("resonance", .98f);
+        const auto finite = fx.getTailLengthSeconds();
+        set ("filterModel", fmodel::ladder); set ("resonance", 1);
+        check (std::isinf (infinite) && std::isfinite (finite) && std::isfinite (fx.getTailLengthSeconds()),
+               "OTA self-oscillation at half saturation is reported independently of the transistor ladder");
+        set ("filterModel", fmodel::allpass); set ("filterType", fmodel::poles);
+        set ("slope", 3); set ("cutoff", 20); set ("resonance", .9f);
+        const auto ring = fmodel::ringSeconds (fx.currentFilter(), fx.apvts.getRawParameterValue ("cutoff")->load(),
+                                               fx.apvts.getRawParameterValue ("resonance")->load(), .5, rate);
+        check (ring > 4 && std::abs (fx.getTailLengthSeconds() - ring - .360) < .001,
+               "FX tail includes the phase warm start and crossfade");
+    }
+
+    {
+        VoiceParams p;
+        p.cutoffHz = 1000.f;
+        p.envAmountOct = p.keyTrack = 0;
+        p.ampEnv = { .001f, .001f, 1.f, .005f };
+        LabVoice v (p);
+        v.setCurrentPlaybackSampleRate (rate);
+        juce::AudioBuffer<float> data (1, block);
+        const auto render = [&]
+        {
+            data.clear();
+            v.renderNextBlock (data, 0, block);
+            return data.getMagnitude (0, block);
+        };
+        v.startNote (45, .8f, nullptr, 8192);
+        for (int i = 0; i < 250; ++i) render();
+        const float previous = data.getSample (0, block - 1);
+        v.stopNote (0, false);
+        p.model = fmodel::lowPassGate; p.slope = 1; p.cutoffHz = 20;
+        v.startNote (57, .8f, nullptr, 8192);
+        render();
+        const bool joined = data.getSample (0, 0) == previous;
+        render();
+        check (joined && render() < 1.e-6f, "Stolen note bridges the last sample into a closed gate without inheriting the ladder");
+    }
+
+    // Recall a live pair of factory sounds with different mode and pole count. Watch both
+    // stereo channels over the entire 360 ms change and the following 1.5 s.
+    Rig r (48);
+    juce::AudioBuffer<float> audio (2, 48);
+    juce::MidiBuffer midi;
+    float prev[2] {}, worst = 0, peak = 0, atRecall = 0;
+    bool finite = true;
+    const auto sample = [&] (int ms, bool watch)
+    {
+        for (int i = 0; i < ms; ++i)
+        {
+            audio.clear();
+            r.proc.processBlock (audio, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int j = 0; j < 48; ++j)
+                {
+                    const float x = audio.getSample (ch, j);
+                    finite &= std::isfinite (x);
+                    if (watch)
+                    {
+                        const float delta = std::abs (x - prev[ch]);
+                        if (i == 0 && j == 0) atRecall = std::max (atRecall, delta);
+                        worst = std::max (worst, delta);
+                        peak = std::max (peak, std::abs (x));
+                    }
+                    prev[ch] = x;
+                }
+        }
+    };
+    r.proc.applyDronePreset (dronePresets::first + 10, true); // Zwischen den Stimmen, Allpass 8P
+    sample (5000, false);
+    const auto first = r.proc.currentFilter();
+    r.proc.applyDronePreset (dronePresets::first + 13, true); // Offene Frequenz, Phaser 4P
+    const auto last = r.proc.currentFilter();
+    sample (1860, true);
+    check (first.model == fmodel::allpass && first.slope == 2 && last.model == fmodel::phaser && last.slope == 0
+           && finite && peak > .001f && worst < .05f && atRecall < .01f,
+           "Factory Allpass 8P to Phaser 4P, peak " + juce::String (peak, 6)
+           + ", recall step " + juce::String (atRecall, 7) + ", largest step " + juce::String (worst, 7));
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (! std::getenv ("FL_WANDER_EXPORT") && ! std::getenv ("FL_WANDER_TEST")) phaseRelease();
+    if (std::getenv ("FL_PHASE_TEST")) return failures ? 1 : 0;
+    wanderBank();
+    if (std::getenv ("FL_WANDER_TEST") || std::getenv ("FL_WANDER_EXPORT")) return failures ? 1 : 0;
+    layerGenerators();
+    if (std::getenv ("FL_GENERATORS_TEST")) return failures ? 1 : 0;
     if (std::getenv ("FL_MUTATION_TEST"))          // only evolution and mutation
     {
         evolutionAndMutation();
@@ -1789,7 +2287,7 @@ int main()
             if (auto* with = dynamic_cast<juce::AudioProcessorParameterWithID*> (p))
                 if (std::abs (a.proc.apvts.getParameter (with->paramID)->getValue() - b.proc.apvts.getParameter (with->paramID)->getValue()) > 1.0e-6f)
                     ++different;
-        check (different == 0 && a.proc.getParameters().size() == 154 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
+        check (different == 0 && a.proc.getParameters().size() == 931 && std::abs (b.get ("eq2Gain") - 7.5f) < 0.01f && (int) b.get ("eq4Type") == 7 && std::abs (b.get ("foundReverb") - 0.8f) < 0.001f,
                juce::String (a.proc.getParameters().size()) + " Parameter nach dem Laden des Zustands gleich (" + juce::String (different) + " Abweichungen)");
         check (b.proc.dronePresetChoice() == 22 && b.proc.dronePresetName().startsWith (a.proc.dronePresetName().upToFirstOccurrenceOf (" *", false, false)) && b.proc.dronePresetChanged(),
                "Preset-Auswahl ueberlebt das Laden: \"" + b.proc.dronePresetName() + "\", als geaendert erkannt");

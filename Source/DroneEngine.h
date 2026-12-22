@@ -5,10 +5,11 @@
 #include <cstdint>
 #include "BachFugues.h"
 #include "MidiFugue.h"
-#include "LadderFilter.h"
+#include "FilterSlot.h"
 #include "Oscillator.h"
 #include "DroneSources.h"
 #include "DroneEnsemble.h"
+#include "LayerGenerator.h"
 
 /** Parameters of the drone generator, set once per block. */
 struct DroneParams
@@ -40,7 +41,7 @@ struct DroneParams
 
     // Taken over from filter A
     float cutoffHz = 1200.0f, resonance = 0.3f, driveGain = 1.0f, bassComp = 0.5f;
-    int   slope = 3, iterations = 2;
+    int   slope = 3, iterations = 2, model = 0, type = 0;
     float saturation = 1.0f;            // Saturation of the ladder 0..1 (1=as before, 0=linear, see LadderFilter.h)
 
     // lighter and airier (all three at 0: as before)
@@ -66,6 +67,8 @@ struct DroneParams
 
     // Sound surface: set by the caller while the pad sounds or is about to (see process). It opens the input path.
     bool padActive = false;
+    std::array<drone::GeneratorParams, 5> generators {};
+    int oversampling = 4;
 };
 
 /**
@@ -124,6 +127,8 @@ public:
 
     void prepare (double sampleRate, uint32_t seed = 0x9E3779B9u) noexcept
     {
+        (void) drone::grainReels();
+        (void) drone::atlas::library(); // construct outside the audio callback
         sr = sampleRate > 0.0 ? sampleRate : 48000.0;
         rng = seed ? seed : 1u;
         ensemble.prepare (rng ^ 0xB743D5E9u);
@@ -165,11 +170,15 @@ public:
         {
             l.bank.prepare (scramble (rng + 0x9E3779B9u * ++index));
             l.swarm.prepare (scramble (rng + 0x9E3779B9u * ++index));
+            l.index = (size_t) (&l - layers.data());
             l.source = -1;
+            l.balance = l.balanceTarget = .5f;
+            l.pulse = 0;
+            l.pair.clear();
         }
         noiseGain = 0.0f;
         target = Targets();
-        for (auto& f : filter) f.reset();
+        for (auto& f : filter) f.prepare (sr);
         for (auto& s : svf) s = {};
         dc[0] = dc[1] = 0.0;
         dcCoeff  = 1.0 - std::exp (-6.283185307179586 * 12.0 / sr);
@@ -189,7 +198,7 @@ public:
         cutoffOct[0] = cutoffOct[1] = -1.0;
         kNow = inNow = outNow = inOutNow = -1.0;
         satNow = 1.0;
-        for (auto& f : filterIn) f.reset();
+        for (auto& f : filterIn) f.prepare (sr);
         dcIn[0] = dcIn[1] = 0.0;
         inputNow = inputGate = 0.0f;
         fresh = true;
@@ -279,6 +288,7 @@ public:
             for (auto& m : layerNow) m.store (0.0f, std::memory_order_relaxed);
             fugueNoteNow.store (0, std::memory_order_relaxed);
             cutoffNow.store (0.0f, std::memory_order_relaxed);
+            for (auto& meter : layerMeters) meter.active.store (0, std::memory_order_relaxed);
             thinRest();                     // nothing sounds: no lowering remains for the next start
             fuguePos = 0.0;                 // Restart the subject on the next note.
             airFollow *= (float) std::exp (-(double) numSamples / (0.3 * sr));
@@ -295,28 +305,28 @@ public:
         const double kTarget = LadderFilter::maxFeedback (satTarget) * (double) clamp (p.resonance * (1.0f + 0.25f * p.move * target.res), 0.0f, 1.0f);
         const double resFraction = kTarget / LadderFilter::maxFeedback (satTarget);      // Resonance and movement, 0..1
         const double inTarget = 0.50 * (double) p.driveGain * (1.0 + (double) p.bassComp * kTarget);
+        const double dryTarget = 0.5 * (double) p.driveGain;
         const double outTarget = 3.0 * (double) p.levelGain / std::sqrt ((double) (p.driveGain > 1.0f ? p.driveGain : 1.0f));
         const double inOutTarget = 2.0 / std::sqrt ((double) (p.driveGain > 1.0f ? p.driveGain : 1.0f));     // Input fades in over 0.5 s and out over 2 s.
         if (kNow < 0.0)
         {
             kNow = kTarget;  inNow = inTarget;  outNow = outTarget;  inOutNow = inOutTarget;
             satNow = satTarget;
+            dryNow = dryTarget;
             satCoupled = false;
             bassNow = (double) p.bassComp;
-            for (auto& f : filter)   f.setSaturation (satNow);
-            for (auto& f : filterIn) f.setSaturation (satNow);
-            slopeNow = slopeOld = p.slope;  slopeMix = 1.0f;
+            for (auto& f : filter)   f.ladderFilter().setSaturation (satNow);
+            for (auto& f : filterIn) f.ladderFilter().setSaturation (satNow);
         }
-        if (p.slope != slopeNow && slopeMix >= 1.0f)
-        {
-            slopeOld = slopeNow;  slopeNow = p.slope;  slopeMix = 0.0f;         // Switching tap: fade over
-        }
-        const float slopeStep = (float) (1.0 / (0.06 * sr));
-
-        for (auto& f : filter)
-            f.setIterations (p.iterations);
-        for (auto& f : filterIn)
-            f.setIterations (p.iterations);
+        const auto cell = fmodel::nearest (p.model, p.type, p.slope);
+        for (auto* pair : { &filter, &filterIn })
+            for (auto& slot : *pair)
+            {
+                slot.setIterations (p.iterations);
+                slot.select (cell.model, cell.type, cell.slope);
+            }
+        const bool legacy = cell.model == fmodel::ladder && cell.type == fmodel::lowPass;
+        const bool needRaw = ! legacy || filter[0].fading() || filterIn[0].fading();
 
         // without running drone (only input) the layers are silent, the filter of the drone rests
         const bool voices = p.on || fade > 0.0f;
@@ -353,37 +363,50 @@ public:
                 layer.panL += smooth * (layer.panLTarget - layer.panL);
                 layer.panR += smooth * (layer.panRTarget - layer.panR);
 
+                float voiceL = 0, voiceR = 0;
+                auto& pair = layer.pair;
                 if (layer.source == drone::classic)
                 {
-                    const float a = layer.a.next (layer.wave) * layer.gain;
-                    const float b = layer.b.next (layer.wave) * layer.gain;
-                    if (layer.lpOn)
+                    layer.balance += smooth * (layer.balanceTarget - layer.balance);
+                    auto render = [&] (LayerVoice& voice, float& leftOut, float& rightOut)
                     {
-                        l += layer.lpL.lowpass (layer.panL * (a + layer.cross * b), layer.lpG, 0.7071f);
-                        r += layer.lpR.lowpass (layer.panR * (b + layer.cross * a), layer.lpG, 0.7071f);
-                    }
-                    else
+                        const float a = voice.a.next (layer.wave) * layer.gain * (2 - 2 * layer.balance);
+                        const float b = voice.b.next (layer.wave) * layer.gain * (2 * layer.balance);
+                        leftOut = layer.panL * (a + layer.cross * b);
+                        rightOut = layer.panR * (b + layer.cross * a);
+                    };
+                    render (layer, voiceL, voiceR);
+                    if (pair.active)
                     {
-                        l += layer.panL * (a + layer.cross * b);
-                        r += layer.panR * (b + layer.cross * a);
+                        float unused, other;
+                        render (pair.right, unused, other);
+                        pair.process (voiceL, voiceR, other, smooth);
                     }
                 }
                 else
                 {
-                    // Swarm and the partial bank handle their own stereo placement.
-                    float voiceL = 0.0f, voiceR = 0.0f;
-                    if (layer.source == drone::swarm)
-                        layer.swarm.render (voiceL, voiceR, layer.wave);
-                    else
-                        layer.bank.render (voiceL, voiceR);
-                    if (layer.lpOn && layer.source == drone::swarm)
+                    auto render = [&] (LayerVoice& voice, float& leftOut, float& rightOut)
                     {
-                        voiceL = layer.lpL.lowpass (voiceL, layer.lpG, 0.7071f);
-                        voiceR = layer.lpR.lowpass (voiceR, layer.lpG, 0.7071f);
+                        if (layer.source == drone::swarm) voice.swarm.render (leftOut, rightOut, layer.wave);
+                        else if (layer.source >= drone::granular) voice.generator.render (leftOut, rightOut, p.generators[layer.index]);
+                        else voice.bank.render (leftOut, rightOut);
+                    };
+                    render (layer, voiceL, voiceR);
+                    if (pair.active)
+                    {
+                        float unused = 0, other = 0;
+                        render (pair.right, unused, other);
+                        pair.process (voiceL, voiceR, other, smooth);
                     }
-                    l += layer.gain * voiceL;
-                    r += layer.gain * voiceR;
                 }
+                if (layer.lpOn)
+                {
+                    voiceL = layer.lpL.lowpass (voiceL, layer.lpG, 0.7071f);
+                    voiceR = layer.lpR.lowpass (voiceR, layer.lpG, 0.7071f);
+                }
+                const float gain = layer.source == drone::classic ? 1 : layer.gain;
+                l += gain * voiceL;
+                r += gain * voiceR;
             }
 
             // Noise layer through a bandpass
@@ -402,7 +425,6 @@ public:
                     // saturation and on a specially smoothed part of the resonance (see below).
                     satCoupled = true;
                     resNow = kNow / LadderFilter::maxFeedback (satNow);
-                    bassNow = (double) p.bassComp;      // in the first moment, the balance is at the bottom 1, no matter what the value
                 }
                 // Saturation and feedback run together on their target (the same smoothing), at the end exactly to
                 // the value latching only at the target. Near zero is the characteristic curve tanh(sqrt(s) v) /
@@ -411,15 +433,17 @@ public:
                 // 14.12.2026).
                 // It starts up from near zero flat (LadderFilter::saturationStep).
                 satNow = LadderFilter::saturationStep (satNow, satTarget, (double) smooth);
-                for (auto& f : filter)   f.setSaturation (satNow);
-                for (auto& f : filterIn) f.setSaturation (satNow);
+                for (auto& f : filter)   f.ladderFilter().setSaturation (satNow);
+                for (auto& f : filterIn) f.ladderFilter().setSaturation (satNow);
             }
             kNow   += (double) smooth * (kTarget - kNow);
             inNow  += (double) smooth * (inTarget - inNow);
             outNow += (double) smooth * (outTarget - outNow);
             inOutNow += (double) smooth * (inOutTarget - inOutNow);
-            slopeMix = slopeMix + slopeStep < 1.0f ? slopeMix + slopeStep : 1.0f;
+
             double k = kNow, inGain = inNow;
+            dryNow += (double) smooth * (dryTarget - dryNow);
+            if (! satCoupled) bassNow += (double) smooth * ((double) p.bassComp - bassNow);
             if (satCoupled)
             {
                 // As soon as the saturation has been moved once, the following applies permanently: feedback=largest
@@ -439,6 +463,8 @@ public:
                 k = live;
             }
             const float outGain = (float) outNow;
+            const double dryGain = dryNow;
+            const double resonance = needRaw ? k / LadderFilter::maxFeedback (satNow) : 0.0;
 
             // Input: level smoothed (also switching on and off), plus the LFO on its cutoff
             double lfo = 0.0;
@@ -465,10 +491,8 @@ public:
                 const double g = LadderFilter::coefficient (std::exp2 (cutoffOct[c]), sr);
                 if (voices)
                 {
-                    filter[c].process (inGain * (double) out[c], g, k);
-
-                    const double raw = slopeMix >= 1.0f ? filter[c].stage (slopeNow)
-                                                        : (double) slopeMix * filter[c].stage (slopeNow) + (double) (1.0f - slopeMix) * filter[c].stage (slopeOld);
+                    const double raw = filter[c].process (inGain * (double) out[c], dryGain * (double) out[c],
+                                                        g, k, resonance, satNow, bassNow);
                     dc[c] += dcCoeff * (raw - dc[c]);
                     out[c] = (float) (raw - dc[c]) * outGain * fade * fade;
                     airSum += (double) out[c] * (double) out[c];
@@ -484,10 +508,8 @@ public:
                         x += std::isfinite (v) ? v : 0.0f;
                     }
                     const double gIn = lfoDepth > 0.0 ? LadderFilter::coefficient (std::exp2 (cutoffOct[c] + lfo), sr) : g;
-                    filterIn[c].process (inGain * (double) x, gIn, k);
-
-                    const double raw = slopeMix >= 1.0f ? filterIn[c].stage (slopeNow)
-                                                        : (double) slopeMix * filterIn[c].stage (slopeNow) + (double) (1.0f - slopeMix) * filterIn[c].stage (slopeOld);
+                    const double raw = filterIn[c].process (inGain * (double) x, dryGain * (double) x,
+                                                        gIn, k, resonance, satNow, bassNow);
                     dcIn[c] += dcCoeff * (raw - dcIn[c]);
                     out[c] += (float) ((raw - dcIn[c]) * inOutNow) * inputGate;
 
@@ -495,7 +517,7 @@ public:
                     if (c == 0 && counter == controlInterval - 1)
                         for (size_t s = 0; s < 4; ++s)
                         {
-                            const float now = (float) filterIn[0].saturation ((int) s);
+                            const float now = (float) filterIn[0].stageSaturation ((int) s);
                             inputSat[s] = now > inputSat[s] * 0.968f ? now : inputSat[s] * 0.968f;
                         }
                 }
@@ -515,6 +537,22 @@ public:
             right[i] += out[1];
         }
 
+        for (size_t i = 0; i < layers.size(); ++i)
+        {
+            stereoPhase[i].store ((float) layers[i].pair.phase, std::memory_order_relaxed);
+            auto& meter = layerMeters[i];
+            const auto& layer = layers[i];
+            if (voices && layer.source >= drone::granular) layer.generator.publish (meter);
+            else if (voices && layer.source >= drone::overtones)
+            {
+                const int n = layer.bank.lineCount();
+                for (int j = 0; j < n; ++j)
+                    meter.values[j].store (layer.bank.lineLevel (j) * layer.bank.lineThin (j), std::memory_order_relaxed);
+                meter.active.store (n, std::memory_order_relaxed);
+            }
+            else meter.active.store (0, std::memory_order_relaxed);
+            meter.source.store (layer.source, std::memory_order_relaxed);
+        }
         cutoffNow.store ((float) std::exp2 (0.5 * (cutoffOct[0] + cutoffOct[1])), std::memory_order_relaxed);
         if (! voices)
         {
@@ -542,6 +580,8 @@ public:
     double airBaseHz() const noexcept   { return root < 0.0 ? 0.0 : 440.0 * std::pow (2.0, (root - 69.0) / 12.0); }  // Base note (layer base)
 
     // --- Display ---
+    std::array<drone::LayerMeter, numLayers> layerMeters {};
+    std::array<std::atomic<float>, numLayers> stereoPhase {};
     std::array<std::atomic<float>, numLayers> layerNow {};     // current level per layer, 0..1
     std::atomic<float> cutoffNow { 0.0f };                     // current cutoff in Hz (0 = drone off)
     std::array<std::atomic<int>, numLayers> intervalNow {};    // current tone per layer in semitones above the fundamental
@@ -589,11 +629,69 @@ private:
         float s1 = 0.0f, s2 = 0.0f;
     };
 
-    struct Layer
+    struct LayerVoice
     {
         Oscillator a, b;
         drone::Swarm swarm;
         drone::PartialBank bank;
+        drone::LayerGenerator generator;
+    };
+
+    // Optional dual voice before the shared filter. Start from the same phasors and
+    // filter history, then let pitch, low-pass cutoff and gain evolve independently.
+    struct StereoPair
+    {
+        LayerVoice right;
+        Svf lp[2];
+        std::array<float, 8> values {};
+        float wet = 0, target = 0, coeff[2] {}, amp[2] {}, ratio[2] { 1, 1 };
+        double phase = 0;
+        bool active = false;
+
+        void clear() noexcept { active = false; wet = target = 0; phase = 0; }
+
+        void control (const LayerVoice& left, const drone::GeneratorParams& p, const drone::SourceControl& sc)
+        {
+            target = p.paired ? 1.f : 0.f;
+            if (! p.paired && wet < .0001f) { clear(); return; }
+            if (! active)
+            {
+                right = left;
+                lp[0] = lp[1] = {};
+                values = p.stereo;
+                active = true;
+            }
+            const float slew = 1 - std::exp (-sc.realSeconds / .025f);
+            for (size_t j = 0; j < values.size(); ++j) values[j] += slew * (p.stereo[j] - values[j]);
+            phase = drone::waves::wrap (phase + sc.realSeconds * drone::pairRate (values[3]));
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float wave = drone::waves::read (phase + .5 * ch * values[1]);
+                const float cents = (ch ? 12 : -12) * values[0] + 6 * values[6] * wave;
+                ratio[ch] = std::exp2 (cents * wet / 1200.f);
+                const double hz = drone::pairCutoff (values[4]) * std::exp2 (3.f * values[2] * wave);
+                coeff[ch] = (float) std::tan (3.141592653589793 * std::min (hz / sc.sampleRate, .43));
+                amp[ch] = 1 - values[5] * .5f * (1 - wave);
+            }
+        }
+
+        void process (float& l, float& r, float other, float smooth) noexcept
+        {
+            wet += smooth * (target - wet);
+            const float a = amp[0] * lp[0].lowpass (l, coeff[0], .7071f);
+            const float b = amp[1] * lp[1].lowpass (other, coeff[1], .7071f);
+            const float mid = .5f * (a + b), side = .5f * values[7] * (a - b);
+            l += wet * (mid + side - l);
+            r += wet * (mid - side - r);
+        }
+    };
+
+    struct Layer : LayerVoice
+    {
+        StereoPair pair;
+        double pulse = 0;
+        float balance = .5f, balanceTarget = .5f;
+        size_t index = 0;
         int source = -1;                        // drone::Source, -1 = not set yet
         int wave = 0;                           // Wave for Classic and Swarm
         float gain = 0.0f, gainTarget = 0.0f, cross = 0.3f;
@@ -665,12 +763,24 @@ private:
         // (after a movement of saturation the values that the filter really gets, see process)
         const double kSmooth = kNow > 0.0 ? kNow : 0.0;
         const double k = satCoupled ? LadderFilter::maxFeedback (satNow) * resNow : kSmooth;
-        const float chain = (float) (inNow * outNow * (1.0 + bassNow * k) / (1.0 + bassNow * kSmooth));
+        const auto cell = filter[0].cell();
+        const bool legacy = cell.model == fmodel::ladder && cell.type == fmodel::lowPass;
+        const double res = fmodel::curveResonance (cell, k / LadderFilter::maxFeedback (satNow), satNow);
+        const double compensation = legacy ? 1.0 + bassNow * std::min (3.9, k) : fmodel::inputGain (cell, res, satNow, bassNow);
+        const float chain = legacy ? (float) (inNow * outNow * compensation / (1.0 + bassNow * kSmooth))
+                                   : (float) (dryNow * outNow * compensation);
+        auto gainAt = [&] (double hz)
+        {
+            return legacy ? ladderGain (hz, fc, k, cell.slope)
+                          : (float) fmodel::magnitude (cell, hz, fc, res, satNow, sr);
+        };
 
         for (int i = 0; i < numLayers; ++i)
         {
             auto& layer = layers[(size_t) i];
             layer.thinTarget = 1.0f;
+            if (layer.source >= drone::granular)
+                continue; // Arbitrary recordings have no harmonic series for the unmask search.
             if (layer.source >= drone::overtones)
                 layer.bank.releaseThin();
             if (layer.source < 0 || layer.plainGain < 1.0e-5f)
@@ -694,7 +804,7 @@ private:
                     auto& t = lines[(size_t) n];
                     t = ThinLine();
                     t.hz = (float) hz;
-                    t.amp = level * chain * ladderGain (hz, fc, k, slopeNow);
+                    t.amp = level * chain * gainAt (hz);
                     t.layer = i;
                     t.partial = j;
                     t.order = layer.bank.lineOrder (j);
@@ -744,7 +854,7 @@ private:
                     auto& t = lines[(size_t) n++];
                     t = ThinLine();
                     t.hz = (float) hz;
-                    t.amp = level * chain * ladderGain (hz, fc, k, slopeNow);
+                    t.amp = level * chain * gainAt (hz);
                     t.layer = i;
                     t.order = (float) h;
                     t.first = h == 1;
@@ -902,14 +1012,28 @@ private:
                                           1.0f - std::exp (-(float) controlInterval / ((respondGoal > respondNow ? 0.6f : 3.0f) * (float) sr)));
         const float respondShare[numLayers] = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f };
 
+        const auto global = sc;
         for (int i = 0; i < numLayers; ++i)
         {
             auto& layer = layers[(size_t) i];
+            const auto& model = p.generators[(size_t) i];
+            const bool local = model.local && p.source[(size_t) i] < drone::granular;
+            sc = global;
+            if (local)
+            {
+                if (p.source[(size_t) i] <= drone::swarm) sc.beat *= 2 * model.position;
+                else sc.tilt = model.position;
+                sc.smooth += (1 - sc.smooth) * model.size;
+                sc.colour = sc.voices = model.extra[0];
+                layer.pulse = drone::waves::wrap (layer.pulse + sc.realSeconds * (.04 + 5 * model.extra[3] * model.extra[3]));
+            }
+            layer.balanceTarget = local ? model.extra[0] : .5f;
 
             float level = clamp (p.layer[(size_t) i], 0.0f, 1.0f) * (1.0f - depth * (0.5f + 0.5f * w[i]))
                         * ensemble.level[(size_t) i];
             if (respondNow > 0.0f)
                 level *= 1.0f + respondLift * respondNow * respondShare[i];
+            if (local && model.extra[2] > 0) level *= 1 - model.extra[2] * (.5f + .5f * drone::waves::read (layer.pulse));
             layer.gainTarget = level * 0.5f * levelComp;
             layerNow[(size_t) i].store (level, std::memory_order_relaxed);
 
@@ -922,16 +1046,20 @@ private:
 
             // Fade out the layer before changing generators to avoid clicks.
             const int wanted = p.source[(size_t) i] < 0 ? 0 : (p.source[(size_t) i] >= drone::numSources ? drone::numSources - 1 : p.source[(size_t) i]);
-            const bool waveChanged = p.wave != layer.wave && wanted <= drone::swarm;
+            const int wave = local && model.choice > 0 ? model.choice - 1 : p.wave;
+            const bool waveChanged = wave != layer.wave && wanted <= drone::swarm;
             if (wanted != layer.source || waveChanged)
             {
                 layer.gainTarget = 0.0f;
                 if (layer.source < 0 || layer.gain < 1.0e-3f)
                 {
-                    if (wanted != layer.source && wanted >= drone::overtones)
+                    if (wanted >= drone::granular)
+                        layer.generator.start (wanted, 0x71a439bu * (uint32_t) (i + 1));
+                    else if (wanted != layer.source && wanted >= drone::overtones)
                         layer.bank.setSource (wanted);
                     layer.source = wanted;
-                    layer.wave = p.wave;
+                    layer.wave = wave;
+                    layer.pair.clear();
                     // the lowering was aimed at the old sound: the new one begins without it (the layer has just been
                     // hidden), and the search runs anew (finding by Codex on 14.12.2026)
                     layer.thin = layer.thinTarget = 1.0f;
@@ -946,16 +1074,23 @@ private:
             pitch[i] = first ? interval : pitch[i] + legato * (interval - pitch[i]);
             intervalNow[(size_t) i].store (lifted, std::memory_order_relaxed);
 
-            const double cents = (double) (p.driftCents * w[5 + i]);
-            const double half = 0.5 * (double) (detune[i] * beat);
-            const double note = root + pitch[i];
+            const double cents = (double) (p.driftCents * w[5 + i]) * (local ? 2 * model.spread : 1);
+            const double half = 0.5 * (double) (detune[i] * sc.beat);
+            const double note = root + pitch[i] + (local ? model.tune : 0);
             const double fa = 440.0 * std::pow (2.0, (note - 69.0 + (cents - half) / 100.0) / 12.0);
             const double fb = 440.0 * std::pow (2.0, (note - 69.0 + (cents + half) / 100.0) / 12.0);
-            layer.a.setIncrement (fa / sr);
-            layer.b.setIncrement (fb / sr);
+            auto& pair = layer.pair;
+            pair.control (layer, model, sc);
+            layer.a.setIncrement (fa / sr * (pair.active ? pair.ratio[0] : 1));
+            layer.b.setIncrement (fb / sr * (pair.active ? pair.ratio[0] : 1));
+            if (pair.active)
+            {
+                pair.right.a.setIncrement (fa / sr * pair.ratio[1]);
+                pair.right.b.setIncrement (fb / sr * pair.ratio[1]);
+            }
 
             // Smooth for classic and swarm: low-pass second order, the partial bank weights its partials itself
-            layer.lpOn = sc.smooth > 0.001f && layer.source <= drone::swarm;
+            layer.lpOn = sc.smooth > 0.001f && (layer.source <= drone::swarm || layer.source >= drone::granular);
             if (layer.lpOn)
             {
                 const double centre = 440.0 * std::pow (2.0, (note - 69.0 + cents / 100.0) / 12.0);
@@ -968,8 +1103,9 @@ private:
                 layer.lpL = layer.lpR = {};
             }
 
-            const float width = clamp (p.width, 0.0f, 1.0f) * widthShare[i] * (i >= 2 ? ensemble.width : 1.0f);
-            const float pan = 0.6f * width * w[10 + i];
+            const float width = clamp (p.width, 0.0f, 1.0f) * widthShare[i] * (i >= 2 ? ensemble.width : 1.0f)
+                              * (local ? model.density : 1);
+            const float pan = clamp (0.6f * width * w[10 + i] * (local ? 2 * model.extra[1] : 1) + model.pan, -1.0f, 1.0f);
             layer.cross = 1.0f - width;
             layer.panLTarget = std::sqrt (0.5f * (1.0f - pan));
             layer.panRTarget = std::sqrt (0.5f * (1.0f + pan));
@@ -982,10 +1118,16 @@ private:
                 sc.f0 = 440.0 * std::pow (2.0, (note - 69.0 + cents / 100.0) / 12.0);
                 sc.width = width;
                 sc.pan = pan;
-                if (layer.source == drone::swarm)
-                    layer.swarm.control (sc, 2.5f * detune[i]);
-                else
-                    layer.bank.control (sc);
+                const double centre = sc.f0;
+                auto update = [&] (LayerVoice& voice, float ratio)
+                {
+                    sc.f0 = centre * ratio;
+                    if (layer.source == drone::swarm) voice.swarm.control (sc, 2.5f * detune[i]);
+                    else if (layer.source >= drone::granular) voice.generator.control (sc, model, p.oversampling);
+                    else voice.bank.control (sc);
+                };
+                update (layer, pair.active ? pair.ratio[0] : 1);
+                if (pair.active) update (pair.right, pair.ratio[1]);
             }
         }
 
@@ -1064,9 +1206,8 @@ private:
     double kNow = -1.0, inNow = 0.0, outNow = 0.0;      // Smoothed feedback, input and output boosts
     double satNow = 1.0;                                // smoothed saturation of the ladder
     bool satCoupled = false;                            // the saturation was moved: feedback from satNow and resNow
+    double dryNow = 0.0;
     double resNow = 0.0, bassNow = 0.5;                 // smoothed portion of resonance (0..1) and smoothed bass compensation
-    int slopeNow = 3, slopeOld = 3;
-    float slopeMix = 1.0f;
     double cutoffOct[2] = { -1.0, -1.0 }, dc[2] = { 0.0, 0.0 };
     double dcIn[2] = { 0.0, 0.0 }, inOutNow = -1.0, lfoPhase = 0.0;    // Effect input
     float inputNow = 0.0f, inputGate = 0.0f;
@@ -1103,8 +1244,8 @@ private:
 
     std::array<Wanderer, numWanderers> wander;
     std::array<Layer, numLayers> layers;
-    std::array<LadderFilter, 2> filter;
-    std::array<LadderFilter, 2> filterIn;                      // own pair for the effect input
+    std::array<fmodel::Slot, 2> filter;
+    std::array<fmodel::Slot, 2> filterIn;                      // own pair for the effect input
     std::array<Svf, 2> svf;
     Targets target;
     drone::Ensemble ensemble;

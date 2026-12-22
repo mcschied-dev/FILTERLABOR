@@ -58,7 +58,7 @@ struct Setup: View {
                 Image(nsImage: Self.cover).resizable().scaledToFill().frame(width: 580, height: 160).clipped()
                 LinearGradient(gradient: Gradient(colors: [.black.opacity(0.82), .black.opacity(0.06)]), startPoint: .leading, endPoint: .trailing)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("VERSION 1.0   /   APPLE SILICON").font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1.7).foregroundColor(orange)
+                    Text("VERSION 1.1.2   /   APPLE SILICON").font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1.7).foregroundColor(orange)
                     Text("Filterlabor").font(.system(size: 39, weight: .bold, design: .rounded)).foregroundColor(.white)
                 }.padding(26)
             }.frame(width: 580, height: 160)

@@ -381,6 +381,14 @@ std::unique_ptr<FilterlaborProcessor> checkFile (PresetFile& pf, const Allowed& 
             problems.add (id + " = " + text + " liegt nicht auf einer Stufe");
         written[id] = (float) v;
     }
+    // The original Wandel files predate the matrix. Load them over an active phase row
+    // and require both missing choices to reset to the original ladder low pass.
+    if (! xml->hasAttribute ("genSchema") && ! written.count ("filterModel") && ! written.count ("filterType"))
+    {
+        proc->applyDronePreset (dronePresets::first + 10, true);
+        written["filterModel"] = (float) fmodel::ladder;
+        written["filterType"] = (float) fmodel::lowPass;
+    }
     for (const auto& id : ids)
         if (! written.count (id)) problems.add ("fehlt: " + id);
 

@@ -130,6 +130,11 @@ public:
     /** Taking off after step i (0..3) after the last process(): 6, 12, 18, 24 dB/octave. */
     double stage (int i) const noexcept          { return v[(size_t) i]; }
 
+    /** Input of the first stage after the feedback (v0 = in - k * v4), valid after process(). */
+    double input() const noexcept                { return u; }
+    /** Pole mixer on the taps of the last process(): c[0] * u + c[1] * v1 + ... + c[4] * v4. */
+    double mixed (const double* c) const noexcept { return c[0] * u + c[1] * v[0] + c[2] * v[1] + c[3] * v[2] + c[4] * v[3]; }
+
     /** The saturation control for each step (0=linear, approaching 1=full in the characteristic). */
     double saturation (int i) const noexcept     { return 1.0 - slope (v[(size_t) i]); }
 

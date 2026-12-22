@@ -30,7 +30,7 @@ constexpr const char* extraScenes[] {
 };
 constexpr int builtIn = count + (int) std::size (extraScenes);
 static_assert (builtIn == AmbientData::namedResourceListSize);
-static_assert (firstPreset + builtIn - 1 == dronePresets::count);
+static_assert (firstPreset + builtIn - 1 == dronePresets::ambientLast);
 constexpr double fadeMs = 8000, slideMs = 60000;
 double nowMs() { return Time::getMillisecondCounterHiRes(); }
 bool picture (const File& f) { return f.hasFileExtension ("jpg;jpeg;png"); }
@@ -63,7 +63,7 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
-    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &add, &prev, &next })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &add, &prev, &next })
     {
         addAndMakeVisible (b);
         b->setWantsKeyboardFocus (false);
@@ -79,8 +79,26 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
     attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "gain", volume);
     studio.onClick = [this] { leave(); };
     screen.onClick = [this] { toggleScreen(); };
-    play.onClick = [this] { toggleDrone(); };
+    play.onClick = [this]
+    {
+        // Only offer the first scene on a pristine instrument. A reset, edit or session recall wins.
+        const auto& state = proc.apvts.state;
+        if (! proc.isEffect() && ! state.hasProperty ("dronePreset") && ! state.hasProperty ("genSchema")
+            && proc.dronePresetChoice() == 0 && proc.userDronePreset().isEmpty()
+            && proc.apvts.getRawParameterValue ("droneOn")->load() < .5f && ! proc.dronePresetChanged())
+        {
+            proc.applyDronePreset (dronePresets::first, true);
+            follow();
+        }
+        else toggleDrone();
+    };
     gallery.onClick = [this] { showGallery (! grid); };
+    addChildComponent (save);
+    save.setWantsKeyboardFocus (false);
+    save.setToggleState (true, dontSendNotification);
+    save.onClick = [this] { if (savePreset) savePreset(); presetTick = 0; };
+    soundUp.onClick = [this] { if (stepPreset) stepPreset (-1); follow(); };
+    soundDown.onClick = [this] { if (stepPreset) stepPreset (1); follow(); };
     sound.onClick = [this] {
         PopupMenu m;
         makeMenu (m);
@@ -154,6 +172,7 @@ void AmbientView::enter()
     if (selected < 0 && id.isNotEmpty())
         for (int i = 0; i < (int) scenes.size(); ++i)
             if (scenes[i].id == id) { select (i, false); break; }
+    presetTick = 0;
     lastPreset.clear();
     follow();
     showGallery (false);
@@ -188,7 +207,9 @@ void AmbientView::follow()
     lastPreset = key;
     const int preset = proc.dronePresetChoice();
     sound.setButtonText ((user.isEmpty() ? ui::translate (proc.dronePresetName()) : user) + ui::U ("   ▾"));
-    if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + builtIn)
+    if (! lock.getToggleState() && preset >= dronePresets::first && preset <= dronePresets::count)
+        select (nocturne::bank[preset - dronePresets::first].picture, false);
+    else if (! lock.getToggleState() && preset >= firstPreset && preset < firstPreset + builtIn)
         select (preset - firstPreset, false);
     else if (selected < 0) select (0, false);
 }
@@ -293,6 +314,11 @@ void AmbientView::timerCallback()
     else if (! grid && motion.getToggleState() && isShowing() && isPositiveAndBelow (shown, builtIn)) repaint();
     if (message.isNotEmpty() && t >= messageUntil) { message.clear(); repaint(); }
     follow();
+    if (visibleControls && --presetTick <= 0)
+    {
+        save.setVisible (proc.dronePresetChanged());
+        presetTick = 6;
+    }
     if (! grid && slideshow.getToggleState() && t - selectedAt >= slideMs)
         select ((selected + 1) % (int) scenes.size(), false);
     const bool running = proc.apvts.getRawParameterValue ("droneOn")->load() > 0.5f;
@@ -365,8 +391,10 @@ void AmbientView::controls (bool visible)
 {
     visibleControls = visible;
     lastMove = nowMs();
-    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown })
         b->setVisible (visible);
+    if (! visible) save.setVisible (false);
+    presetTick = 0;
     volume.setVisible (visible);
     motion.setVisible (visible && ! grid && isPositiveAndBelow (selected, builtIn));
     add.setVisible (grid);
@@ -404,7 +432,13 @@ void AmbientView::resized()
     auto bottom = getLocalBounds().reduced (pad, pad).removeFromBottom (44);
     play.setBounds (bottom.removeFromLeft (96));
     bottom.removeFromLeft (12);
-    sound.setBounds (bottom.removeFromLeft (jmin (306, w / 3)));
+    sound.setBounds (bottom.removeFromLeft (jmin (306, w / 3, jmax (90, bottom.getWidth() - w / 5 - 305))));
+    bottom.removeFromLeft (6);
+    soundUp.setBounds (bottom.removeFromLeft (44));
+    bottom.removeFromLeft (6);
+    soundDown.setBounds (bottom.removeFromLeft (44));
+    bottom.removeFromLeft (6);
+    save.setBounds (bottom.removeFromLeft (106));
     bottom.removeFromRight (80);
     volume.setBounds (bottom.removeFromRight (jmin (228, w / 5)));
     const int y = h - pad - 106;
@@ -546,6 +580,13 @@ bool AmbientView::keyPressed (const KeyPress& k)
         if (grid) showGallery (false);
         else if (full) toggleScreen();
         else leave();
+        return true;
+    }
+    if (k == KeyPress::upKey || k == KeyPress::downKey)
+    {
+        controls (true);
+        if (stepPreset) stepPreset (k == KeyPress::upKey ? -1 : 1);
+        follow();
         return true;
     }
     if (k == KeyPress::leftKey || k == KeyPress::rightKey)

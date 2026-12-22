@@ -129,7 +129,7 @@ int main()
                // Fade and shine: a value in the range or exactly the value for "follows"
                && (p.fade == drone::follows || within (p.fade, 0.0f, 3.0f))
                && (p.airLines == drone::follows || within (p.airLines, 0.0f, 1.0f));
-        if (i + 1 >= dronePresets::ambientFirst)
+        if (i + 1 >= dronePresets::ambientFirst && i + 1 <= dronePresets::ambientLast)
             ok = ok && p.airLines == 0.0f && p.ensemble.enabled && ! p.ensemble.hold && std::popcount (p.soundscape.mask) == 3
                  && (p.soundscape.mask >> found::numCategories) == 0;
         if (p.binauralHz > 0.0f && p.eq != 0) binauralPure = false;
@@ -152,13 +152,13 @@ int main()
     std::printf ("\nLeisestes Preset %.1f dB, lautestes %.1f dB (vor dem Regler Gain)\n", quietest, loudest);
     check (names, "jeder Name kommt nur einmal vor");
     bool groupsOk = true;
-    int expected = 1;
+    int expected = dronePresets::first;
     for (const auto& g : dronePresets::groups)
     {
         if (g.first != expected || g.last < g.first) groupsOk = false;
         expected = g.last + 1;
     }
-    check (groupsOk && expected == dronePresets::count + 1, "die Gruppen fuer das Menue decken alle Presets lueckenlos ab");
+    check (groupsOk && expected == dronePresets::count + 1, "die Gruppen zeigen genau die neue Werksbank");
     check (ranges, "alle Werte liegen im Bereich ihrer Regler");
     check (eqNames, "EQ-Presets: jeder Name kommt nur einmal vor");
     check (eqRanges, "EQ-Presets: alle Werte liegen im Bereich ihrer Regler");

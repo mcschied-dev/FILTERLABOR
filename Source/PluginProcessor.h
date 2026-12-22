@@ -14,6 +14,8 @@
 #include "Mutation.h"
 #include "PadPlayer.h"
 #include "PadSource.h"
+#include "LayerMaterials.h"
+#include "LayerControls.h"
 #include <deque>
 #include <memory>
 #include <thread>
@@ -89,6 +91,8 @@ public:
     // destroyed first, its thread talks to the player.
     pad::Player padPlayer;
     PadSource padSource { padPlayer, apvts };
+    LayerMaterials materials;
+    bool freezeLayer (size_t layer, int seconds = 10, bool spectral = false);
     /** Message thread: the file of the surface (an empty File removes it), kept in the state as "morphSource". */
     void setPadSource (const juce::File&);
 
@@ -129,6 +133,7 @@ public:
     static juce::String legalDronePresetName (const juce::String&);
     bool saveUserDronePreset (const juce::String& name);      // Secure current control position, overwrite the same name
     bool applyUserDronePreset (const juce::String& name, bool switchDroneOn);
+    bool renameUserDronePreset (const juce::String& name, const juce::String& next);
     bool deleteUserDronePreset (const juce::String& name);    // Put the file in the trash
     juce::String userDronePreset() const;                     // Name of the chosen own preset, otherwise empty
     juce::String dronePresetName() const;                     // Name of the current selection for display
@@ -153,6 +158,10 @@ public:
     bool loadMidiFugue (const juce::File&, juce::String& message);
     MidiFugueInfo midiFugueInfo() const;
 
+    fmodel::Cell currentFilter() const
+    {
+        return fmodel::nearest ((int) value ("filterModel"), (int) value ("filterType"), (int) value ("slope"));
+    }
     EqParams currentEqParams() const;                        // For the display of the curve
 
     // --- Evolution: the sound travels to a preset over 1 to 60 minutes (message thread unless noted) ---
@@ -225,6 +234,7 @@ private:
     // Mutation
     struct MutationParent
     {
+        bool extended = false;
         DronePreset preset = dronePresets::all[0];             // every field is overwritten from the parameters
         bool reverbMatched = true, eqMatched = true;          // false: the controls match no hall or EQ preset
     };
@@ -248,6 +258,7 @@ private:
     uint32_t mutationCounter = 0;
     juce::String cachedUserName;                              // own preset whose values are currently in memory
     PresetValues cachedUserValues;
+    juce::NamedValueSet savedPadSettings;
     std::atomic<bool> userCacheStale { false };               // Retrieve preset values from disk after loading a project.
     void readParameters();
     void render (juce::AudioBuffer<float>&, juce::MidiBuffer&, bool bypassed);
@@ -257,6 +268,13 @@ private:
 
     VoiceParams voiceParams;
     DroneParams droneParams;
+    using Bank = std::array<std::atomic<float>*, layerui::maxControls>;
+    std::array<std::array<Bank, drone::numSources + 1>, 5> banks {};
+    std::array<std::atomic<float>*, 5> generatorModes {}, pairSwitches {};
+    PresetValues bankDefaults;
+    // Offsets into the complete defaults list, so every preset writes each host ID exactly once.
+    std::array<std::array<size_t, layerui::space + 1>, 5> bankOffsets {};
+    std::array<size_t, 5> modeOffsets {};
     LabSynth synth;
     LabVoice previewVoice { voiceParams };
     std::atomic<int> previewRequest { -1 }; // -1 = no new order

@@ -91,6 +91,7 @@ inline float valueAt (const Lane& lane, int laneIndex, double progress, uint32_t
 inline int groupFor (const char* parameterId) noexcept
 {
     if (parameterId == nullptr) return space;
+    if (std::strncmp (parameterId, "gen", 3) == 0) return layers;
 
     const auto in = [parameterId] (std::initializer_list<const char*> ids) noexcept
     {
@@ -109,7 +110,7 @@ inline int groupFor (const char* parameterId) noexcept
     if (in ({ "droneMove", "droneTempo", "droneBeat", "droneDrift", "droneFilterMove",
               "droneWidth", "droneNoise", "droneNoiseColor", "droneDetune", "droneFade" }))
         return motion;
-    if (in ({ "cutoff", "resonance", "drive", "slope", "bassComp", "saturation" }))
+    if (in ({ "cutoff", "resonance", "drive", "slope", "filterModel", "filterType", "bassComp", "saturation" }))
         return filter;
     return space;                                           // reverb, EQ, fat stage, smooth, air, thin, found sounds
 }

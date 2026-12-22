@@ -236,7 +236,80 @@ juce::AudioProcessorValueTreeState::ParameterLayout FilterlaborProcessor::create
         std::make_unique<Float> (pid ("morphTonal"), "Surface Tonal", Range (0.0f, 100.0f, 0.1f), 70.0f, tonalText),
         std::make_unique<Float> (pid ("morphStretch"), "Surface Stretch", skewed (1.0f, 64.0f, 8.0f), 8.0f, unit ("x", 1)),
         std::make_unique<Float> (pid ("morphWidth"), "Surface Width", Range (3.0f, 100.0f, 0.1f), 25.0f, unit (" ct", 1))));
+    // A separate selector preserves all six normalised automation steps of droneSrc1..5.
+    auto generators = std::make_unique<Group> ("layerGenerators", "Layer Generators", "|");
+    const juce::StringArray modes { "Original", "Granular", "Wavetable", "FM", "Resonator", "Pulsar", "Spectral Freeze" };
+    for (int i = 1; i <= 5; ++i)
+    {
+        const auto n = juce::String (i);
+        const auto label = "Layer " + n + " ";
+        generators->addChild (std::make_unique<Choice> (juce::ParameterID ("genMode" + n, 1), label + "Generator", modes, 0));
+        auto axis = [&] (const char* id, const char* name, float initial)
+        {
+            generators->addChild (std::make_unique<Float> (juce::ParameterID (id + n, 1), label + name, Range (0, 1), initial));
+        };
+        const drone::GeneratorParams defaults;
+        axis ("genPosition", "Position", defaults.position);
+        axis ("genSize", "Size", defaults.size);
+        axis ("genSpread", "Spread", defaults.spread);
+        axis ("genDensity", "Density", defaults.density);
+        generators->addChild (std::make_unique<Float> (juce::ParameterID ("genTune" + n, 1), label + "Tune", Range (-24, 24, 0.01f), 0, unit (" st", 2)));
+    }
+    layout.add (std::move (generators));
+    for (int layer = 0; layer < 5; ++layer)
+    {
+        const auto n = juce::String (layer + 1);
+        auto group = std::make_unique<Group> ("layerBank" + n, "Layer " + n, "|");
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID ("genPair" + n, 1), "L" + n + " Stereo pair", false));
+        for (int source = 0; source <= layerui::space; ++source)
+            for (int j = 0; j < layerui::count (source); ++j)
+            {
+                if (source == drone::granular && (j < 4 || j == layerui::tune || j == layerui::choice)) continue;
+                const juce::ParameterID key (layerui::id (layer, source, j), 1);
+                const auto label = "L" + n + " " + (source == layerui::space ? "Stereo" : layerui::english[source]) + " " + layerui::hostName (source, j);
+                if (j == layerui::choice)
+                    group->addChild (std::make_unique<Choice> (key, label, layerui::choices (source), 0));
+                else
+                {
+                    const auto range = j == layerui::tune ? Range (-24, 24, .01f) : j == layerui::pan ? Range (-1, 1) : Range (0, 1);
+                    group->addChild (std::make_unique<Float> (key, label, range, layerui::initial (source, j)));
+                }
+            }
+        layout.add (std::move (group));
+    }
+    juce::StringArray modelNames;
+    for (int i = 0; i < fmodel::numModels; ++i) modelNames.add (fmodel::modelName (i));
+    layout.add (std::make_unique<Group> ("models", "Filter Matrix", "|",
+        std::make_unique<Choice> (pid ("filterModel"), "Filter Model", modelNames, 0),
+        std::make_unique<Choice> (pid ("filterType"), "Filter Type", juce::StringArray { "LP", "BP", "HP", "Notch", "Stages" }, 0)));
+    // Append these five selectors after the 1.1 matrix so every earlier host parameter stays in place.
+    auto reels = std::make_unique<Group> ("reels", "Granular Material", "|");
+    for (int i = 0; i < 5; ++i)
+        reels->addChild (std::make_unique<Choice> (juce::ParameterID (layerui::id (i, drone::granular, layerui::choice), 1),
+                         "L" + juce::String (i + 1) + " Granular Material", layerui::choices (drone::granular), 0));
+    layout.add (std::move (reels));
     return layout;
+}
+
+// Before separate model banks, the active model read the five granular parameters.
+static void migrateLayerBanks (juce::XmlElement& xml)
+{
+    if (xml.getIntAttribute ("genSchema") >= 2) return;
+    for (int i = 0; i < 5; ++i)
+        if (auto* mode = xml.getChildByAttribute ("id", "genMode" + juce::String (i + 1)))
+        {
+            const int source = drone::granular + mode->getIntAttribute ("value") - 1;
+            if (source <= drone::granular || source >= drone::numSources) continue;
+            for (int j : { 0, 1, 2, 3, (int) layerui::tune })
+                if (auto* prior = xml.getChildByAttribute ("id", layerui::id (i, drone::granular, j)))
+                {
+                    auto id = layerui::id (i, source, j);
+                    if (xml.getChildByAttribute ("id", id)) continue;
+                    auto* next = xml.createNewChildElement (prior->getTagName());
+                    next->setAttribute ("id", id);
+                    next->setAttribute ("value", prior->getDoubleAttribute ("value"));
+                }
+        }
 }
 
 FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
@@ -247,6 +320,23 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
       effect (effectVersion)
 {
     apvts.state.setProperty ("ambientView", ! effect, nullptr);
+    auto cache = [this] (const juce::String& id)
+    {
+        bankDefaults.emplace_back (id, apvts.getParameter (id)->getDefaultValue());
+        return apvts.getRawParameterValue (id);
+    };
+    for (int i = 0; i < 5; ++i)
+    {
+        modeOffsets[i] = bankDefaults.size();
+        generatorModes[i] = cache ("genMode" + juce::String (i + 1));
+        pairSwitches[i] = cache ("genPair" + juce::String (i + 1));
+        for (int s = 0; s <= layerui::space; ++s)
+        {
+            bankOffsets[i][s] = bankDefaults.size();
+            for (int j = 0; j < layerui::count (s); ++j)
+                banks[i][s][j] = cache (layerui::id (i, s, j));
+        }
+    }
     synth.addSound (new LabSound());
     for (int i = 0; i < numVoices; ++i)
         synth.addVoice (new LabVoice (voiceParams));
@@ -279,18 +369,21 @@ double FilterlaborProcessor::getTailLengthSeconds() const
     double tail = (double) juce::jmax (value ("aRelease"), 4.0f);
     if (effect && value ("inputOn") > 0.5f)
     {
-        // Effect: the filter of the input sounds, the more resonance and the lower the cutoff, the longer (slowest
-        // pole of the ladder), and from about 90% resonance it continues to oscillate by itself.
-        // the greatest feedback depends on saturation: below about 78%, the filter never vibrates by itself
-        const double k = LadderFilter::maxFeedback ((double) value ("saturation"))
-                         * juce::jmin (1.0, (double) value ("resonance") * (1.0 + 0.25 * (double) value ("droneMove")));
-        if (k >= 3.9)
+        const auto cell = currentFilter();
+        const double sat = value ("saturation");
+        const double res = std::min (1.0, (double) value ("resonance") * (1.0 + .25 * value ("droneMove")));
+        if (cell.model == fmodel::ladder && fmodel::cellFeedback (cell.model, res, sat) >= 3.9)
             return std::numeric_limits<double>::infinity();
         // lowest cutoff that the input can reach: filter movement, LFO and the offset of the channels pull it
         // downwards, the filter itself ends at 5 Hz (previously 20 Hz without LFO: up to four times too short)
         const double down = (double) value ("droneFilterMove") + (double) value ("lfoDepth") + 0.06 * (double) value ("droneWidth");
         const double lowest = juce::jmax (5.0, (double) value ("cutoff") * std::exp2 (-down));
-        tail = juce::jmax (tail, 6.9 / (6.283185307179586 * lowest * (1.0 - std::pow (k / 4.0, 0.25))));
+        const double sr = getSampleRate() > 0 ? getSampleRate() * (1 << oversamplingStages) : 192000.0;
+        // The OTA, diode and other models report their own oscillation threshold.
+        // Never limit resonance to the plotting range here. A host may ask from a
+        // different thread, so budget a complete phase transition without reading a slot.
+        const double transition = fmodel::phaseRow (cell.model) ? fmodel::Slot::phaseTransitionSeconds : 0.;
+        tail = juce::jmax (tail, transition + fmodel::ringSeconds (cell, lowest, res, sat, sr));
     }
     return tail + (reverbOn ? 1.5 * (double) value ("revDecay") + 0.5 : 0.0);
 }
@@ -326,6 +419,7 @@ void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     padScratch.setSize (2, maxBlock << oversamplingStages, false, true, false);
     padPlayer.prepare (sampleRate);
     padSource.setSampleRate (sampleRate);
+    materials.prepare (sampleRate);
     padCoeff = (float) (1.0 - std::exp (-1.0 / (0.020 * juce::jmax (1000.0, sampleRate))));
     padHoldLength = (long) std::lround (0.5 * sampleRate);
     padHold = 0;
@@ -377,7 +471,8 @@ void FilterlaborProcessor::readParameters()
     p.cutoffHz     = value ("cutoff");
     p.resonance    = value ("resonance");
     p.driveGain    = juce::Decibels::decibelsToGain (value ("drive"));
-    p.slope        = (int) value ("slope");
+    const auto cell = currentFilter();
+    p.model = cell.model; p.type = cell.type; p.slope = cell.slope;
     p.bassComp     = value ("bassComp");
     p.saturation   = value ("saturation");
     p.keyTrack     = value ("keyTrack");
@@ -411,6 +506,30 @@ void FilterlaborProcessor::readParameters()
     d.binauralGain  = juce::Decibels::decibelsToGain (value ("droneBinauralLevel"));
     d.layer         = { value ("droneL1"), value ("droneL2"), value ("droneL3"), value ("droneL4"), value ("droneL5") };
     d.source        = { (int) value ("droneSrc1"), (int) value ("droneSrc2"), (int) value ("droneSrc3"), (int) value ("droneSrc4"), (int) value ("droneSrc5") };
+    d.oversampling = 1 << oversamplingStages;
+    materials.beginBlock (d.generators);
+    for (size_t i = 0; i < d.generators.size(); ++i)
+    {
+        const int mode = (int) generatorModes[i]->load();
+        if (mode > 0) d.source[i] = drone::granular + mode - 1;
+        auto& g = d.generators[i];
+        const auto& controls = banks[i][d.source[i]];
+        g.local = true;
+        g.paired = pairSwitches[i]->load() > .5f;
+        for (size_t j = 0; j < g.stereo.size(); ++j) g.stereo[j] = banks[i][layerui::space][j]->load();
+        g.position = controls[0]->load();
+        g.size = controls[1]->load();
+        g.spread = controls[2]->load();
+        g.density = controls[3]->load();
+        for (int j = 0; j < 4; ++j) g.extra[j] = controls[4 + j]->load();
+        g.tune = controls[layerui::tune]->load();
+        g.pan = controls[layerui::pan]->load();
+        g.choice = controls[layerui::choice] ? (int) controls[layerui::choice]->load() : 0;
+        if (d.source[i] == drone::fm)
+            for (int op = 0; op < 4; ++op)
+                for (int j = 0; j < layerui::opSize; ++j)
+                    g.operators[op][j] = controls[layerui::opStart + op * layerui::opSize + j]->load();
+    }
     d.lift          = (int) value ("droneLift");
     d.smooth        = value ("droneSmooth");
     d.air           = value ("droneAir");
@@ -450,7 +569,7 @@ void FilterlaborProcessor::readParameters()
     // the drone runs through the same filter A as the voices
     d.cutoffHz = p.cutoffHz;   d.resonance = p.resonance;   d.driveGain = p.driveGain;
     d.bassComp = p.bassComp;   d.slope = p.slope;           d.iterations = p.iterations;
-    d.saturation = p.saturation;
+    d.saturation = p.saturation; d.model = p.model; d.type = p.type;
 }
 
 unsigned FilterlaborProcessor::foundCategoryMask() const
@@ -608,6 +727,36 @@ FilterlaborProcessor::PresetValues FilterlaborProcessor::factoryPresetValues (in
         if (auto* param = apvts.getParameter (id))
             values.push_back ({ id, choice > 0 ? param->convertTo0to1 (v) : param->getDefaultValue() });
     };
+    const auto start = values.size();
+    values.insert (values.end(), bankDefaults.begin(), bankDefaults.end());
+    if (choice >= dronePresets::wanderFirst)
+    {
+        const auto& scene = nocturne::patch (preset.wanderIndex);
+        auto put = [&] (size_t offset, float v)
+        {
+            auto& target = values[start + offset];
+            target.second = apvts.getParameter (target.first)->convertTo0to1 (v);
+        };
+        for (size_t i = 0; i < scene.layers.size(); ++i)
+        {
+            const auto& voice = scene.layers[i];
+            const auto& g = voice.g;
+            const auto offset = bankOffsets[i][voice.source];
+            put (modeOffsets[i], (float) std::max (0, voice.source - drone::granular + 1));
+            put (modeOffsets[i] + 1, g.paired ? 1.f : 0.f);
+            if (g.paired)
+                for (size_t j = 0; j < g.stereo.size(); ++j) put (bankOffsets[i][layerui::space] + j, g.stereo[j]);
+            put (offset, g.position); put (offset + 1, g.size);
+            put (offset + 2, g.spread); put (offset + 3, g.density);
+            for (size_t j = 0; j < g.extra.size(); ++j) put (offset + 4 + j, g.extra[j]);
+            put (offset + layerui::tune, g.tune); put (offset + layerui::pan, g.pan);
+            if (layerui::count (voice.source) > layerui::choice) put (offset + layerui::choice, (float) g.choice);
+            if (voice.source == drone::fm)
+                for (size_t op = 0; op < 4; ++op)
+                    for (size_t j = 0; j < layerui::opSize; ++j)
+                        put (offset + layerui::opStart + op * layerui::opSize + j, g.operators[op][j]);
+        }
+    }
     const auto& sound = preset.soundscape;
     if (withSamples || (choice > 0 && sound.mask != 0))
     {
@@ -684,12 +833,27 @@ void FilterlaborProcessor::applyDronePreset (int choice, bool switchDroneOn)
     choice = juce::jlimit (0, (int) dronePresets::count, choice);
     if (choice > 0 && dronePresets::all[choice - 1].soundscape.mask != 0)
         foundLibrary.restoreSlots (nullptr);
+    materials.restore (nullptr);
     applyPresetValues (factoryPresetValues (choice), switchDroneOn);
     selectDronePreset (choice, {});
 }
 
+static juce::NamedValueSet padSettings (const juce::ValueTree& state)
+{
+    juce::NamedValueSet result;
+    for (int i = 0; i < state.getNumProperties(); ++i)
+    {
+        const auto key = state.getPropertyName (i);
+        const auto text = key.toString();
+        if (text.startsWith ("gen") && (text.contains ("Axis") || text.endsWith ("Seconds")))
+            result.set (key, (int) state.getProperty (key));
+    }
+    return result;
+}
+
 void FilterlaborProcessor::selectDronePreset (int choice, const juce::String& user)
 {
+    savedPadSettings = padSettings (apvts.state);
     const bool own = user.isNotEmpty();
     apvts.state.setProperty ("dronePreset", own ? 0 : choice, nullptr);
     apvts.state.setProperty ("dronePresetName", ! own && choice > 0 ? juce::String::fromUTF8 (dronePresets::all[choice - 1].name) : juce::String(), nullptr);
@@ -757,12 +921,20 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
         if (auto* param = apvts.getParameter (v.first))
         {
             const float now = param->getValue();          // once read: File and comparison value must be the same
+            values.push_back ({ v.first, now });
+            // Keep the original preset schema when all extension parameters are at rest.
+            if (v.first.startsWith ("gen") && std::abs (now - param->getDefaultValue()) < 1.0e-7f) continue;
             auto* p = xml.createNewChildElement ("P");
             p->setAttribute ("id", v.first);
             p->setAttribute ("value", (double) param->convertFrom0to1 (now));
-            values.push_back ({ v.first, now });
         }
 
+    xml.setAttribute ("genSchema", 2);
+    auto* pads = xml.createNewChildElement ("LayerPads");
+    const auto settings = padSettings (apvts.state);
+    for (int i = 0; i < settings.size(); ++i)
+        pads->setAttribute (settings.getName (i).toString(), (int) settings.getValueAt (i));
+    materials.save (xml);
     if (value ("foundLink") > 0.5f) foundLibrary.saveSlots (xml);
     const auto file = userPresetFile (name);
     if (! file.getParentDirectory().createDirectory().wasOk() || ! xml.writeTo (file))
@@ -770,6 +942,7 @@ bool FilterlaborProcessor::saveUserDronePreset (const juce::String& rawName)
 
     cachedUserName = name;
     cachedUserValues = std::move (values);
+    materials.changed = false;
     selectDronePreset (0, name);
     return true;
 }
@@ -782,6 +955,7 @@ FilterlaborProcessor::PresetValues FilterlaborProcessor::userPresetValues (const
     if (xml == nullptr || ! xml->hasTagName ("DronePreset"))
         return values;
 
+    migrateLayerBanks (*xml);
     for (const auto& v : factoryPresetValues (0, xml->getChildByAttribute ("id", "foundOn") != nullptr))
         if (auto* param = apvts.getParameter (v.first))
         {
@@ -796,6 +970,25 @@ FilterlaborProcessor::PresetValues FilterlaborProcessor::userPresetValues (const
     return values;
 }
 
+static void restorePadSettings (juce::ValueTree state, const juce::XmlElement& xml)
+{
+    const auto* pads = xml.getChildByName ("LayerPads");
+    if (! pads) return;
+    auto copy = [&] (const juce::String& key)
+    {
+        if (pads->hasAttribute (key)) state.setProperty (juce::Identifier (key), pads->getIntAttribute (key), nullptr);
+        else state.removeProperty (juce::Identifier (key), nullptr);
+    };
+    for (int axis = 0; axis < 4; ++axis) copy ("genFilterAxis" + juce::String (axis));
+    for (int layer = 0; layer < 5; ++layer)
+        for (int model = 0; model <= layerui::space; ++model)
+        {
+            const auto prefix = layerui::id (layer, model, 0);
+            for (int axis = 0; axis < 4; ++axis) copy (prefix + "Axis" + juce::String (axis));
+            if (model == drone::granular || model == drone::spectralFreeze) copy (prefix + "Seconds");
+        }
+}
+
 bool FilterlaborProcessor::applyUserDronePreset (const juce::String& name, bool switchDroneOn)
 {
     auto values = userPresetValues (name);
@@ -808,7 +1001,11 @@ bool FilterlaborProcessor::applyUserDronePreset (const juce::String& name, bool 
     undoStack.clear();                       // as applyDronePreset
     evolutionArrived = false;
     if (auto xml = juce::parseXML (userPresetFile (name)))
+    {
+        materials.restore (xml.get());
+        restorePadSettings (apvts.state, *xml);
         if (xml->hasAttribute ("audioSlot0")) foundLibrary.restoreSlots (xml.get());
+    }
     applyPresetValues (values, switchDroneOn);
     cachedUserName = name;
     cachedUserValues = std::move (values);
@@ -816,12 +1013,39 @@ bool FilterlaborProcessor::applyUserDronePreset (const juce::String& name, bool 
     return true;
 }
 
+bool FilterlaborProcessor::renameUserDronePreset (const juce::String& name, const juce::String& next)
+{
+    if (name.isEmpty() || name != legalDronePresetName (name) || next.isEmpty() || next != legalDronePresetName (next)
+        || dronePresetNames().contains (next, true) || userDronePresetNames().contains (next, true)) return false;
+    const auto oldFile = userPresetFile (name), newFile = userPresetFile (next);
+    auto xml = juce::parseXML (oldFile);
+    if (! xml || ! xml->hasTagName ("DronePreset") || newFile.exists()) return false;
+    // Rename the saved version, even if a different sound is playing or there are unsaved edits.
+    xml->setAttribute ("name", next);
+    if (! xml->writeTo (newFile)) return false;
+    if (! oldFile.deleteFile())
+    {
+        newFile.deleteFile();
+        return false;
+    }
+    if (userDronePreset() == name) apvts.state.setProperty ("dronePresetUser", next, nullptr);
+    if (cachedUserName == name) cachedUserName = next;
+    if (apvts.state.getProperty ("evolveTargetUser").toString() == name)
+        apvts.state.setProperty ("evolveTargetUser", next, nullptr);
+    if (evolutionUser == name) evolutionTarget = evolutionUser = next;
+    return true;
+}
+
 bool FilterlaborProcessor::deleteUserDronePreset (const juce::String& name)
 {
+    if (name.isEmpty() || name != legalDronePresetName (name)) return false;
     const auto file = userPresetFile (name);
     if (! file.existsAsFile() || ! file.moveToTrash())
         return false;
 
+    if (evolutionUser == name) stopEvolution();
+    if (apvts.state.getProperty ("evolveTargetUser").toString() == name)
+        apvts.state.removeProperty ("evolveTargetUser", nullptr);
     if (userDronePreset() == name)
         apvts.state.setProperty ("dronePresetUser", juce::String(), nullptr);
     if (cachedUserName == name)
@@ -843,9 +1067,22 @@ void FilterlaborProcessor::reapplyDronePreset()
 
 bool FilterlaborProcessor::dronePresetChanged()
 {
+    if (materials.changed) return true;
     const auto user = userDronePreset();
     if (userCacheStale.exchange (false))
+    {
         cachedUserName.clear();
+        savedPadSettings = padSettings (apvts.state);
+        if (user.isNotEmpty())
+            if (auto xml = juce::parseXML (userPresetFile (user)))
+                if (auto* pads = xml->getChildByName ("LayerPads"))
+                {
+                    savedPadSettings.clear();
+                    for (int i = 0; i < pads->getNumAttributes(); ++i)
+                        savedPadSettings.set (juce::Identifier (pads->getAttributeName (i)), pads->getAttributeValue (i).getIntValue());
+                }
+    }
+    if (savedPadSettings != padSettings (apvts.state)) return true;
 
     if (user.isNotEmpty() && cachedUserName != user)
     {
@@ -1026,6 +1263,12 @@ void FilterlaborProcessor::finishEvolution()
         cachedUserName = evolutionUser;
         cachedUserValues = evolutionUserValues;
     }
+    if (evolutionUser.isEmpty()) materials.restore (nullptr);
+    else if (auto xml = juce::parseXML (userPresetFile (evolutionUser)))
+    {
+        materials.restore (xml.get());
+        restorePadSettings (apvts.state, *xml);
+    }
     selectDronePreset (evolutionChoice, evolutionUser);
     stopEvolution();
 }
@@ -1047,6 +1290,7 @@ FilterlaborProcessor::MutationParent FilterlaborProcessor::currentDronePreset() 
     p.mood = whole ("droneMood");               p.wave = whole ("droneWave");
     for (int i = 0; i < 5; ++i)
     {
+        parent.extended |= generatorModes[(size_t) i]->load() > 0 || pairSwitches[(size_t) i]->load() > .5f;
         p.src[i] = whole (("droneSrc" + juce::String (i + 1)).toRawUTF8());
         p.layer[i] = value (("droneL" + juce::String (i + 1)).toRawUTF8());
     }
@@ -1058,6 +1302,7 @@ FilterlaborProcessor::MutationParent FilterlaborProcessor::currentDronePreset() 
     p.fugue = whole ("droneFugue");             p.fugueMode = whole ("droneFugueMode");
     p.fugueCycle = value ("droneFugueCycle");
     p.cutoff = value ("cutoff");                p.resonance = value ("resonance");
+    p.model = whole ("filterModel"); p.type = whole ("filterType");
     p.driveDb = value ("drive");                p.slope = whole ("slope");
     p.bassComp = value ("bassComp");
     p.fat = value ("fat");                      p.fatColor = value ("fatColor");
@@ -1096,7 +1341,8 @@ DronePreset FilterlaborProcessor::mutatedChild (const MutationParent& parent, fl
 
     // The child gets the loudness of the parent, both measured with their hall over the same long window
     // (mutate::matched, a few seconds of work on this background or test thread). A child equal to its parent stays.
-    if (mutate::distance (parent.preset, child) > 0.0f)
+    // The offline matcher does not own live recordings. Never level against a different generator.
+    if (! parent.extended && mutate::distance (parent.preset, child) > 0.0f)
         child = mutate::matched (parent.preset, child, seconds, prerollSeconds, cancel).preset;
     return child;
 }
@@ -1592,6 +1838,9 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             outGuardHold.store (true, std::memory_order_relaxed);
     }
 
+    if (! bypassed && total > 0)
+        materials.record (buffer.getReadPointer (0), buffer.getReadPointer (1), total);
+
     // Transition to the bypass or back: plugin against the delayed input (as an instrument against silence)
     if (bypassMix != bypassTarget && total > 0)
     {
@@ -1671,6 +1920,8 @@ void FilterlaborProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     if (auto xml = apvts.copyState().createXml())
     {
+        xml->setAttribute ("genSchema", 2);
+        materials.save (*xml);
         foundLibrary.saveSlots (*xml);
         copyXmlToBinary (*xml, destData);
     }
@@ -1699,6 +1950,10 @@ void FilterlaborProcessor::setStateInformation (const void* data, int sizeInByte
                 stateRequest.store (true);
             }
             ++mutationGeneration;
+            migrateLayerBanks (*xml);
+            materials.forgetHistory();
+            materials.restore (xml.get());
+            xml->deleteAllChildElementsWithTagName ("LayerMaterial");
             foundLibrary.restoreSlots (xml.get());
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
             userCacheStale.store (true);
@@ -1707,6 +1962,13 @@ void FilterlaborProcessor::setStateInformation (const void* data, int sizeInByte
             const auto path = apvts.state.getProperty ("morphSource").toString();
             padSource.setFile (juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File());
         }
+}
+
+bool FilterlaborProcessor::freezeLayer (size_t layer, int seconds, bool spectral)
+{
+    if (layer >= 5) return false;
+    const int root = 24 + 12 * (int) value ("droneOct") + (int) value ("droneRoot");
+    return materials.freeze (LayerMaterials::slot (layer, spectral ? drone::spectralFreeze : drone::granular), 440.0 * std::exp2 ((root + drone.intervalNow[layer].load() - 69) / 12.0), seconds);
 }
 
 void FilterlaborProcessor::setPadSource (const juce::File& file)

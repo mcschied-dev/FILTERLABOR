@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include "DroneEngine.h"
+#include "Nocturnes.h"
 #include "FoundSounds.h"
 #include "ReverbPresets.h"
 #include "EqPresets.h"
@@ -42,6 +43,13 @@ struct DronePreset
     float airLines = drone::follows;            // Sparkle 0..1, drone::follows = follows the air
     drone::EnsembleParams ensemble {};
     found::Soundscape soundscape {};
+    int model = 0, type = 0;
+    int wanderIndex = -1;
+
+    const ReverbPreset& room() const noexcept
+    {
+        return wanderIndex < wander::count ? reverbPresets::get (reverb) : nocturne::bank[wanderIndex - wander::count].room;
+    }
 
     /** Calls fn (parameter ID, value) for each parameter that the preset sets. */
     template <typename Function>
@@ -63,6 +71,7 @@ struct DronePreset
         fn ("droneFugue", (float) fugue);           fn ("droneFugueMode", (float) fugueMode);
         fn ("droneFugueCycle", fugueCycle);
         fn ("cutoff", cutoff);                      fn ("resonance", resonance);
+        fn ("filterModel", (float) model); fn ("filterType", (float) type);
         fn ("drive", driveDb);                      fn ("slope", (float) slope);
         fn ("bassComp", bassComp);
         fn ("fat", fat);                            fn ("fatColor", fatColor);
@@ -77,7 +86,7 @@ struct DronePreset
         fn ("droneHold", ensemble.hold ? 1.0f : 0.0f);
         fn ("foundLink", soundscape.mask != 0 ? 1.0f : 0.0f);
         fn ("revMix", reverb > 0 ? reverbMix : 0.0f);
-        reverbPresets::get (reverb).forEach (fn);
+        room().forEach (fn);
         fn ("eqOn", eq > 0 ? 1.0f : 0.0f);
         eqPresets::get (eq).forEach (fn);
     }
@@ -99,6 +108,14 @@ struct DronePreset
         p.fugue = fugue;                p.fugueMode = fugueMode;        p.fugueCycle = fugueCycle;
         p.cutoffHz = cutoff;            p.resonance = resonance;
         p.driveGain = std::pow (10.0f, driveDb / 20.0f);
+        p.model = model; p.type = type;
+        if (wanderIndex >= 0)
+            for (size_t i = 0; i < p.source.size(); ++i)
+            {
+                const auto& layerVoice = nocturne::patch (wanderIndex).layers[i];
+                p.source[i] = layerVoice.source;
+                p.generators[i] = layerVoice.g;
+            }
         p.slope = slope;                p.bassComp = bassComp;
         p.binauralHz = binauralHz;      p.binauralGain = std::pow (10.0f, binauralDb / 20.0f);
         p.lift = lift;                  p.smooth = smooth;              p.air = air;
@@ -110,7 +127,7 @@ struct DronePreset
     }
 
     /** Apply the reverb settings included in the preset. */
-    ReverbParams reverbParams() const noexcept     { return reverbPresets::get (reverb).params (reverb > 0 ? reverbMix : 0.0f); }
+    ReverbParams reverbParams() const noexcept     { return room().params (reverb > 0 ? reverbMix : 0.0f); }
 
     /** Apply the EQ settings included in the preset (0 = off). */
     EqParams eqParams() const noexcept             { return eqPresets::get (eq).params (eq > 0); }
@@ -127,7 +144,42 @@ namespace dronePresets
            Chor = drone::choir, Schale = drone::bowl };                                    // generator
 
     inline constexpr int ambientFirst = 190;
-    inline constexpr int count = 215;
+    inline constexpr int ambientLast = 215;
+    inline constexpr int wanderFirst = ambientLast + 1;
+    // 1..235 are stable recall IDs for saved projects. Only the new bank is published in menus.
+    inline constexpr int first = wanderFirst + wander::count;
+    inline constexpr int count = first - 1 + nocturne::count;
+
+    constexpr DronePreset wanderPreset (int i)
+    {
+        const auto& scene = nocturne::patch (i);
+        DronePreset p {};
+        p.name = scene.name;
+        p.root = scene.midi % 12; p.octave = scene.midi / 12 - 2; p.mood = scene.mood; p.wave = Tri;
+        p.move = .46f; p.tempo = scene.pace; p.beat = .64f; p.drift = 2.8f;
+        p.filterMove = scene.sweep; p.width = .86f; p.noiseColor = 850; p.levelDb = scene.level;
+        p.fugueCycle = 120; p.binauralDb = -24;
+        p.cutoff = scene.cutoff; p.resonance = scene.resonance; p.driveDb = scene.drive; p.bassComp = .46f;
+        p.slope = scene.cell.slope; p.model = scene.cell.model; p.type = scene.cell.type;
+        p.reverb = scene.hall; p.reverbMix = scene.mix; p.fatColor = .46f; p.airLines = 0;
+        p.wanderIndex = i;
+        if (i >= wander::count)
+        {
+            const auto& score = nocturne::bank[i - wander::count];
+            p.move = .57f; p.beat = .67f; p.drift = 2.3f;
+            p.smooth = score.smooth; p.detune = .65f; p.saturation = .18f;
+            p.noise = score.noise; p.noiseColor = scene.cutoff * .88f;
+            p.ensemble = { true, score.density, score.seconds, false };
+        }
+        for (size_t j = 0; j < scene.layers.size(); ++j)
+        {
+            const auto& v = scene.layers[j];
+            p.src[j] = v.source < drone::granular ? v.source : drone::classic;
+            p.layer[j] = v.gain;
+        }
+        return p;
+    }
+    static_assert (wander::count == 20);
 
     //   Name, root, octave, chord, waveform, layer sources, motion, tempo, beating, drift, filter motion, width, noise,
     //   colour, layer levels and effects.
@@ -365,6 +417,26 @@ namespace dronePresets
         { "Ascheregen", Cis, 1, Dunkel, Tri, { Kl, Schw, Chor, Atem, Kl }, 0.551f, 0.508f, 0.406f, 4.134f, 0.269f, 0.9f, 0.299f, 488.8f, -2.7f, { 0.69f, 0.788f, 0.429f, 0.455f, 0.19f }, 0, bach::both, 60.0f, 342.0f, 0.026f, -1.0f, Pol3, 0.35f, 0.062f, 0.42f, 0.0f, -24.0f, 8, 0.375f, 0, 0.625f, 0.036f, 0, 0.43f, 0.653f, 0.413f, 0.459f, 0.0f, { true, 0.601f, 76.0f }, { found::sources (found::geophone, found::factory, found::thunder), -14.0f, 0.76f, 920.0f, 0.44f } },
         { "Nachtschicht", G, 2, Moll7, Tri, { Kl, Schw, Ober, Kl, Atem }, 0.408f, 0.769f, 0.249f, 1.378f, 0.149f, 0.85f, 0.204f, 977.6f, 2.8f, { 0.418f, 0.799f, 0.413f, 0.324f, 0.314f }, 0, bach::both, 60.0f, 473.0f, 0.018f, -2.0f, Pol3, 0.35f, 0.019f, 0.42f, 0.0f, -24.0f, 4, 0.395f, 0, 0.678f, 0.063f, 0, 0.4f, 0.412f, 0.249f, 0.363f, 0.0f, { true, 0.431f, 66.0f }, { found::sources (found::shortwave, found::roomTone, found::thunder), -14.0f, 0.78f, 1425.0f, 0.32f } },
         { "Morgennebel am See", C, 2, DurAdd9, Sine, { Kl, Ober, Chor, Atem, Ober }, 0.306f, 0.298f, 0.048f, 0.848f, 0.125f, 1.0f, 0.129f, 1144.0f, -1.0f, { 0.373f, 0.844f, 0.562f, 0.373f, 0.325f }, 0, bach::both, 60.0f, 570.0f, 0.008f, -1.0f, Pol4, 0.35f, 0.0f, 0.42f, 0.0f, -24.0f, 15, 0.465f, 0, 0.793f, 0.099f, 0, 0.56f, 0.22f, 0.138f, 0.148f, 0.0f, { true, 0.624f, 118.0f }, { found::sources (found::hydrophone, found::roomTone, found::field), -20.0f, 0.4f, 1835.0f, 0.51f } },
+        wanderPreset (0),  wanderPreset (1),  wanderPreset (2),  wanderPreset (3),  wanderPreset (4),
+        wanderPreset (5),  wanderPreset (6),  wanderPreset (7),  wanderPreset (8),  wanderPreset (9),
+        wanderPreset (10), wanderPreset (11), wanderPreset (12), wanderPreset (13), wanderPreset (14),
+        wanderPreset (15), wanderPreset (16), wanderPreset (17), wanderPreset (18), wanderPreset (19),
+        wanderPreset (20), wanderPreset (21), wanderPreset (22), wanderPreset (23), wanderPreset (24),
+        wanderPreset (25), wanderPreset (26), wanderPreset (27), wanderPreset (28), wanderPreset (29),
+        wanderPreset (30), wanderPreset (31), wanderPreset (32), wanderPreset (33), wanderPreset (34),
+        wanderPreset (35), wanderPreset (36), wanderPreset (37), wanderPreset (38), wanderPreset (39),
+        wanderPreset (40), wanderPreset (41), wanderPreset (42), wanderPreset (43),
+        wanderPreset (44), wanderPreset (45), wanderPreset (46), wanderPreset (47),
+        wanderPreset (48), wanderPreset (49), wanderPreset (50), wanderPreset (51),
+        wanderPreset (52), wanderPreset (53), wanderPreset (54), wanderPreset (55),
+        wanderPreset (56), wanderPreset (57), wanderPreset (58), wanderPreset (59),
+        wanderPreset (60), wanderPreset (61), wanderPreset (62), wanderPreset (63),
+        wanderPreset (64), wanderPreset (65), wanderPreset (66), wanderPreset (67),
+        wanderPreset (68), wanderPreset (69), wanderPreset (70), wanderPreset (71),
+        wanderPreset (72), wanderPreset (73), wanderPreset (74), wanderPreset (75),
+        wanderPreset (76), wanderPreset (77), wanderPreset (78), wanderPreset (79),
+        wanderPreset (80), wanderPreset (81), wanderPreset (82), wanderPreset (83),
+        wanderPreset (84), wanderPreset (85), wanderPreset (86), wanderPreset (87),
     };
 
     /**
@@ -373,22 +445,17 @@ namespace dronePresets
     */
     struct Group { const char* name; int first, last; };
 
+    static_assert (nocturne::count == 68);
     inline constexpr Group groups[] = {
-        { "Klassiker",              1, 14 },
-        { "Kopfhörer (binaural)",  15, 19 },
-        { "Tongeneratoren",        20, 25 },
-        { "Hell und leicht",       26, 31 },
-        { "Sanfte Entwürfe", 32, 39 },
-        { "Unter dem Fels", 40, 54 },
-        { "Lange Gezeiten", 55, 69 },
-        { "Holz und Filz", 70, 84 },
-        { "Stimmen im Hof", 85, 99 },
-        { "Wandelgänge", 100, 114 },
-        { "Seidenzüge", 115, 129 },
-        { "Porzellan", 130, 144 },
-        { "Saiten im Licht", 145, 159 },
-        { "Schilfwind", 160, 174 },
-        { "Über den Wolken", 175, 189 },
-        { "Ambient Drones", ambientFirst, count },
+        { "Zwischenlicht", first, first + 4 },
+        { "Nachtlinien", first + 5, first + 9 },
+        { "Fernstimmen", first + 10, first + 14 },
+        { "Tiefenfeld", first + 15, first + 19 },
+        { drone::atlas::families[0], first + 20, first + 27 },
+        { drone::atlas::families[1], first + 28, first + 35 },
+        { drone::atlas::families[2], first + 36, first + 43 },
+        { drone::atlas::families[3], first + 44, first + 51 },
+        { drone::atlas::families[4], first + 52, first + 59 },
+        { drone::atlas::families[5], first + 60, first + 67 },
     };
 }

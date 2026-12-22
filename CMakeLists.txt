@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-project(Filterlabor VERSION 1.0.0 LANGUAGES C CXX)
+project(Filterlabor VERSION 1.1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -113,6 +113,26 @@ add_executable(pad_test EXCLUDE_FROM_ALL tests/pad_test.cpp)
 #   cmake --build build --target compare_test && ./build/compare_test
 add_executable(compare_test EXCLUDE_FROM_ALL tests/compare_test.cpp)
 
+# Filter vocabulary, pole mixer and linear four pole cascade:
+#   cmake --build build --target filtermodels_test && ./build/filtermodels_test
+add_executable(filtermodels_test EXCLUDE_FROM_ALL tests/filtermodels_test.cpp)
+
+# OTA cascade and state variable filter against their formulas and Runge-Kutta references:
+#   cmake --build build --target ota_test && ./build/ota_test   (svf_test the same, about 2 minutes)
+add_executable(ota_test EXCLUDE_FROM_ALL tests/ota_test.cpp)
+target_include_directories(ota_test PRIVATE Source)   # the test includes "OtaCascade.h" without a path
+add_executable(svf_test EXCLUDE_FROM_ALL tests/svf_test.cpp)
+
+# Filter slot (every cell of the matrix, fades between cells):
+#   cmake --build build --target slot_test && ./build/slot_test
+add_executable(slot_test EXCLUDE_FROM_ALL tests/slot_test.cpp)
+add_executable(diode_test EXCLUDE_FROM_ALL tests/diode_test.cpp)
+target_include_directories(diode_test PRIVATE Source)
+add_executable(lpg_test EXCLUDE_FROM_ALL tests/lpg_test.cpp)
+add_executable(phase_test EXCLUDE_FROM_ALL tests/phase_test.cpp)
+target_include_directories(lpg_test PRIVATE Source)
+target_include_directories(phase_test PRIVATE Source)
+
 # Exercise the processor with stuck notes, voice stealing, output protection, reverb, state and presets.
 #   cmake --build build --target processor_test && ./build/processor_test_artefacts/Release/processor_test
 juce_add_console_app(processor_test PRODUCT_NAME "processor_test")
@@ -174,16 +194,28 @@ target_include_directories(flaeche PRIVATE Source)
 enable_testing()
 set_source_files_properties(Source/UiLanguage.cpp PROPERTIES
     COMPILE_DEFINITIONS "FILTERLABOR_UI_PREVIEW=$<STREQUAL:$<TARGET_PROPERTY:NAME>,ui_preview>")
+add_test(NAME layer_editor_test COMMAND ui_preview ${CMAKE_BINARY_DIR}/layer_editor.png 1240 drone)
+set_tests_properties(layer_editor_test PROPERTIES ENVIRONMENT "FL_LAYER_MODE=1;FL_MOUSE=1")
+add_test(NAME filter_matrix_test COMMAND ui_preview ${CMAKE_BINARY_DIR}/filter_matrix.png 1240 drone)
+set_tests_properties(filter_matrix_test PROPERTIES ENVIRONMENT "FL_MATRIX=1;FL_MOUSE=1")
+add_test(NAME preset_manager_test COMMAND ui_preview)
+set_tests_properties(preset_manager_test PROPERTIES ENVIRONMENT "FL_MANAGER_TEST=1")
+add_test(NAME wander_test COMMAND processor_test)
+set_tests_properties(wander_test PROPERTIES ENVIRONMENT "FL_WANDER_TEST=1")
+add_test(NAME ambient_start_test COMMAND ui_preview)
+set_tests_properties(ambient_start_test PROPERTIES ENVIRONMENT "FL_AMBIENT_DEFAULT=1")
 add_test(NAME language_test COMMAND ui_preview)
 set_tests_properties(language_test PROPERTIES ENVIRONMENT "FL_LANGUAGE_TEST=1")
 add_test(NAME theme_test COMMAND ui_preview)
 set_tests_properties(theme_test PROPERTIES ENVIRONMENT "FL_THEME_TEST=1")
 add_test(NAME weather_test COMMAND ui_preview)
 set_tests_properties(weather_test PROPERTIES ENVIRONMENT "FL_WEATHER_TEST=1")
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test processor_test pack_test ui_preview)
-foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test processor_test)
+add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
+foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
+# Keep wall-clock budgets independent of concurrent renders and sample loaders.
+set_tests_properties(slot_test drone_test weather_test found_test processor_test PROPERTIES RUN_SERIAL TRUE)
 # The preset pack, full windows (20 s preroll, 30 s measured, level against six factory presets, about 20 s)
 add_test(NAME pack_test COMMAND pack_test ${CMAKE_SOURCE_DIR}/presets/wandel-pack)
 # The installer of the pack in throw-away home folders (never the real one, a few seconds)
@@ -214,6 +246,6 @@ juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData
     Assets/Ambient/nachtschicht.png
     Assets/Ambient/morgennebel.png)
 foreach(target Filterlabor FilterlaborFX processor_test pack_test ui_preview)
-    target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp)
+    target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp Source/LayerMaterials.cpp)
     target_link_libraries(${target} PRIVATE AmbientImages)
 endforeach()

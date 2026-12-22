@@ -356,7 +356,7 @@ int main()
 
     // --- Sound generators (DroneSources.h) ---
     {
-        static const char* names[] = { "Klassisch", "Schwarm", "Obertoene", "Atem", "Chor", "Klangschale" };
+        static const char* names[] = { "Klassisch", "Schwarm", "Obertoene", "Atem", "Chor", "Klangschale", "Granular", "Wavetable", "FM", "Resonator", "Pulsar", "Spectral" };
 
         // renders and retains the last seconds of both channels; switchTo >= 0 switches the source of all layers at
         // switchAt
@@ -398,7 +398,7 @@ int main()
             std::printf ("%-12s alle Schichten: Spitze %.3f  RMS %.3f  Seite %.3f\n", names[s], res.peak, res.rms, res.side);
             if (! res.finite || res.peak > 1.0 || res.rms < 0.01 || res.rms > 0.5) clean = false;
         }
-        check (clean, "Quellen: alle sechs laufen sauber, Pegel im sinnvollen Bereich");
+        check (clean, "Quellen: alle Generatoren laufen sauber, Pegel im sinnvollen Bereich");
 
         // Overtones: harmonic series over 110 Hz
         {

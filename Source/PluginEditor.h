@@ -147,6 +147,7 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void extend (juce::RangedAudioParameter&, std::function<void()> onExtended);
     void setItem (int i, const juce::String& text);            // Change text of an entry (name of the MIDI file)
     void setOrder (std::vector<int> valuesInMenuOrder);        // Menu and wheel show the values in this order
 
@@ -154,7 +155,11 @@ private:
     juce::StringArray items;
     std::vector<int> order;                                     // values of the parameter in the order of the menu
     juce::Colour colour;
-    int index = 0;
+    void choose (int);
+    int current() const { return extra > 0 ? baseCount + extra - 1 : index; }
+    int index = 0, extra = 0, baseCount = 0;
+    std::function<void()> onExtension;
+    std::unique_ptr<juce::ParameterAttachment> extension;
     juce::LookAndFeel_V4 menuLook;
     juce::ParameterAttachment attach;
 };
@@ -352,7 +357,7 @@ private:
     Layout layout() const;
 
     FilterlaborProcessor& proc;
-    int slope = 3;
+    fmodel::Cell shownCell;
     std::array<float, 4> glow { 0.0f, 0.0f, 0.0f, 0.0f };
     float shownRes = -1.0f, shownDrive = -1000.0f;      // Recently drawn values
     float inShown = 0.0f;                               // Effect version: tip at the input
@@ -366,6 +371,12 @@ class DroneLanes final : public juce::Component
 {
 public:
     explicit DroneLanes (FilterlaborProcessor&);
+    ~DroneLanes() override;
+    void editLayer (int);
+    void refreshLanguage();
+    bool expanded() const { return editor != nullptr; }
+    void mouseDown (const juce::MouseEvent&) override;
+    std::function<void()> onLayout;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -376,7 +387,10 @@ private:
     juce::Rectangle<int> lane (int i) const;
 
     FilterlaborProcessor& proc;
-    juce::OwnedArray<ParamBar> levels;
+    juce::OwnedArray<ParamBar> levels, master;
+    juce::OwnedArray<TextKnob> edit;
+    std::unique_ptr<class LayerEditor> editor;
+    int editing = -1;
     juce::OwnedArray<ChoiceDrop> sources;                      // generator per layer
     std::array<std::array<float, historySize>, 5> history {};
     std::array<int, 5> shown { -12, 0, 7, 12, 19 };            // Tone per layer in semitones, how it sounds straight
@@ -620,6 +634,9 @@ private:
     FilterlaborProcessor& proc;
     OutputSpectrum spectrum;
     ResponseView response;
+    TextKnob filterButton { "Filter" };
+    std::unique_ptr<class FilterMatrixPanel> matrix;
+    void refreshFilter();
     CircuitView circuit;
     DroneLanes lanes;
     ReverbView reverbView;
@@ -704,7 +721,12 @@ private:
     ActionDrop labPresets;
     void updateLabPreset();
     ActionDrop hallPresets;
-    juce::String menuDeleteName;                // User preset targeted by Delete in the open menu
+    std::unique_ptr<class PresetManager> manager;
+    juce::ScopedMessageBox presetDialog;
+    TextKnob presetUp { ui::U ("↑") }, presetDown { ui::U ("↓") }, presetManage { ui::U ("☰") };
+    void loadPreset (int, const juce::String&);
+    void stepPreset (int);
+    void openPresetManager();
     void updateHallPreset();
     ActionDrop presets;
     TextKnob presetReset { "Reset" }, presetSave { "Speichern" };
@@ -712,7 +734,7 @@ private:
     juce::StringArray menuUserPresets;          // own presets, as they are in the currently open menu
     bool namingPreset = false;
     int presetTick = 0;
-    void beginPresetNaming();
+    void beginPresetNaming (bool copy = false);
     void endPresetNaming (bool save);
     int tab = 0;
     std::vector<juce::Component*> labOnly, droneOnly, hallOnly, foundOnly, eqOnly, smoothOnly;

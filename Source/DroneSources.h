@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -15,7 +16,7 @@
 */
 namespace drone
 {
-    enum Source { classic = 0, swarm, overtones, breath, choir, bowl, numSources };
+    enum Source { classic = 0, swarm, overtones, breath, choir, bowl, granular, wavetable, fm, resonator, pulsar, spectralFreeze, numSources };
 
     inline uint32_t xorshift (uint32_t& s) noexcept
     {
@@ -88,6 +89,7 @@ namespace drone
     /** What a source needs to know in the control tick. */
     struct SourceControl
     {
+        float tilt = .5f, colour = .5f, voices = 1;
         double f0 = 110.0;              // fundamental frequency of the layer in Hz
         double sampleRate = 192000.0;
         float  realSeconds = 0.0003f;   // Duration of a control tick
@@ -221,7 +223,7 @@ namespace drone
 
         void control (const SourceControl& c) noexcept
         {
-            const float vowelPos = 2.0f + 2.0f * vowel.advance (c.wanderSeconds, rng);          // 0..4
+            const float vowelPos = std::clamp (2.0f + 2.0f * vowel.advance (c.wanderSeconds, rng) + 4 * (c.colour - .5f), 0.0f, 4.0f);          // 0..4
             const float depth = swellDepth * (0.25f + 0.75f * c.depth);
             const float alpha = 0.28f * 3.14159265f * c.width;                                  // Difference in fade rate between channels
             const float ca = std::cos (alpha), sa = std::sin (alpha);
@@ -244,11 +246,14 @@ namespace drone
                 auto& p = partials[(size_t) i];
                 // Detuning: at 100% the stored ratio (bit-accurate as before), below it proportionally, at 0 pure
                 const double ratio = c.detune >= 1.0f ? p.ratio : p.base * std::exp2 ((double) (c.detune * p.cents) / 1200.0);
-                const double f = c.f0 * ratio + (double) (p.offsetHz * c.beat);
+                double f = c.f0 * ratio + (double) (p.offsetHz * c.beat);
+                if (c.colour != .5f && (source == overtones || source == bowl))
+                    f *= std::exp2 (.018 * (c.colour - .5) * (p.order - 1));
                 p.freq = f;
                 float a = (f > 12.0 && f < limit) ? p.amp : 0.0f;
                 if (source == choir)
                     a *= formant ((float) f, vowelPos, floorLevel);
+                if (c.tilt != .5f) a *= std::pow (p.order, 1.8f * (c.tilt - .5f));
                 sumPlain += a * a;
                 if (smoothing)
                 {
@@ -263,7 +268,8 @@ namespace drone
             const float energy = sum > 0.5f * sumPlain ? sum : 0.5f * sumPlain;
             const float scale = energy > 1.0e-12f ? 0.8f / std::sqrt (energy) : 0.0f;
             // Fade: own control or as before the beat
-            const float fadeRate = c.fading < 0.0f ? c.beat : c.fading;
+            float fadeRate = c.fading < 0.0f ? c.beat : c.fading;
+            if (source == breath) fadeRate *= 2 * c.colour;
 
             for (int i = 0; i < count; ++i)
             {
@@ -409,7 +415,7 @@ namespace drone
 
                 float pan = c.pan + c.width * place[v];
                 pan = pan < -1.0f ? -1.0f : (pan > 1.0f ? 1.0f : pan);
-                const float g = 0.42f * level[v];                       // Sum of squares about 0.7
+                const float g = 0.42f * level[v] * std::clamp (1 + 6 * c.voices - v, 0.0f, 1.0f);                       // Sum of squares about 0.7
                 gl[v] += 0.05f * (g * std::sqrt (0.5f * (1.0f - pan)) - gl[v]);
                 gr[v] += 0.05f * (g * std::sqrt (0.5f * (1.0f + pan)) - gr[v]);
             }

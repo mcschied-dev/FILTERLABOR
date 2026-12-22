@@ -24,7 +24,7 @@ New instrument sessions open in **Ambient** with the drone stopped. Filterlabor 
 
 **Studio** gives you access to all the sound controls. **Ambient** replaces them with a landscape, a sound menu and a small set of playback and picture controls.
 
-![Ambient view with the landscape and playback controls](bilder/manual/ambient.png)
+![Ambient view with the landscape and playback controls](bilder/dark/ambient.png)
 
 ### The header
 
@@ -46,7 +46,7 @@ The language and colour theme are saved locally and shared by the standalone app
 
 Factory sound names and built-in scene names follow the selected language. Your own preset names and imported images keep their names.
 
-![Studio controls in the dark colour theme](bilder/manual/dark.png)
+![Studio controls in the dark colour theme](bilder/dark/dark.png)
 
 ### Resizing
 
@@ -127,7 +127,7 @@ The main signal passes through the filter, Fat, reverb, EQ, Smooth, Gain and out
 
 ## 3. Lab
 
-![Lab with the filter response, circuit, oscillators and envelopes](bilder/manual/lab.png)
+![Lab with the filter response, circuit, oscillators and envelopes](bilder/dark/lab.png)
 
 Lab is the playable synthesizer. It has eight voices, two main oscillators per voice, a sub oscillator, noise and a separate filter for each voice.
 
@@ -149,7 +149,9 @@ Selecting a sound changes the oscillators, envelopes, filter settings, cutoff LF
 
 **Reset Lab** at the bottom left restores the settings of **Init**. It also resets Fat, Colour and Reverb mix. These controls are shared with the drone and FX input.
 
-### Filter A · Transistor ladder
+### Transistor ladder and filter matrix
+
+Click the model above the graph to choose a response. The table below describes the transistor ladder. See [Drone presets](#9-presets) for the other models and XY controls.
 
 | Control | What it does | Range | Default |
 |---|---|---|---|
@@ -235,7 +237,7 @@ The four pages are **Motion**, **Sound**, **MIDI & FX** and **Evolve**.
 
 ### Drone generator
 
-![Drone in Basic mode with the Motion page open](bilder/manual/drone-basis.png)
+![Drone in Basic mode with the Motion page open](bilder/dark/drone-basis.png)
 
 | Control | What it does | Range | Default |
 |---|---|---|---|
@@ -294,7 +296,7 @@ Every generator menu offers the same six choices. All five initially use **Class
 
 ### Basic and Ensemble
 
-![Drone in Ensemble mode with changing voice levels](bilder/manual/drone-ensemble.png)
+![Drone in Ensemble mode with changing voice levels](bilder/dark/drone-ensemble.png)
 
 **Basic** keeps the selected arrangement of intervals unless a piece supplies new notes. The history shows the interval of each layer in semitones.
 
@@ -346,7 +348,7 @@ The **Smoothness** control here changes the generators themselves. The **Smooth*
 
 ### MIDI & FX
 
-![Drone MIDI and FX page with a running piece](bilder/manual/drone-midi-fx.png)
+![Drone MIDI and FX page with a running piece](bilder/dark/drone-midi-fx.png)
 
 | Control | What it does | Range | Default |
 |---|---|---|---|
@@ -388,7 +390,7 @@ For the generated sine pair with the least additional processing, set Fat and Re
 
 ### Evolve
 
-![Drone Evolve page with Evolution and Mutation controls](bilder/manual/drone-evolve.png)
+![Drone Evolve page with Evolution and Mutation controls](bilder/dark/drone-evolve.png)
 
 #### Evolution
 
@@ -415,7 +417,7 @@ See [Changing the sound over time](#10-changing-the-sound-over-time) for the beh
 
 ## 5. Reverb
 
-![Reverb controls and decay time by frequency](bilder/manual/hall.png)
+![Reverb controls and decay time by frequency](bilder/dark/hall.png)
 
 The **Reverb** tab controls one shared stereo reverb. Played notes, the drone, the sound surface and the FX input use **Reverb mix** in Output. The three recording tracks use **Reverb send** in Samples and **Reverb** in the Mixer.
 
@@ -494,7 +496,7 @@ Pinned recordings remain eligible regardless of their category or licence. With 
 
 ### Sources
 
-![Sounds Sources page with category counts and download settings](bilder/manual/sounds-sources.png)
+![Sounds Sources page with category counts and download settings](bilder/dark/sounds-sources.png)
 
 The twelve checkboxes select the folders used for automatic playback and random downloads. All twelve are checked initially.
 
@@ -533,7 +535,7 @@ See [Found Sounds](#11-found-sounds) for setup and licence information.
 
 ### Browser
 
-![Local recording browser with preview and track menus](bilder/manual/sounds-browser.png)
+![Local recording browser with preview and track menus](bilder/dark/sounds-browser.png)
 
 The Browser works with one category at a time. It initially opens **Local** in the first checked category.
 
@@ -567,7 +569,7 @@ With drone gives priority to starred CC0 recordings within each folder. If a fol
 
 ### Mixer
 
-![Three recording tracks with independent mixer settings](bilder/manual/sounds-mixer.png)
+![Three recording tracks with independent mixer settings](bilder/dark/sounds-mixer.png)
 
 The Mixer has the same five controls for **Track 1**, **Track 2** and **Track 3**. The settings stay with the track when its recording changes.
 
@@ -587,7 +589,7 @@ Automatic playback also varies the excerpt, panorama and playback gain independe
 
 ### Surface
 
-![Sound surface with a selected recording and chord diagram](bilder/manual/sounds-surface.png)
+![Sound surface with a selected recording and chord diagram](bilder/dark/sounds-surface.png)
 
 The Surface page turns a recording into a repeating texture using its spectrum and the pitches of the drone.
 
@@ -608,7 +610,7 @@ For the complete procedure, see [Make a sound surface](#make-a-sound-surface).
 
 ## 7. EQ
 
-![Equalizer with four bands, live spectrum and filter response](bilder/manual/eq.png)
+![Equalizer with four bands, live spectrum and filter response](bilder/dark/eq.png)
 
 The equalizer processes the combined stereo signal after reverb. It has four bands in series.
 
@@ -670,7 +672,7 @@ For the remaining controls and the reduction display, open Smooth.
 
 ## 8. Smooth
 
-![Smooth with the sensitivity curve and actual reduction graph](bilder/manual/smooth.png)
+![Smooth with the sensitivity curve and actual reduction graph](bilder/dark/smooth.png)
 
 Smooth detects narrow peaks in the combined output and applies up to four stereo-linked cuts. It works independently of the EQ switch and processes the signal after EQ.
 
@@ -726,46 +728,42 @@ For a fixed cut at a chosen frequency, use a Bell or Notch in EQ.
 
 Open the sound menu in Ambient or the preset menu on the Drone tab.
 
-There are 215 factory Drone presets in 16 groups. The first group, **Ambient Drones**, has 26 sounds with matching built-in landscapes. The other 189 sounds are under **Sound Generators**.
+Version 1.1.2 offers 48 Atlas presets in six groups and 20 Nocturnes presets in four groups. Each uses five layers, at least one stereo pair, an evolving ensemble and a wide reverb with its own decay. The first press of **Start** in a fresh Ambient instrument plays **First Light in the Valley**.
 
-| Group | Presets |
-|---|---:|
-| **Ambient Drones** | 26 |
-| **Classics** | 14 |
-| **Headphones (binaural)** | 5 |
-| **Sound generators** | 6 |
-| **Bright and light** | 6 |
-| **Gentle sketches** | 8 |
-| **Under the rock** | 15 |
-| **Long tides** | 15 |
-| **Wood and felt** | 15 |
-| **Courtyard voices** | 15 |
-| **Passages** | 15 |
-| **Silk trails** | 15 |
-| **Porcelain** | 15 |
-| **Strings in the light** | 15 |
-| **Wind in the reeds** | 15 |
-| **Above the clouds** | 15 |
+Try **Distant Voices → Between Voices**. Open **Studio → Drone**, edit the Mid layer and try the first XY pad for grain position and length. **Stereo** controls the detuning, LFO phase and width of this layer. Sub keeps a single voice. The granular menu begins with Wave, Far Voices, Rain Glass, Felt Notes, Bowed Air and Bell Swells. The six submenus below them contain the 48 Atlas sources. Each Atlas preset puts its matching source on layer 2. Open that layer with **Edit** and try the first XY pad for position and duration, the second for spread and density. Files and Live Freeze override the built-in choice until you select **Built-in**. Live Freeze captures the most recent 1, 2, 5 or 10 seconds of stereo output. Let the mix play first. The standalone app has no microphone input.
 
-Selecting a named factory or user Drone preset starts the drone immediately. If it is already playing, it continues with the new settings.
+Click the model above the frequency graph or next to **Master** in the layer editor. The eight rows offer 58 settings. The first six cover low pass, band pass, high pass and notch where available. Low Pass Gate links level to brightness. The 6 dB gate has no resonance. Allpass and Phaser use the four slope slots for 4, 6, 8 or 12 stages. In a DAW these slots retain the original slope names. Entering the phase chain or changing stage count takes 360 ms, including 300 ms of silent preparation. Switching just the mode at a fixed stage count takes 60 ms. A dot marks an unavailable combination. The first global XY pad controls cutoff and resonance. The second controls drive and saturation. Linear, Low Pass Gate, Allpass and Phaser have no saturation, so try assigning the Y axis to Width. Use the menus under each pad to change the targets. Double-click a pad to reset the two parameters to their defaults. **Back** or Escape closes the matrix.
 
-**Default**, at the top of Sound Generators, restores the initial Drone preset values and leaves the playback switch unchanged.
+| Group | Sounds | Try |
+|---|---:|---|
+| Half Light | 5 | Clouds over the Lake |
+| Night Lines | 5 | Distant Windows |
+| Distant Voices | 5 | Rain in the Stairwell |
+| Deep Field | 5 | Under the Radio Tower |
+| Wave Gardens | 8 | Iris Drift |
+| Glass Choirs | 8 | Glass Hymn |
+| Twin Horizons | 8 | Slow Twin |
+| Velvet Circuits | 8 | Soft Relay |
+| Low Orbits | 8 | Dark Current |
+| Breath & Bow | 8 | Vowel Mist |
 
-The Ambient Drones presets use Ensemble and include settings for three categories of recordings. They work without any recordings installed. Loading one directly sets the recording tracks back to automatic selection.
+Use **↑ / ↓** in Ambient or on the Drone tab to step through the 68 factory sounds followed by your own presets in natural name order. The list wraps in both directions. The keyboard arrows work when the view has focus. Left and right in Ambient still change the picture. If the current sound has unsaved changes, cancel the switch to keep editing.
 
-The five Headphones presets use frequency differences of 2, 6, 10, 18 and 40 Hz. Fat and Reverb mix are zero in these presets.
+Open **☰** in Drone or **Manage presets** in the sound menu. Search by bank or name. Selecting a row leaves playback alone. Double-click or choose **Edit in Studio** to open the selection. Under **My presets**, edit the name and click **Rename** to change the saved name while retaining your current edits. **Save sound as …** always copies the current sound shown at the bottom of the panel.
+
+Choosing a named factory or user Drone preset starts the drone immediately. **Default** below the factory groups restores the initial values and leaves the playback switch unchanged. Previous projects retain their original preset names and parameters.
 
 ### Saving your own Drone presets
 
 1. Set up the drone, filter, reverb and EQ.
 2. If you also want to save the recording mixer and track assignments, select **With drone** in Samples.
-3. Open Drone and click **Save**.
+3. Open Drone and click **Save as …** for a factory sound.
 4. Enter a name of up to 48 characters.
 5. Press Return or click **OK**.
 
 Press Escape or click **Cancel** to abandon the operation. A red border around the name field indicates that the name is empty or the file could not be saved.
 
-Saving under an existing user preset name overwrites that preset. Use another name to keep both versions.
+After editing a user preset, the lit **Save** button updates that file directly. Ambient also shows **Save** while a sound is changed. To keep both versions, use **Save sound as …** in the manager and choose a new name. Duplicate names are rejected.
 
 Your presets appear under **User presets**. Each is an XML file in:
 
@@ -775,7 +773,7 @@ A star after the selected preset name indicates that one or more compared parame
 
 **Reset** reloads the selected preset. It leaves the drone's playback switch unchanged.
 
-To delete a user preset, select it, open the menu again and choose **Move to trash:** followed by its name. This moves the XML file to the Trash.
+To remove a user preset, open the manager, select its row and choose **Delete**, then confirm with **Delete now**. Only the XML moves to the Trash. Factory presets are read-only.
 
 ### The Wandel preset pack
 
@@ -821,7 +819,9 @@ The pack's own description, with the measured level, peak and roughness of each 
 | Sample playback mode | Free or With drone. |
 | Additional sample settings when saved With drone | Samples switch, Level, Density, Colour, Reverb send, checked categories, all three Mixer strips and the track assignments. |
 
-Pinned recordings are stored by category and file name. The preset does not contain the recording audio.
+Pinned recordings on the Sounds tab are stored by category and file name. The preset leaves those audio files in the library.
+
+**Before sharing a user preset or project**, check the layer sources. Live Freeze embeds captured audio from the stereo mix in the saved state. A file loaded into a layer is referenced by its absolute path and must travel separately. Even inactive generators can retain a capture or path. On each layer check Granular, Wavetable and Spectral Freeze. Choose **Built-in** for each source you want to clear, restore the original generator choices and save a separate copy.
 
 ### What a Drone preset leaves out
 
@@ -1002,7 +1002,7 @@ Double-click the landscape to switch full-screen mode. In full screen, the contr
 
 The left and right arrow keys change scenes or gallery pages. Escape first closes the gallery, then leaves full screen, then returns to Studio.
 
-Each of the 26 Ambient Drones presets has a matching built-in scene. When Hold image is off, selecting one of these sounds recalls its scene. Choosing a picture manually stops the slideshow.
+Each of the 68 factory presets has a matching built-in scene. When Hold image is off, selecting one of these sounds recalls its scene. Choosing a picture manually stops the slideshow.
 
 The project remembers the selected image, Motion and Hold image. Leaving Ambient stops the slideshow. Imported images remain still.
 
@@ -1163,7 +1163,7 @@ The project stores the extracted music. Loading another MIDI file replaces the c
 
 ## 13. Filterlabor FX
 
-![Filterlabor FX with its stereo input controls and input meter](bilder/manual/fx.png)
+![Filterlabor FX with its stereo input controls and input meter](bilder/dark/fx.png)
 
 Filterlabor FX is the stereo audio effect. Insert it on an audio track and open Lab. The **FX** mark appears beside the title, and the first row of **Filter A · Transistor ladder** contains the input controls.
 
@@ -1249,12 +1249,16 @@ Recordings and personal images remain separate files. When moving a project, cop
 
 ## 15. Limits and known issues
 
+Version 1.1.2 retains the original granular material indices 0 to 5 in projects and XML. The material parameter now has 54 positions. Check any host automation recorded for **Granular Material** in 1.1.0, as normalized lane values may resolve to a different position.
+
 ### Filter and generators
 
 - At high resonance, self-oscillation can fall slightly below the displayed cutoff. The size of the difference depends on feedback.
 - Strong Drive can leave substantial low-frequency energy in the output. Watch Peak and Guard when adjusting it.
 - The triangle oscillator can produce aliasing at high pitches and under strong nonlinear processing.
-- Rapid automation of Resonance, Drive and Bass comp. on played notes can produce abrupt changes. Take particular care with high Drive and very low Saturation.
+- Played notes smooth Resonance and Bass comp. over a few milliseconds. Rapid Drive changes can still produce abrupt level changes.
+- The response graph and Unmask limit feedback to 3.9 for the transistor ladder and OTA cascade, each using its own feedback range. The audio path can still self-oscillate. With Input enabled, Filterlabor FX reports an infinite tail if resonance, including Motion, can reach the OTA oscillation threshold.
+- Compare levels when changing models. At high resonance a Diode Ladder with little bass compensation can be quieter than the transistor ladder. A Low Pass Gate gets quieter as you lower Cutoff. The two notch models can also differ in level.
 - Motion at zero still leaves a small amount of variation. Use Hold to pause Ensemble changes.
 - The independent zero positions of Fade and Sparkle are very close to linked. Automation moving out of linked can jump from the linked value to almost zero.
 - There are no separate Solo and Mute buttons for the drone layers. Use their level sliders.

@@ -1,6 +1,6 @@
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
-#include "LadderFilter.h"
+#include "FilterSlot.h"
 #include "Oscillator.h"
 
 /** Snapshot of all parameters, filled once per block by the processor. */
@@ -11,6 +11,7 @@ struct VoiceParams
 
     float cutoffHz = 1200.0f, resonance = 0.3f, driveGain = 1.0f, bassComp = 0.5f;
     float envAmountOct = 3.0f, keyTrack = 0.5f;
+    int   model = 0, type = 0;
     int   slope = 3;              // 0..3 = tapping after stage 1..4 (6/12/18/24 dB)
     int   iterations = 2;
     float saturation = 1.0f;      // Saturation of the ladder 0..1 (1=as before, 0=linear)
@@ -65,6 +66,8 @@ public:
         juce::SynthesiserVoice::setCurrentPlaybackSampleRate (newRate);
         if (newRate > 0.0)
         {
+            filter.prepare (newRate);
+            tailSamples = 0;
             ampEnv.setSampleRate (newRate);
             filtEnv.setSampleRate (newRate);
             smoothCoeff = 1.0 - std::exp (-1.0 / (0.004 * newRate));   // 4 ms Smoothing of the cutoff
@@ -79,25 +82,27 @@ public:
         level = 0.35f + 0.65f * velocity;
         bend  = wheelToSemis (pitchWheel);
 
-        // Stolen voice: JUCE calls stopNote (without ending) and immediately afterwards startNote. Then it runs with
-        // its level and filter state further into the new tone, instead of jumping to zero (no cracking).
+        // A stolen note must not inherit the previous filter or start a model fade.
+        // Bridge the last output sample to the new attack over two milliseconds.
+        bridgeLength = ampEnv.isActive() ? std::max (1, (int) std::lround (0.002 * getSampleRate())) : 0;
+        bridgeLeft = bridgeLength;
+        bridgeFrom = lastOutput;
         hardStop = false;
-
-        if (! ampEnv.isActive())
-        {
-            // Fresh voice: empty filters, oscillators start freely. The filter envelope can decay longer than the amp
-            // envelope and otherwise stop at its residual level.
-            filter.reset();
-            filtEnv.reset();
-            osc1.setPhase (rng.nextDouble());
-            osc2.setPhase (rng.nextDouble());
-            sub.setPhase (rng.nextDouble());
-            cutoffOct = -1.0;
-            lfoPhase = 0.0;
-            dcState = 0.0;
-            satNow = (double) juce::jlimit (0.0f, 1.0f, params.saturation);
-            filter.setSaturation (satNow);
-        }
+        tailSamples = 0;
+        filter.reset();
+        filter.select (params.model, params.type, params.slope);
+        ampEnv.reset();
+        filtEnv.reset();
+        osc1.setPhase (rng.nextDouble());
+        osc2.setPhase (rng.nextDouble());
+        sub.setPhase (rng.nextDouble());
+        cutoffOct = -1.0;
+        lfoPhase = 0.0;
+        dcState = 0.0;
+        satNow = (double) juce::jlimit (0.0f, 1.0f, params.saturation);
+        resNow = params.resonance;
+        bassNow = params.bassComp;
+        filter.ladderFilter().setSaturation (satNow);
 
         ampEnv.setParameters (params.ampEnv);
         filtEnv.setParameters (params.filtEnv);
@@ -114,6 +119,7 @@ public:
         }
         else
         {
+            tailSamples = 0;
             hardStop = true;            // the envelopes are emptied in the next block if no new tone follows
             clearCurrentNote();
         }
@@ -134,6 +140,7 @@ public:
         if (! ampEnv.isActive())
         {
             satMeter.fill (0.0f);
+            if (tailSamples > 0) drain (num);
             return;
         }
 
@@ -144,6 +151,7 @@ public:
         // recalculated for setParameters() and would overwrite the rate determined in noteOff() (short notes ruptured
         // or sounded out much too long).
         filter.setIterations (p.iterations);
+        filter.select (p.model, p.type, p.slope);
 
         const double f1 = 440.0 * std::pow (2.0, (note - 69 + bend) / 12.0);
         const double f2 = f1 * std::pow (2.0, (p.osc2Semi + p.osc2Detune * 0.01) / 12.0);
@@ -155,8 +163,8 @@ public:
         // The greatest feedback depends on saturation (it remains linear under self-oscillation).
         // If the saturation is just being adjusted, k and the input level run with each sample.
         const double satTarget = (double) juce::jlimit (0.0f, 1.0f, p.saturation);
-        double k        = LadderFilter::maxFeedback (satNow) * p.resonance;
-        double inGain   = 0.5 * p.driveGain * (1.0 + p.bassComp * k);
+        double k        = LadderFilter::maxFeedback (satNow) * resNow;
+        double inGain   = 0.5 * p.driveGain * (1.0 + bassNow * k);
         const double lfoInc   = p.lfoRateHz / sr;
         // Drive makes louder: above 0 dB to half compensate again
         const float  outGain  = 0.6f * level / std::sqrt (juce::jmax (1.0f, p.driveGain));
@@ -181,41 +189,91 @@ public:
 
             const double g = LadderFilter::coefficient (std::exp2 (cutoffOct), sr);
 
-            if (satNow != satTarget)
+            if (satNow != satTarget || resNow != p.resonance || bassNow != p.bassComp)
             {
-                satNow = LadderFilter::saturationStep (satNow, satTarget, satCoeff);
-                filter.setSaturation (satNow);
-                k      = LadderFilter::maxFeedback (satNow) * p.resonance;
-                inGain = 0.5 * p.driveGain * (1.0 + p.bassComp * k);
+                if (satNow != satTarget)
+                {
+                    satNow = LadderFilter::saturationStep (satNow, satTarget, satCoeff);
+                    filter.ladderFilter().setSaturation (satNow);
+                }
+                const auto approach = [this] (double now, double goal) noexcept
+                {
+                    return std::abs (goal - now) < 1.e-9 ? goal : now + smoothCoeff * (goal - now);
+                };
+                resNow = approach (resNow, p.resonance);
+                bassNow = approach (bassNow, p.bassComp);
+                k      = LadderFilter::maxFeedback (satNow) * resNow;
+                inGain = 0.5 * p.driveGain * (1.0 + bassNow * k);
             }
-
-            filter.process (inGain * x, g, k);
 
             // AC coupling as at the output of the hardware: removes the DC component that arises in the case of
             // severe overdrive
-            const double raw = filter.stage (p.slope);
+            const double raw = filter.process (inGain * x, .5 * p.driveGain * x, g, k, resNow, satNow, bassNow);
             dcState += dcCoeff * (raw - dcState);
-            const float y = (float) (raw - dcState) * ampEnv.getNextSample() * outGain;
+            float y = (float) (raw - dcState) * ampEnv.getNextSample() * outGain;
+            if (bridgeLeft > 0)
+            {
+                const double t = 1.0 - (double) bridgeLeft-- / bridgeLength;
+                y = bridgeFrom + (float) fmodel::Slot::blendWeight (t) * (y - bridgeFrom);
+            }
+            lastOutput = y;
 
             for (int ch = 0; ch < channels; ++ch)
                 out.addSample (ch, start + i, y);
 
             for (size_t s = 0; s < 4; ++s)
-                satMeter[s] = juce::jmax (satMeter[s] * 0.9995f, (float) filter.saturation ((int) s));
+                satMeter[s] = juce::jmax (satMeter[s] * 0.9995f, (float) filter.stageSaturation ((int) s));
         }
 
         if (! ampEnv.isActive())
-            clearCurrentNote();
+        {
+            // The amp is downstream of the filter. Keep its exact release contour, but let
+            // an in-flight transition finish and drain the phase or optical state on silence.
+            const auto cell = filter.cell();
+            const bool gate = cell.model == fmodel::lowPassGate;
+            if (gate || fmodel::phaseRow (cell.model) || filter.fading())
+            {
+                const double fc = std::fmin (std::fmax (std::exp2 (cutoffOct), 5.0), .45 * sr);
+                tailG = LadderFilter::coefficient (gate ? fmodel::LowPassGate::closedHz : fc, sr);
+                tailRes = resNow;
+                const bool phase = fmodel::phaseRow (cell.model);
+                const double transition = phase && filter.fading() ? fmodel::Slot::phaseTransitionSeconds : 0.;
+                const double seconds = gate || phase
+                    ? transition + fmodel::ringSeconds (cell, fc, tailRes, satNow, sr) : 0.;
+                tailSamples = std::max<int64_t> (1, (int64_t) std::ceil (seconds * sr));
+            }
+            else clearCurrentNote();
+        }
     }
 
     /** Control of the four levels (0..1), for display; written only in the audio thread. */
     std::array<float, 4> satMeter { 0.0f, 0.0f, 0.0f, 0.0f };
 
 private:
+    void drain (int num) noexcept
+    {
+        // Freeze the release parameters. New automation cannot restart an already released voice.
+        const double k = LadderFilter::maxFeedback (satNow) * tailRes;
+        for (int i = 0; i < num; ++i)
+        {
+            filter.process (0., 0., tailG, k, tailRes, satNow, 0.);
+            if (--tailSamples == 0)
+            {
+                if (! filter.fading()) { clearCurrentNote(); return; }
+                tailSamples = 1;
+            }
+        }
+    }
+
+    int64_t tailSamples = 0;
+    double tailG = 0., tailRes = 0.;
+    double resNow = 0., bassNow = 0.;
+    int bridgeLeft = 0, bridgeLength = 0;
+    float bridgeFrom = 0.f, lastOutput = 0.f;
     static double wheelToSemis (int v) noexcept   { return 2.0 * (v - 8192) / 8192.0; }
 
     const VoiceParams& params;
-    LadderFilter filter;
+    fmodel::Slot filter;
     Oscillator osc1, osc2, sub;
     juce::ADSR ampEnv, filtEnv;
     juce::Random rng;

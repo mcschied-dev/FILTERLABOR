@@ -67,6 +67,10 @@ public:
                 for (int i = 0; i < 3; ++i)
                     m.addItem (i + 1, ui::translate ("Auf Spur ") + juce::String (i + 1) + ui::translate (" fixieren"), true, target == i);
                 m.addItem (6, ui::translate ("Als Klangfläche"));
+                juce::PopupMenu granular;
+                const char* layers[] = { "Sub", "Grund", "Mitte", "Hoch", "Spitze" };
+                for (int i = 0; i < 5; ++i) granular.addItem (7 + i, ui::translate (layers[i]));
+                m.addSubMenu (ui::translate (ui::U ("Als Granularquelle")), granular);
                 m.addSeparator();
                 m.addItem (5, chosen.favourite ? ui::translate ("Aus Favoriten entfernen") : ui::translate ("Als Favorit markieren"));
                 m.addSeparator();
@@ -81,6 +85,7 @@ public:
                 }
                 else if (id == 4) onTrash (chosen.file);
                 else if (id == 6) { if (onSurface) onSurface (chosen.file); }
+                else if (id >= 7 && id <= 11) { if (onGranular) onGranular (id - 7, chosen.file); }
                 else { onAssign (id - 1, chosen.info); target = -1; repaint(); }
             };
             listen->onClick = [this, row] {
@@ -101,6 +106,7 @@ public:
 
     std::function<void (int, FoundLibrary::Info)> onAssign;
     std::function<void (juce::File)> onTrash;
+    std::function<void (int, juce::File)> onGranular;
     std::function<void (juce::File)> onSurface;          // "Als Klangfläche": the file becomes the sound surface
     int folderIndex() const { return selectedCategory; }
     void replace (int slot, int folder)

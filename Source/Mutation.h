@@ -214,7 +214,7 @@ namespace detail
 
         double uniform() noexcept { return (double) (next() >> 11) * 0x1.0p-53; }                   // [0, 1)
         double gauss() noexcept { return 2.0 * (uniform() + uniform() + uniform() - 1.5); }         // mean 0, variance 1
-        int row() noexcept { return std::min ((int) (uniform() * dronePresets::count), dronePresets::count - 1); }
+        int row() noexcept { return dronePresets::first - 1 + std::min ((int) (uniform() * nocturne::count), nocturne::count - 1); }
     };
 
     inline int loudLayers (const DronePreset& p) noexcept
