@@ -1832,6 +1832,33 @@ static void layerGenerators()
     folder.deleteRecursively();
 }
 
+// An early host callback must not send MIDI, preview or FX input through an unprepared slot.
+static void beforePrepare()
+{
+    for (bool effect : { false, true })
+    {
+        FilterlaborProcessor proc (effect);
+        proc.setRateAndBufferSizeDetails (44100., 128);
+        proc.previewNote (60);
+        juce::AudioBuffer<float> audio (2, 128);
+        bool silent = true;
+        for (bool bypass : { false, true })
+        {
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 48, .8f), 0);
+            for (int c = 0; c < 2; ++c)
+                std::fill_n (audio.getWritePointer (c), 128, .25f);
+            if (bypass) proc.processBlockBypassed (audio, midi);
+            else        proc.processBlock (audio, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int n = 0; n < 128; ++n)
+                    silent &= audio.getSample (c, n) == 0.f;
+        }
+        check (silent, effect ? "FX and bypass are silent before prepareToPlay"
+                              : "Instrument and bypass are silent before prepareToPlay");
+    }
+}
+
 // Real note allocation and note-off at the internal rate. The amplifier follows the filter,
 // so the tail must retain the voice without adding samples to the mix.
 static void phaseRelease()
@@ -1973,7 +2000,11 @@ static void phaseRelease()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    if (! std::getenv ("FL_WANDER_EXPORT") && ! std::getenv ("FL_WANDER_TEST")) phaseRelease();
+    if (! std::getenv ("FL_WANDER_EXPORT") && ! std::getenv ("FL_WANDER_TEST"))
+    {
+        beforePrepare();
+        phaseRelease();
+    }
     if (std::getenv ("FL_PHASE_TEST")) return failures ? 1 : 0;
     wanderBank();
     if (std::getenv ("FL_WANDER_TEST") || std::getenv ("FL_WANDER_EXPORT")) return failures ? 1 : 0;

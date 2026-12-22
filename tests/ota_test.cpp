@@ -395,6 +395,49 @@ int main()
                && OtaCascade::maxFeedback (1.0) == 4.3 && std::fabs (OtaCascade::feedback (0.5, 1.0) - 2.15) < 1e-12, line);
         check (std::isinf (OtaCascade::ringSeconds (1000.0, 1.0, 1.0, 192000.0)) && std::isfinite (OtaCascade::ringSeconds (1000.0, 1.0, 0.3, 192000.0)),
                "1d. ringSeconds is infinite where the filter self oscillates (res 1, sat 1) and finite at res 1, sat 0.3 (k = 3.95)");
+
+        // 1e. Display bound: magnitude holds k at 3.9. The drawn curve is (1 + bass k) magnitude for the low pass
+        //     cells (k unbounded, as fmodel::inputGain gives it, bass 1 as the worst case) and magnitude for the others.
+        //     Over every cell, res 0 to 1 and sat 0 to 1 it stays finite and below the ceiling; below k = 3.9 it equals
+        //     the formula without the bound (written out here). The highest point, found with a finer grid in a
+        //     scratch run, is +46.5 dB (LP 6 at res 1, sat 1, 994 Hz: 1 + 4.3 times the bounded peak); ceiling 50 dB.
+        {
+            const double fs = 192000.0, fc = 1000.0, ceilingDb = 50.0;
+            double highest = -1e300, unchanged = 0.0;
+            const char* highCell = ""; double highRes = 0.0, highSat = 0.0;
+            bool finite = true;
+            for (const Cell& c : cells)
+                for (int si = 0; si <= 10; ++si)
+                    for (int ri = 0; ri <= 200; ++ri)
+                    {
+                        const double sat = si / 10.0, res = ri / 200.0, k = OtaCascade::feedback (res, sat);
+                        const double gain = c.type == lowPass ? 1.0 + k : 1.0;
+                        for (int j = 0; j < 642; ++j)
+                        {
+                            // 20 Hz to 20 kHz in 241 steps, then 401 steps from 0.8 to 1.25 times the cutoff (the peaks)
+                            const double f = j < 241 ? 20.0 * std::pow (1000.0, j / 240.0) : 0.8 * fc * std::pow (1.5625, (j - 241) / 400.0);
+                            const double mag = OtaCascade::magnitude (c.type, c.slope, f, fc, res, sat, fs);
+                            finite = finite && std::isfinite (mag);
+                            const double drawn = dB (gain * mag);
+                            if (drawn > highest) { highest = drawn; highCell = responseName (c.type, c.slope); highRes = res; highSat = sat; }
+                            if (k < OtaCascade::displayFeedback)
+                            {
+                                const double w = std::tan (PI * f / fs) / LadderFilter::coefficient (fc, fs);
+                                const Mix m = poleMix (c.type, c.slope);
+                                const std::complex<double> L = 1.0 / std::complex<double> (1.0, w), L2 = L * L;
+                                std::complex<double> num = m.c[4];
+                                for (int i = 3; i >= 0; --i) num = num * L + m.c[i];
+                                const double plain = std::abs (num / (1.0 + k * L2 * L2));
+                                unchanged = std::fmax (unchanged, std::fabs (mag - plain) / plain);
+                            }
+                        }
+                    }
+            std::snprintf (line, sizeof line, "1e. display bound: over 14 cells, res 0 to 1, sat 0 to 1, 20 Hz to 20 kHz (fine around the cutoff) the drawn curve is "
+                           "finite (%s) and at most %+.1f dB (%s, res %.3f, sat %.1f; ceiling %+.0f dB), below k = 3.9 equal to the "
+                           "unbounded formula (largest relative difference %.1e)", finite ? "yes" : "no", highest, highCell, highRes,
+                           highSat, ceilingDb, unchanged);
+            check (finite && highest <= ceilingDb && unchanged == 0.0, line);
+        }
     }
 
     //==========================================================================================================

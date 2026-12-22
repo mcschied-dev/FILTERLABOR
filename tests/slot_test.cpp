@@ -8,6 +8,7 @@
 #include <chrono>
 #include <iterator>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <vector>
 
@@ -359,6 +360,61 @@ static void phaseTiming()
     check (exact, "new pole count restarts silent entry, cancelling at 310 ms leaves the ladder bit-identical");
 }
 
+// Compare both the external warm start and the chain's own input ramp on a pole change.
+static void startupDefaults()
+{
+    Slot bare, prepared;
+    prepared.prepare (FS);
+    constexpr double sat = 1., bass = .5, res = .6;
+    const double g = LadderFilter::coefficient (1500., FS);
+    const double k = LadderFilter::maxFeedback (sat) * res;
+    Noise noise;
+    int different = 0, samples = 0;
+    bool sameState = true;
+    auto play = [&] (Cell cell, int ms)
+    {
+        for (auto* s : { &bare, &prepared })
+            s->select (cell.model, cell.type, cell.slope);
+        for (int i = 0; i < ms * (int) (FS / 1000); ++i)
+        {
+            const double x = .5 * noise.next(), in = x * (1. + bass * k);
+            const double a = bare.process (in, x, g, k, res, sat, bass);
+            const double b = prepared.process (in, x, g, k, res, sat, bass);
+            if (! std::isfinite (a) || std::memcmp (&a, &b, sizeof a) != 0) ++different;
+            sameState &= bare.fading() == prepared.fading();
+            ++samples;
+        }
+    };
+    play ({ ladder, lowPass, 3 }, 100);
+    play ({ otaCascade, lowPass, 3 }, 200);
+    play ({ lowPassGate, lowPass, 1 }, 200);
+    play ({ allpass, poles, 3 }, 600);
+    play ({ ladder, lowPass, 3 }, 200);
+    std::printf ("Default vs prepared slot: %d of %d samples differ\n", different, samples);
+    check (different == 0 && sameState && ! bare.fading(), "defaults match prepare (192000) across cores");
+    bare.reset();
+    prepared.reset();
+    different = 0;
+    sameState = true;
+    play ({ phaser, poles, 0 }, 400);
+    play ({ phaser, poles, 3 }, 500);
+    check (different == 0 && sameState && ! bare.fading(), "default internal phase ramp matches prepare (192000)");
+
+    Slot first;
+    first.select (allpass, poles, 0);
+    const bool direct = ! first.fading();
+    first.select (phaser, poles, 0);
+    const bool secondFades = first.fading();
+    first.reset();
+    first.select (ladder, lowPass, 3);
+    const bool afterReset = ! first.fading();
+    first.prepare (FS);
+    first.process (0., 0., g, k, res, sat, bass);
+    first.select (otaCascade, lowPass, 3);
+    check (direct && secondFades && afterReset && first.fading(),
+           "only the first selection before processing takes effect immediately");
+}
+
 static void responseLimits()
 {
     constexpr double fc = 1000.;
@@ -390,6 +446,7 @@ static void responseLimits()
 
 int main()
 {
+    startupDefaults();
     responseLimits();
     phaseTiming();
     lowPhaseEntry();

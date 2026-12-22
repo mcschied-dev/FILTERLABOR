@@ -21,6 +21,22 @@ static void check (bool ok, const char* what)
     if (! ok) ++fails;
 }
 
+/** True when this file runs with the toolchain the fixed checksum of section 6 was recorded with: Apple clang (it
+    defines __apple_build_version__) for arm64, and contraction of a * b + c into a fused multiply add on. No macro
+    tells the contraction, so it is tested: 1 + 2^-30 times 1 - 2^-30 is 1 - 2^-60, which rounds to 1, so the sum
+    with -1 is 0 when the product is rounded first and -2^-60 when it is fused. volatile keeps the compiler from
+    folding the constants. The same helper as in tests/lpg_test.cpp. */
+static bool recordedToolchain()
+{
+#if defined (__clang__) && defined (__apple_build_version__) && (defined (__aarch64__) || defined (__arm64__))
+    volatile double va = 1.0 + 0x1p-30, vb = 1.0 - 0x1p-30, vc = -1.0;
+    const double a = va, b = vb, c = vc;
+    return a * b + c != 0.0;
+#else
+    return false;
+#endif
+}
+
 static double dB (double x) { return 20.0 * std::log10 (x + 1e-300); }
 
 /** Deterministic noise from -1 to 1 (xorshift), the same on every platform. */
@@ -126,62 +142,159 @@ int main()
     //==========================================================================================================
     // 1) has, nearest, names, the coefficients derived independently
     {
-        int counts[numModels] = { 0, 0, 0, 0 };
+        int counts[numModels] = {};
+        int total = 0;
         for (int m = 0; m < numModels; ++m)
             for (int t = 0; t < numTypes; ++t)
                 for (int s = 0; s < 4; ++s)
                     counts[m] += has (m, t, s) ? 1 : 0;
-        std::printf ("cells: ladder %d, linear %d, otaCascade %d, stateVariable %d\n", counts[0], counts[1], counts[2], counts[3]);
-        check (counts[ladder] == 12 && counts[linear] == 14 && counts[otaCascade] == 12 && counts[stateVariable] == 8
-               && counts[diodeLadder] == 2 && counts[lowPassGate] == 2 && counts[allpass] == 4 && counts[phaser] == 4,
-               "1a. 58 cells including diode ladder, gate and both phase rows");
+        for (int m = 0; m < numModels; ++m) total += counts[m];
+        std::printf ("cells: ladder %d, linear %d, otaCascade %d, stateVariable %d, diodeLadder %d, lowPassGate %d, allpass %d, "
+                     "phaser %d, total %d\n", counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], total);
+        check (counts[ladder] == 12 && counts[linear] == 14 && counts[otaCascade] == 12 && counts[stateVariable] == 8,
+               "1a. has: 14 cells for linear, 12 for the ladder and the OTA cascade (no notch), 8 for state variable");
+        {
+            bool cellsOk = has (diodeLadder, lowPass, 2) && has (diodeLadder, lowPass, 3) && has (lowPassGate, lowPass, 0)
+                           && has (lowPassGate, lowPass, 1);
+            for (int s = 0; s < 4; ++s)
+                cellsOk = cellsOk && has (allpass, poles, s) && has (phaser, poles, s);
+            bool polesOnlyPhase = true;
+            for (int m = 0; m < numModels; ++m)
+                for (int s = 0; s < 4; ++s)
+                    if (m != allpass && m != phaser)
+                        polesOnlyPhase = polesOnlyPhase && ! has (m, poles, s);
+            std::snprintf (line, sizeof line, "1a2. part 2: Diode Ladder LP 18 and LP 24 (%d), Low Pass Gate LP 6 and LP 12 (%d), Allpass "
+                           "and Phaser 4P to 12P (%d, %d), no other row has a poles cell, 58 cells in all (%d)",
+                           counts[diodeLadder], counts[lowPassGate], counts[allpass], counts[phaser], total);
+            check (cellsOk && polesOnlyPhase && counts[diodeLadder] == 2 && counts[lowPassGate] == 2 && counts[allpass] == 4
+                       && counts[phaser] == 4 && total == 58, line);
+        }
 
-        bool allValid = true, unchanged = true, unknownLadder = true, sameType = true;
-        for (int m = -3; m <= numModels + 1; ++m)
-            for (int t = -2; t <= 6; ++t)
+        bool allValid = true, unchanged = true, unknownLadder = true, sameType = true, idempotent = true;
+        for (int m = -3; m <= 10; ++m)
+            for (int t = -2; t <= 7; ++t)
                 for (int s = -2; s <= 6; ++s)
                 {
                     const Cell c = nearest (m, t, s);
+                    const Cell again = nearest (c.model, c.type, c.slope);
                     allValid = allValid && has (c.model, c.type, c.slope);
+                    idempotent = idempotent && again.model == c.model && again.type == c.type && again.slope == c.slope;
                     if (m >= 0 && m < numModels && has (m, t, s))
                         unchanged = unchanged && c.model == m && c.type == t && c.slope == s;
                     if (m < 0 || m >= numModels)
                         unknownLadder = unknownLadder && c.model == ladder;
+                    else
+                        unknownLadder = unknownLadder && c.model == m;   // a known model keeps its row
                     if (m >= 0 && m < numModels && t >= 0 && t < numTypes)
-                        sameType = sameType && c.type == (phaseRow (m) ? (int) poles
-                            : (m >= diodeLadder || t == poles || ((m == ladder || m == otaCascade) && t == notch)) ? (int) lowPass : t);
+                    {
+                        // the type each row gives for each request, written out by hand
+                        int want = t;
+                        if (m == allpass || m == phaser)                    want = poles;
+                        else if (m == diodeLadder || m == lowPassGate)      want = lowPass;
+                        else if (t == poles)                                want = lowPass;
+                        else if ((m == ladder || m == otaCascade) && t == notch) want = lowPass;
+                        sameType = sameType && c.type == want;
+                    }
                 }
-        for (int m = 0; m < 4; ++m)
-            for (int t = 0; t < 4; ++t)
-                for (int s = 0; s < 4; ++s)
-                {
-                    const auto c = nearest (m, t, s);
-                    const bool onlyEven = m == stateVariable || (m == linear && t == notch);
-                    const bool noNotch = m == ladder || m == otaCascade;
-                    unchanged &= c.model == m && c.type == (noNotch && t == notch ? lowPass : t)
-                                && c.slope == (onlyEven ? (s | 1) : s);
-                }
-        check (std::strcmp (responseName (poles, 0), "4P") == 0 && std::strcmp (responseName (poles, 3), "12P") == 0
-               && nearest (allpass, highPass, 1).type == poles && nearest (lowPassGate, poles, 2).slope == 1
-               && nearest (diodeLadder, lowPass, 1).slope == 2, "Stage names and restricted slopes");
-        check (allValid, "1b. nearest returns a valid cell for every request (models -3..9, types -2..6, slopes -2..6)");
+        check (allValid, "1b. nearest returns a valid cell for every request (models -3..10, types -2..7, slopes -2..6)");
         check (unchanged, "1c. a valid request comes back unchanged");
-        check (unknownLadder, "1d. an unknown model becomes the transistor ladder");
-        check (sameType, "1e. a known type stays where supported, unsupported requests fall back to the row default");
+        check (unknownLadder, "1d. an unknown model becomes the transistor ladder, a known model keeps its row");
+        check (sameType, "1e. a known type stays where the row has it; otherwise poles in the phase rows and lowPass in every other "
+                         "row (the notch of the ladder and the OTA cascade, a poles request outside the phase rows, every type but "
+                         "lowPass in the diode ladder and the gate)");
+        check (idempotent, "1e2. nearest is idempotent: nearest (nearest (request)) equals nearest (request) for every request");
         const Cell n0 = nearest (linear, notch, 0), n2 = nearest (linear, notch, 2), s0 = nearest (stateVariable, lowPass, 0),
                    s2 = nearest (stateVariable, bandPass, 2), t9 = nearest (linear, 9, 2);
         check (n0.slope == 1 && n2.slope == 3 && s0.slope == 1 && s2.slope == 3 && t9.type == lowPass && t9.slope == 2,
                "1f. notch 0 -> 1, notch 2 -> 3 (tie: steeper), SVF LP 6 -> 12, SVF BP 6/12 -> 24, unknown type -> LP");
+        {
+            const Cell d0 = nearest (diodeLadder, lowPass, 0), d1 = nearest (diodeLadder, lowPass, 1), dh = nearest (diodeLadder, highPass, 0),
+                       g2 = nearest (lowPassGate, lowPass, 2), g3 = nearest (lowPassGate, lowPass, 3), gb = nearest (lowPassGate, notch, 3),
+                       al = nearest (allpass, lowPass, 2), ph = nearest (phaser, notch, 1), lp = nearest (ladder, poles, 1),
+                       sp = nearest (stateVariable, poles, 0);
+            check (d0.slope == 2 && d1.slope == 2 && dh.type == lowPass && dh.slope == 2 && g2.slope == 1 && g3.slope == 1
+                       && gb.type == lowPass && gb.slope == 1 && al.type == poles && al.slope == 2 && ph.type == poles && ph.slope == 1
+                       && lp.type == lowPass && lp.slope == 1 && sp.type == lowPass && sp.slope == 1,
+                   "1f2. Diode Ladder LP 6, LP 12 -> LP 18, HP 6 -> LP 18; Low Pass Gate LP 18, LP 24 -> LP 12, Notch 24 -> LP 12; "
+                   "Allpass LP 18 -> 8P, Phaser Notch 12 -> 6P; Transistor Ladder poles 6P -> LP 12, State Variable 4P -> LP 12");
+        }
+        {
+            // The 64 old combinations (models 0 to 3, types 0 to 3, slopes 0 to 3), recorded with the unchanged
+            // Source/FilterModels.h of commit 0c69bb1 by a throwaway program that printed nearest for each
+            static const int before[4][16][3] = {
+                { {0,0,0},{0,0,1},{0,0,2},{0,0,3},{0,1,0},{0,1,1},{0,1,2},{0,1,3},{0,2,0},{0,2,1},{0,2,2},{0,2,3},{0,0,0},{0,0,1},{0,0,2},{0,0,3} },
+                { {1,0,0},{1,0,1},{1,0,2},{1,0,3},{1,1,0},{1,1,1},{1,1,2},{1,1,3},{1,2,0},{1,2,1},{1,2,2},{1,2,3},{1,3,1},{1,3,1},{1,3,3},{1,3,3} },
+                { {2,0,0},{2,0,1},{2,0,2},{2,0,3},{2,1,0},{2,1,1},{2,1,2},{2,1,3},{2,2,0},{2,2,1},{2,2,2},{2,2,3},{2,0,0},{2,0,1},{2,0,2},{2,0,3} },
+                { {3,0,1},{3,0,1},{3,0,3},{3,0,3},{3,1,1},{3,1,1},{3,1,3},{3,1,3},{3,2,1},{3,2,1},{3,2,3},{3,2,3},{3,3,1},{3,3,1},{3,3,3},{3,3,3} },
+            };
+            int differ = 0;
+            for (int m = 0; m < 4; ++m)
+                for (int t = 0; t < 4; ++t)
+                    for (int s = 0; s < 4; ++s)
+                    {
+                        const Cell c = nearest (m, t, s);
+                        const int* b = before[m][t * 4 + s];
+                        differ += (c.model != b[0] || c.type != b[1] || c.slope != b[2]) ? 1 : 0;
+                    }
+            std::snprintf (line, sizeof line, "1f3. the 64 old combinations give the old results (%d of 64 differ)", differ);
+            check (differ == 0, line);
+        }
 
-        std::printf ("names: %s, %s, %s, %s, unknown %s\n", modelName (0), modelName (1), modelName (2), modelName (3), modelName (17));
+        std::printf ("names: %s, %s, %s, %s, %s, %s, %s, %s, unknown %s\n", modelName (0), modelName (1), modelName (2), modelName (3),
+                     modelName (4), modelName (5), modelName (6), modelName (7), modelName (17));
         std::printf ("responses:");
         for (const Cell& c : cells) std::printf (" [%s]", responseName (c.type, c.slope));
+        for (int s = 0; s < 4; ++s) std::printf (" [%s]", responseName (poles, s));
         std::printf ("\n");
         check (std::strcmp (modelName (ladder), "Transistor Ladder") == 0 && std::strcmp (modelName (linear), "Linear") == 0
                    && std::strcmp (modelName (otaCascade), "OTA Cascade") == 0 && std::strcmp (modelName (stateVariable), "State Variable") == 0
                    && std::strcmp (responseName (bandPass, 0), "BP 12/6") == 0 && std::strcmp (responseName (highPass, 3), "HP 24") == 0
                    && std::strcmp (responseName (lowPass, 0), "LP 6") == 0,
                "1g. model and response names");
+        check (std::strcmp (modelName (diodeLadder), "Diode Ladder") == 0 && std::strcmp (modelName (lowPassGate), "Low Pass Gate") == 0
+                   && std::strcmp (modelName (allpass), "Allpass") == 0 && std::strcmp (modelName (phaser), "Phaser") == 0
+                   && std::strcmp (responseName (poles, 0), "4P") == 0 && std::strcmp (responseName (poles, 1), "6P") == 0
+                   && std::strcmp (responseName (poles, 2), "8P") == 0 && std::strcmp (responseName (poles, 3), "12P") == 0,
+               "1g2. part 2 names: Diode Ladder, Low Pass Gate, Allpass, Phaser; 4P, 6P, 8P, 12P");
+        {
+            bool fine = true;
+            for (int m = 0; m < numModels; ++m)
+            {
+                fine = fine && modelName (m) != nullptr && modelName (m)[0] != 0;
+                for (int m2 = 0; m2 < m; ++m2) fine = fine && std::strcmp (modelName (m), modelName (m2)) != 0;
+                for (int t = 0; t < numTypes; ++t)
+                    for (int s = 0; s < 4; ++s)
+                    {
+                        if (! has (m, t, s)) continue;
+                        const char* name = responseName (t, s);
+                        fine = fine && name != nullptr && name[0] != 0;
+                        for (int otherType = 0; otherType < numTypes; ++otherType)
+                            for (int otherSlope = 0; otherSlope < 4; ++otherSlope)
+                                if (has (m, otherType, otherSlope) && (otherType != t || otherSlope != s))
+                                    fine = fine && std::strcmp (name, responseName (otherType, otherSlope)) != 0;
+                    }
+            }
+            check (fine, "1g3. every model name is non empty and unique, every cell's response name is non empty and unique within its row");
+        }
+        {
+            const bool bass = usesBassCompensation (diodeLadder, lowPass) && ! usesBassCompensation (lowPassGate, lowPass)
+                              && ! usesBassCompensation (allpass, poles) && ! usesBassCompensation (phaser, poles)
+                              && usesBassCompensation (ladder, lowPass) && usesBassCompensation (linear, lowPass)
+                              && usesBassCompensation (otaCascade, lowPass) && ! usesBassCompensation (stateVariable, lowPass)
+                              && ! usesBassCompensation (ladder, highPass);
+            const bool sat = usesSaturation (diodeLadder) && ! usesSaturation (lowPassGate) && ! usesSaturation (allpass)
+                             && ! usesSaturation (phaser) && usesSaturation (ladder) && ! usesSaturation (linear)
+                             && usesSaturation (otaCascade) && usesSaturation (stateVariable);
+            check (bass && sat, "1g4. bass compensation: diode ladder yes, gate, allpass, phaser no (old rows unchanged); saturation: "
+                                "diode ladder yes, gate (ignores sat, Source/LowPassGate.h), allpass, phaser no (old rows unchanged)");
+            bool lpTap = true;
+            for (int s = 0; s < 4; ++s)
+            {
+                const Mix m = poleMix (poles, s);
+                for (int j = 0; j < 5; ++j) lpTap = lpTap && m.c[j] == (j == s + 1 ? 1.0 : 0.0);
+            }
+            check (lpTap, "1g5. poleMix of the poles column gives the low pass tap of the slope (the slot never asks for it)");
+        }
 
         // Independent derivation: expand H^a L^b with H = 1 - L as polynomials in L and compare with poleMix
         // divided by the band pass level factor.
@@ -453,11 +566,16 @@ int main()
         // Recorded on 2026-12-22 from the unchanged Source/LadderFilter.h (SHA-256 6f4c1f2b...56aa48) with a
         // throwaway program holding this same ladderChecksum(), compiled with /usr/bin/c++ -O3 -std=gnu++20
         // -arch arm64 (the flags of build/filter). -O0 and -O2 give the same value. With -ffp-contract=off the
-        // value differs (0x80692981CF00AE77): the default contraction into fused multiply add is part of it.
+        // value differs (0x80692981CF00AE77): the default contraction into fused multiply add is part of it. So the
+        // check is judged only on Apple clang for arm64 with contraction on and printed, not judged, elsewhere.
         const std::uint64_t recorded = 0xE7CF657AE2BFC262ull, now = ladderChecksum();
         std::snprintf (line, sizeof line, "6. LadderFilter::process unchanged: checksum of stage (3) 0x%016llX (recorded 0x%016llX)",
                        (unsigned long long) now, (unsigned long long) recorded);
-        check (now == recorded, line);
+        if (recordedToolchain())
+            check (now == recorded, line);
+        else
+            std::printf ("      %s\n      printed, not judged (%s; the recorded value holds only for Apple clang on arm64 with "
+                         "contraction into fused multiply add)\n", line, now == recorded ? "equal anyway" : "different");
     }
 
     //==========================================================================================================

@@ -32,6 +32,22 @@ static void check (bool ok, const char* what)
     if (! ok) ++fails;
 }
 
+/** True when this file runs with the toolchain the fixed checksums of section 9 (f) were recorded with: Apple clang
+    (it defines __apple_build_version__) for arm64, and contraction of a * b + c into a fused multiply add on. No
+    macro tells the contraction, so it is tested: 1 + 2^-30 times 1 - 2^-30 is 1 - 2^-60, which rounds to 1, so the
+    sum with -1 is 0 when the product is rounded first and -2^-60 when it is fused. volatile keeps the compiler from
+    folding the constants; the expression itself is compiled with this file's flags. */
+static bool recordedToolchain()
+{
+#if defined (__clang__) && defined (__apple_build_version__) && (defined (__aarch64__) || defined (__arm64__))
+    volatile double va = 1.0 + 0x1p-30, vb = 1.0 - 0x1p-30, vc = -1.0;
+    const double a = va, b = vb, c = vc;
+    return a * b + c != 0.0;
+#else
+    return false;
+#endif
+}
+
 static double dB (double x)                    { return 20.0 * std::log10 (std::fabs (x) + 1e-300); }
 static double gOf (double hz, double fs)       { return std::tan (PI * hz / fs); }
 
@@ -776,6 +792,13 @@ int main()
         }
 
         // (f) bit identity with the stand before fix round 1 (snap, flush, coefficient clamp must not touch a normal signal)
+        //     Recorded on 2026-12-22 from Source/LowPassGate.h of that stand with this same loop, compiled with
+        //     /usr/bin/c++ (Apple clang 21.0.0, clang-2100.5.3.3) -O3 -std=gnu++20 -arch arm64 (the flags of
+        //     build/filter), against the macOS libm. The values depend on that toolchain: on std::exp2, std::sin and
+        //     std::tan of the system libm and on the default contraction into fused multiply add (with
+        //     -ffp-contract=off they differ: 6a18c2020501f7e6 342e26339659a882 2f602d445980caba 3afe7526e6ee1820). So the
+        //     check is judged only on Apple clang for arm64 with contraction on (tested at run time below) and
+        //     printed, not judged, elsewhere. The same form as the checksum in tests/filtermodels_test.cpp, section 6.
         {
             static const std::uint64_t expected[4] = { 0x33aefef4073d800bull, 0x3ab68a78123cd29bull, 0x43ce3281f1e9f141ull, 0xe292546636078ed3ull };
             bool same = true;
@@ -803,7 +826,12 @@ int main()
                 same = same && hash == expected[r];
             }
             std::printf ("\n");
-            check (same, "bit identical to the stand before fix round 1 at all four rates");
+            if (recordedToolchain())
+                check (same, "bit identical to the stand before fix round 1 at all four rates (Apple clang, arm64, contraction on)");
+            else
+                std::printf ("   printed, not judged: bit identity with the stand before fix round 1 (%s; the recorded values "
+                             "hold only for Apple clang on arm64 with contraction into fused multiply add)\n",
+                             same ? "equal anyway" : "different");
         }
     }
 

@@ -47,10 +47,12 @@
       starts when the running fade is done (only the latest request is kept). Never more than two cores run.
 
     Input gain of the cores other than the legacy ladder: x (1 + bass k) for a low pass cell of a four pole core,
-    with k the feedback that core uses, x for every other cell and for the state variable filter (no bass
-    compensation there). Within a core this gain is interpolated together with the mixer weights.
+    with k the feedback that core uses. The diode ladder splits this gain equally before and after the
+    core. Other cells take x. Within a core this gain is interpolated together with the mixer weights.
 
-    A non finite output of a core clears that core and gives 0 for this sample (OtaCascade does this itself).
+    Call prepare with the internal sample rate before processing. A non-finite audio sample clears the
+    affected core. Invalid controls may be handled locally, e.g. by treating resonance as zero. A finite
+    output in that case need not be silent.
 */
 namespace fmodel
 {
@@ -74,7 +76,8 @@ inline double cellFeedback (int model, double res, double sat) noexcept
 inline double curveResonance (const Cell& c, double res, double sat) noexcept
 {
     if (c.model != ladder && c.model != otaCascade) return res;
-    const double limit = 3.9 / cellFeedback (c.model, 1.0, sat);
+    const double maxK = c.model == otaCascade ? OtaCascade::displayFeedback : 3.9;
+    const double limit = maxK / cellFeedback (c.model, 1.0, sat);
     return res > limit ? limit : res;
 }
 
@@ -147,8 +150,8 @@ public:
         saturation smoothing (setSaturation). */
     LadderFilter& ladderFilter() noexcept                  { return legacyFilter; }
 
-    /** Target cell (made valid with nearest). Applied without a fade only while no sample has been processed since
-        prepare or reset (the core is silent then), otherwise every change fades. */
+    /** Only the first select after construction, prepare or reset can switch directly, and only before
+        the first process call. Later changes follow the transition rules above. */
     void select (int model, int type, int slope) noexcept
     {
         const Cell c = nearest (model, type, slope);
@@ -505,17 +508,17 @@ private:
 
     Target from, to;
     Cell pending;
-    double fadeInv = 1.0 / 2880.0;
-    double rampInv = 1.0 / 2400.0;
-    int pos = 0, fadeLength = 2880, preLength = 14400, rampLength = 2400;  // 48 kHz until prepare()
+    // Match the gate and PhaseChain before prepare() at the default internal rate of 192 kHz.
+    int pos = 0, fadeLength = 11520, preLength = 57600, rampLength = 9600;
+    double fadeInv = 1.0 / fadeLength;
+    double rampInv = 1.0 / rampLength;
     bool fadingNow = false, waiting = false, fresh = true;
 };
 
-/** Small signal gain (linear, not dB) of any cell from the input of its core (bass compensation is applied before,
-    see inputGain), with the frequency warping of the trapezoidal rule. For the ladder k = LadderFilter::maxFeedback
-    (sat) * res. No limit near self oscillation (k >= 4): there it is the gain of the unstable linearisation, the
-    displays limit k themselves (3.9 today). Takes res, not k, and caps nothing: see inputGain for how to get
-    today's display behaviour. */
+/** Small signal gain (linear, not dB) of any cell from the input of its core (for bass compensation
+    see inputGain), with the frequency warping of the trapezoidal rule. For plots pass curveResonance to
+    both functions so the small-signal gain and bass compensation agree near self-oscillation. The OTA
+    core also bounds its own magnitude when called directly. */
 inline double magnitude (const Cell& c, double hz, double cutoffHz, double res, double sat, double sampleRate) noexcept
 {
     const Cell v = nearest (c.model, c.type, c.slope);
@@ -547,8 +550,8 @@ inline double magnitude (const Cell& c, double hz, double cutoffHz, double res, 
 }
 
 /** Seconds until the resonant peak of any cell has decayed by 60 dB in the small signal (slowest pole, review
-    section 4.5). Infinity where the cell self oscillates. For the four pole cores that is only k >= 4, while the
-    plugin's reported tail treats k >= 3.9 as endless today: the caller keeps its own guard. */
+    section 4.5). Use the actual resonance here. The host tail applies its own guard at k >= 3.9 for
+    the transistor ladder. The OTA tail becomes infinite at k >= 4. */
 inline double ringSeconds (const Cell& c, double cutoffHz, double res, double sat, double sampleRate) noexcept
 {
     switch (c.model)

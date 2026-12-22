@@ -127,7 +127,8 @@
     feedback), and adding or removing stages by gliding their cutoff from or to the Nyquist frequency or zero (a
     stage at either end holds a state that rings or stays as an offset: steps of thousands of times the steady ones).
     fading() is true from the request until the crossfade has ended and the old chain is cleared. A further select
-    during a change follows fmodel::Slot, with two additions for the warm start:
+    during a change follows fmodel::Slot; the first two rules below are additions for the warm start, the last
+    two are the rules of fmodel::Slot:
     - back to the source during the warm start aborts at once: the output never left the old chain, the new chain
       is cleared;
     - a request for the new pole count in the other mode during the warm start just takes that mode (the new chain
@@ -448,7 +449,7 @@ private:
         }
 
         /** One sample. False (and cleared) on a non finite result. */
-        bool run (double x, const Coeffs& k, double beta) noexcept
+        bool run (double x, const Coeffs& k, double fb) noexcept
         {
             if (quiet && x == 0.0)
             {
@@ -462,7 +463,7 @@ private:
                 B = k.a * B + k.c1 * z[i];
                 A *= k.a;
             }
-            const double node = (x + beta * B) / (1.0 - beta * A);
+            const double node = (x + fb * B) / (1.0 - fb * A);
             double s = node;
             for (int i = 0; i < n; ++i)
             {
@@ -556,9 +557,10 @@ private:
     Chain chains[2];
     Target from, to, pending;
     double beta = 0.0, lastRes = 0.0, norm = 1.0;   // norm = outputGain (lastRes)
-    double fadeInv = 1.0 / 2880.0, rampInv = 1.0 / 1920.0;
-    int pos = 0, fadeLength = 2880, rampLength = 2400;   // 60 ms and 50 ms at 48 kHz until prepare
-    int preLeft = 0, preLength = 14400;                  // 300 ms at 48 kHz until prepare
+    // Until prepare: the lengths at 192 kHz, so an unprepared core behaves like one prepared at 192 kHz
+    double fadeInv = 1.0 / 11520.0, rampInv = 1.0 / 9600.0;
+    int pos = 0, fadeLength = 11520, rampLength = 9600;  // 60 ms and 50 ms at 192 kHz
+    int preLeft = 0, preLength = 57600;                  // 300 ms at 192 kHz
     bool fadingNow = false, waiting = false, fresh = true;
 };
 }

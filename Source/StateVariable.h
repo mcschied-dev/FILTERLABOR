@@ -133,8 +133,8 @@ public:
 
         // A non finite input (or result) would stay in the states for good: clear them, every output reads 0.
         double sum = zb + zl + b1 + l1 + h1;
-        for (const auto& s : second)
-            sum += s.zb + s.zl + s.b + s.l + s.h;
+        for (const auto& sec : second)
+            sum += sec.zb + sec.zl + sec.b + sec.l + sec.h;
         if (! std::isfinite (sum))
             reset();
     }
@@ -252,7 +252,8 @@ private:
     double sigma = 1.0;                   // secant slope T_s(b) / b of the last sample (start of the next solve)
     double satNow = -1.0, root = 0.0;
     double lastA = 0.0, lastGq = 0.0, lastC = 0.0;
-    Linear second[numTypes];
+    static constexpr int numSections = 4;  // one second section per response (lowPass, bandPass, highPass, notch)
+    Linear second[numSections];
     int iterations = 2;
 };
 }

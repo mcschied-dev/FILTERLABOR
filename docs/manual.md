@@ -168,6 +168,10 @@ Cutoff, Resonance, Drive, Saturation, Bass comp. and the selected tap also apply
 
 Keytracking and Env Amount apply to played notes.
 
+**Transistor Ladder.** If you still hear bass with a high-pass or band-pass setting, turn down **Drive**. The response graph predicts the filter shape at low input levels. As the stages saturate, more bass can pass through. In a test with a 55 Hz sine at an internal peak amplitude of 4, **HP 18** and **HP 24** attenuated the fundamental by only about 16 dB. The test used **Cutoff** at 2 kHz, **Resonance** at zero, **Saturation** at 100% and **Fine** mode.
+
+**Diode Ladder.** The **Cutoff** knob marks the resonance frequency at the onset of self-oscillation. With **Resonance** at zero, the response drops by 3 dB at roughly 0.106 times the Cutoff setting. For example, with Cutoff at 1 kHz the drop occurs around 106 Hz. Try raising Cutoff if the sound gets too dark when you switch to this model.
+
 ### Filter calculation
 
 The header offers three settings for calculating the nonlinear filter.

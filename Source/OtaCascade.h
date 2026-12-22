@@ -160,13 +160,22 @@ public:
         return (res < 0.0 ? 0.0 : (res > 1.0 ? 1.0 : res)) * maxFeedback (sat);
     }
 
+    /** Highest k magnitude() uses: 3.9, the share of the threshold k = 4 that the display of the transistor ladder
+        has always used (its caller caps res to 3.9 / LadderFilter::maxFeedback (sat)). */
+    static constexpr double displayFeedback = 3.9;
+
     /** Small signal gain (linear, not dB) with the frequency warping of the trapezoidal rule. Around zero every
         characteristic has slope 1, so this is the linear four pole with k = feedback(res, sat): the pole mixer
-        polynomial in L = 1 / (1 + p) over 1 + k L^4 (review, section 4.2). For k >= 4 the formula is the response
-        of an unstable system and only describes the start of the oscillation. */
+        polynomial in L = 1 / (1 + p) over 1 + k L^4 (review, section 4.2).
+        Display bound: the small signal gain grows without bound as k approaches 4 from below (and the formula is
+        the response of an unstable system above 4), while the real filter is held by its limit cycle. So k is held
+        at most at displayFeedback = 3.9 here, as DiodeLadder::magnitude and StateVariable::magnitude bound their
+        own curves; every k below 3.9 is unchanged. The bounded ceiling over every cell is checked in
+        tests/ota_test.cpp (section 1e). process() and ringSeconds() are not bounded. */
     static double magnitude (int type, int slope, double hz, double cutoffHz, double res, double sat, double sampleRate) noexcept
     {
-        const double k   = feedback (res, sat);
+        const double kRaw = feedback (res, sat);
+        const double k    = kRaw < displayFeedback ? kRaw : displayFeedback;
         const double fny = 0.4999999 * sampleRate;
         const double f   = hz < 0.0 ? 0.0 : (hz > fny ? fny : hz);
         const double w   = std::tan (3.14159265358979323846 * f / sampleRate) / LadderFilter::coefficient (cutoffHz, sampleRate);

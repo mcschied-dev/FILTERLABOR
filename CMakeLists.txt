@@ -215,7 +215,7 @@ foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
 # Keep wall-clock budgets independent of concurrent renders and sample loaders.
-set_tests_properties(slot_test drone_test weather_test found_test processor_test PROPERTIES RUN_SERIAL TRUE)
+set_tests_properties(slot_test phase_test drone_test weather_test found_test processor_test PROPERTIES RUN_SERIAL TRUE)
 # The preset pack, full windows (20 s preroll, 30 s measured, level against six factory presets, about 20 s)
 add_test(NAME pack_test COMMAND pack_test ${CMAKE_SOURCE_DIR}/presets/wandel-pack)
 # The installer of the pack in throw-away home folders (never the real one, a few seconds)

@@ -20,7 +20,7 @@ struct Problem: LocalizedError {
 
 struct Installation {
     static let release = "Filterlabor-v1.1.2-macOS-arm64"
-    static let digest = "843581d6dff4fdb06c22a2ba50d542cb1f9466570e22f2a3d0a4c49893f49b0c"
+    static let digest = "c050c789980694e034a82119b4c6a07b487c9316b0a13436053ddf742c446a05"
     let home: URL
     let archive: URL
     let parts: [Part]
