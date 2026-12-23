@@ -125,7 +125,40 @@ def seconds(raw):
     return 0.001 * 10 ** (4 * raw / 16383)
 
 
-def build(name, p):
+def apply_warm(tree):
+    """Apply the Warm B voicing to a newly built S37 preset."""
+    import numpy as np
+
+    oscillators = [tree[f"Oscillator{i}"] for i in range(3)]
+    both = all(o["plainParams"]["kParamEnable"] for o in oscillators[:2])
+    for i, osc in enumerate(oscillators):
+        params = osc["plainParams"]
+        if not params["kParamEnable"]:
+            continue
+        wt = osc[f"WTOsc{i}"]
+        x = np.asarray(wt["embeddedWTData"])
+        k = np.arange(len(x) // 2 + 1)
+        # Smooth the periodic cycle, then add mild asymmetric saturation.
+        y = np.fft.irfft(np.fft.rfft(x) / np.sqrt(1 + (k / (8, 13, 7)[i]) ** 4))
+        y = np.tanh(y * 0.95 + 0.07)
+        y -= y.mean()
+        wt["embeddedWTData"] = (y * 0.94 / max(abs(y))).astype("f").tolist()
+        if both:
+            params["kParamVolume"] *= (0.76, 1.02, 1.2)[i]
+        elif i == 2 and any(o["plainParams"]["kParamEnable"] for o in oscillators[:2]):
+            params["kParamVolume"] *= 1.2
+        # Keep intentional intervals and existing detuning intact.
+        if both and i == 1 and abs(params["kParamFine"]) < 2.8:
+            params["kParamFine"] = -2.8
+    filt = tree["VoiceFilter0"]["plainParams"]
+    filt["kParamDrive"] = min(100.0, filt["kParamDrive"] + 13.0)
+    # Scale both positive and negative sweeps by the reference patch ratio.
+    tree["ModSlot0"]["plainParams"]["kParamAmount"] *= 40 / 48.41796875
+    env = tree["Env0"]["plainParams"]
+    env["kParamAttack"] = max(0.003, env["kParamAttack"])
+
+
+def build(name, p, *, warm=False):
     h, t = serum.decode_preset_file(ROOT / "init.SerumPreset")
 
     def n(key):
@@ -232,6 +265,9 @@ def build(name, p):
     mod(0, "VoiceFilter", "Freq", 3, 80 * bipolar("env_amount"))
     if drum:
         mod(1, "Oscillator", "Pitch", 4, max(0, 76 * bipolar("env_amount")))
+    if warm:
+        apply_warm(t)
+        notes.append("Warm B")
     serum.set_preset_metadata(
         h,
         t,
@@ -243,7 +279,7 @@ def build(name, p):
     return serum.encode_preset(h, t), notes
 
 
-def convert(source, out):
+def convert(source, out, *, warm=False):
     paths = [source] if source.is_file() else sorted(source.glob("*.[sS][yY][xX]"))
     if not paths:
         raise ValueError("No single-patch .syx files found")
@@ -253,7 +289,9 @@ def convert(source, out):
         try:
             name, p = decode(path.read_bytes())
             name = re.sub(r"[^A-Za-z0-9 ._()+#-]", "_", name).strip(" .") or "Patch"
-            raw, notes = build(name, p)
+            if warm:
+                name += " - Warm B"
+            raw, notes = build(name, p, warm=warm)
             h, _t = serum.decode_preset_bytes(raw)
             if h["presetName"] != name or not serum.convert_preset_bytes(raw):
                 raise ValueError("Serum state validation failed")
@@ -273,5 +311,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path)
     cli.add_argument("output", type=Path)
+    cli.add_argument("--warm", action="store_true", help="Apply the Warm B voicing")
     args = cli.parse_args()
-    convert(args.source, args.output)
+    convert(args.source, args.output, warm=args.warm)

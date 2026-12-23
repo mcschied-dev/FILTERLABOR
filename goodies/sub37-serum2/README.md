@@ -4,6 +4,16 @@
 
 This independent study approximates the 144 files in Moog Music/Factory Presets from the [Subsequent 37 CV editor](https://www.moogmusic.com/downloads/?product=Subsequent%2037). Numbers indicate filename order. These are unofficial conversions. Compatibility and sound still need testing inside Serum 2.
 
+## Warm B
+
+[Download all 144 Warm B variants](./S37-Warm-B.zip). Install alongside the original bank and compare matching numbers at equal perceived loudness. Use a separate output directory when rebuilding.
+
+```sh
+python convert.py --warm "/path/to/Factory Presets" "./out-warm"
+```
+
+This optional voicing follows the sound settings of the 001 Warm B trial. It smooths active oscillator cycles, adds asymmetric saturation, raises filter drive by 13 points and reduces filter envelope depth to about 83% of its previous value. Amp attacks shorter than 3 ms become 3 ms. With both main oscillators active, the mix favors B and B receives a fine tuning of −2.8 cents when its existing offset is smaller in magnitude. Active sub layers get a 20% boost alongside a main oscillator. The CSV retains the original source values. All patches were checked in software. Listening tests in Serum 2 are pending.
+
 ## Run locally
 
 Use Python 3.10+ and a new output directory. The script replaces matching output files. Supply one editor patch or a flat directory of individual 756-byte .syx files. Bulk dumps and firmware messages are unsupported.

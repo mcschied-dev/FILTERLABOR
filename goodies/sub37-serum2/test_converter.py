@@ -47,3 +47,25 @@ class TestConverter(unittest.TestCase):
                 self.assertEqual(len(samples), 2048)
                 self.assertLess(abs(math.fsum(samples) / 2048), 1e-6)
                 self.assertAlmostEqual(max(map(abs, samples)), 0.94, places=5)
+
+    def test_warm(self):
+        name, p = decode(fixture())
+        p.update(
+            osc2_on=1, osc2=9000, amp_attack=12000, env_amount=3000, frequency=8700
+        )
+
+        def state(warm):
+            return serum.decode_preset_bytes(build(name, p, warm=warm)[0])[1]
+
+        a, b = state(False), state(True)
+        self.assertEqual(a["Env0"], b["Env0"])
+        self.assertEqual(a["Oscillator2"], b["Oscillator2"])
+        self.assertEqual(
+            a["Oscillator1"]["plainParams"]["kParamFine"],
+            b["Oscillator1"]["plainParams"]["kParamFine"],
+        )
+        self.assertLess(
+            a["ModSlot0"]["plainParams"]["kParamAmount"],
+            b["ModSlot0"]["plainParams"]["kParamAmount"],
+        )
+        self.assertLess(b["ModSlot0"]["plainParams"]["kParamAmount"], 0)
