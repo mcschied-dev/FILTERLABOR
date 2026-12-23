@@ -1,20 +1,18 @@
-# Subsequent 37 CV to Serum 2 · experimental
+# Subsequent 37 CV for Serum 2 · v0.3
 
-[Download the 144-patch bank](./S37-Bank.zip) and unzip it. In Serum 2, open the presets folder from Menu, copy the S37-Bank folder into Presets/User and rescan folders. Start at a low monitoring level. The embedded single-cycle waves require no additional wavetable files. Noise patches use the factory Analog/ARP pink.wav sample.
+**[Download the 144 presets for Serum 2](./S37-v0.3-Serum-2.zip)** · [Listen to the hardware references](./Audio-Reference.md)
 
-This independent study approximates the 144 files in Moog Music/Factory Presets from the [Subsequent 37 CV editor](https://www.moogmusic.com/downloads/?product=Subsequent%2037). Numbers indicate filename order. These are unofficial conversions. Compatibility and sound still need testing inside Serum 2.
+1. Unzip the bank and open the presets folder from Serum 2’s menu.
+2. Copy the entire `S37 v0.3` folder into `Presets/User` and rescan folders.
+3. Search for a three-digit patch number. Try the mod wheel on 001 and 004.
 
-## Warm B
+The ZIP contains only Serum presets. Wavetables are embedded. Noise patches use the factory sample `Analog/ARP pink.wav`.
 
-[Download all 144 Warm B variants](./S37-Warm-B.zip). Install alongside the original bank and compare matching numbers at equal perceived loudness. Use a separate output directory when rebuilding.
+The bank includes 120 patches with mod wheel control, 88 with additional filter modulation and 75 with moving wavetables. These are unofficial interpretations of the [Subsequent 37 CV factory sounds](https://www.moogmusic.com/downloads/?product=Subsequent%2037). Reference measurements informed 142 patches. Patches 057 and 075 use the editor data alone. Each preset passed a file readback check.
 
-```sh
-python convert.py --warm "/path/to/Factory Presets" "./out-warm"
-```
+## Standalone SysEx converter
 
-This optional voicing follows the sound settings of the 001 Warm B trial. It smooths active oscillator cycles, adds asymmetric saturation, raises filter drive by 13 points and reduces filter envelope depth to about 83% of its previous value. Amp attacks shorter than 3 ms become 3 ms. With both main oscillators active, the mix favors B and B receives a fine tuning of −2.8 cents when its existing offset is smaller in magnitude. Active sub layers get a 20% boost alongside a main oscillator. The CSV retains the original source values. All patches were checked in software. Listening tests in Serum 2 are pending.
-
-## Run locally
+The converter below produces starting patches from your own SysEx files. The v0.3 voicing and modulation edits are included in the downloadable bank only.
 
 Use Python 3.10+ and a new output directory. The script replaces matching output files. Supply one editor patch or a flat directory of individual 756-byte .syx files. Bulk dumps and firmware messages are unsupported.
 
@@ -28,7 +26,7 @@ python convert.py "/path/to/Factory Presets" "./out"
 
 On Windows use py instead of python3 and activate with .venv\Scripts\activate.
 
-## Mapping and limits
+### Converter mapping and limits
 
 The decoder reads 244 big-endian words packed in groups of 4, 6 and 6 bits from byte 23 and verifies the 16-bit additive checksum. The first 12 words hold the name. Continuous controls follow the stored parameter order from the 1.2.0 parameter table. The word offsets and switch bits are inferred. Check mapping.csv for raw values (0–16383), switches, relative octaves, slope in dB/octave and individual fallback notes.
 

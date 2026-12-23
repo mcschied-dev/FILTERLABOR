@@ -1,6 +1,6 @@
 # Subsequent 37 audio reference for Serum 2
 
-Use Find to locate a number or name from the [original conversion](./S37-Bank.zip) or [Warm B](./S37-Warm-B.zip). Tap a time to hear the hardware demo in [BrendenAV’s 144-patch walkthrough](https://www.youtube.com/watch?v=Uo2cs6EIfSg). The numbers follow the Serum filenames. The video follows a different order.
+Use Find to locate a number or name from the [v0.3 bank](./S37-v0.3-Serum-2.zip). Tap a time to hear the hardware demo in [BrendenAV’s 144-patch walkthrough](https://www.youtube.com/watch?v=Uo2cs6EIfSg). The numbers follow the Serum filenames. The video follows a different order.
 
 [Measurements for all 144 slots (CSV)](./Audio-Measurements.csv) · [Analysis script](./analyze_reference.py) · [Method and caveats](#method)
 
