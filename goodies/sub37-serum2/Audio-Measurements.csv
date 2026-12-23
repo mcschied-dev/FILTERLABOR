@@ -1,0 +1,145 @@
+serum_id,preset,bank,slot,evidence,start_s,end_s,bass_pct,high_pct,centroid_hz,centroid_span_oct,peak_minus_active_rms_db,median_rms_db_rel_bank_peak,slope_db_oct,duo_flag,sync_flag,arp_flag,mod1_filter_delta,mod2_filter_delta,mod1_pitch_delta,mod2_pitch_delta,youtube
+001,FAN+CB A S S,5,15,audio_and_sysex,1665,1676,71.3,0.05,93,2.36,6.8,-7.1,24,0,0,0,5223,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1665s
+002,Dorian Electra,5,5,audio_and_sysex,1483,1497,0.3,1.60,617,0.62,13.3,-14.3,18,1,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1483s
+003,PERCUSS DUB,7,12,audio_and_sysex,2159,2170,91.3,0.07,74,2.27,4.0,-4.5,24,0,1,0,0,0,1160,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2159s
+004,DUO WAVE MOD,5,11,audio_and_sysex,1574,1596,62.6,0.23,169,1.12,6.7,-7.3,18,1,0,0,0,0,0,896,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1574s
+005,1974th,3,11,audio_and_sysex,863,884,1.1,13.86,1066,2.17,11.5,-16.9,12,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=863s
+006,2D SPACE,3,8,audio_and_sysex,790,824,68.7,0.45,183,1.28,9.8,-13.4,6,1,0,0,0,-1101,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=790s
+007,2ITTLE GRIND,6,13,audio_and_sysex,1923,1937,16.5,8.52,752,2.67,8.6,-10.2,24,0,1,0,5073,6881,2155,3896,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1923s
+008,5TH IN LINE,3,9,audio_and_sysex,824,840,50.4,0.16,195,1.91,8.4,-9.3,24,0,0,0,-2470,4499,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=824s
+009,70s TV PI Theme,3,10,audio_and_sysex,840,863,10.1,0.45,350,1.50,5.6,-9.9,24,0,0,0,0,-5086,627,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=840s
+010,A LONG RIDE,3,12,audio_and_sysex,884,914,49.9,0.44,206,1.03,14.0,-15.0,24,1,0,0,0,0,4568,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=884s
+011,ACROSS THE SKY,3,14,audio_and_sysex,937,973,13.2,0.53,348,2.39,11.0,-12.1,24,1,0,0,0,4337,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=937s
+012,ALIASING,2,1,audio_and_sysex,294,311,17.8,1.55,446,2.31,10.2,-11.5,18,0,0,0,0,0,0,354,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=294s
+013,Acid Wiggler,3,13,audio_and_sysex,914,937,28.5,3.93,395,1.33,11.5,-15.1,18,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=914s
+014,Aggressor,3,15,audio_and_sysex,973,988,18.8,5.78,410,3.02,6.9,-12.0,12,1,0,0,0,5328,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=973s
+015,Analog Delay,1,1,audio_and_sysex,0,10,77.6,0.05,122,1.47,8.0,-8.9,24,0,0,0,-8192,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=0s
+016,Analog Kick,3,16,audio_and_sysex,988,1013,61.3,0.06,77,2.39,10.3,-10.7,6,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=988s
+017,AngrySweep,1,2,audio_and_sysex,10,28,51.1,5.23,391,2.17,6.0,-12.4,6,0,0,0,0,0,1611,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=10s
+018,B MOVIE,4,1,audio_and_sysex,1013,1048,87.6,0.01,109,0.66,6.1,-6.8,6,0,0,0,4150,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1013s
+019,BASS MELT FACE,4,3,audio_and_sysex,1068,1089,82.9,0.25,117,1.53,6.6,-7.0,24,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1068s
+020,BOBBLY,4,4,audio_and_sysex,1089,1115,37.8,11.64,369,1.97,10.3,-11.3,18,1,0,0,0,0,372,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1089s
+021,BOOM BAH,4,6,audio_and_sysex,1148,1164,70.7,1.29,226,1.68,9.9,-10.8,12,1,0,1,0,0,274,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1148s
+022,BRASH B_SS,1,4,audio_and_sysex,44,62,63.8,0.27,183,1.05,6.2,-6.4,18,0,0,0,0,8191,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=44s
+023,BRASS ROOM,4,7,audio_and_sysex,1164,1196,0.1,2.65,677,1.74,5.7,-6.3,24,0,0,0,0,7897,653,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1164s
+024,BRIGHT PWM MOTION,4,8,audio_and_sysex,1196,1213,37.3,2.63,350,1.38,10.9,-12.2,24,0,0,0,-1625,-1035,234,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1196s
+025,BROKE BASS,4,9,audio_and_sysex,1213,1234,76.6,0.28,94,1.81,5.7,-5.8,24,0,0,0,0,198,8191,277,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1213s
+026,BUZZINESS ASUNUSUAL,4,10,audio_and_sysex,1234,1258,5.0,7.55,608,1.50,12.5,-15.0,24,0,1,1,3680,3961,2819,4928,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1234s
+027,Bass 21,1,3,audio_and_sysex,28,44,76.8,0.00,105,1.50,5.1,-5.5,24,0,1,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=28s
+028,Bass Lazer,4,2,audio_and_sysex,1048,1068,84.8,0.74,82,3.38,6.8,-7.5,12,0,1,0,0,0,0,4840,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1048s
+029,Bomb Bass Tick,4,5,audio_and_sysex,1115,1148,56.3,2.23,293,1.16,11.8,-13.0,24,0,0,0,-5223,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1115s
+030,CELESTIAL,4,11,audio_and_sysex,1258,1283,0.1,0.57,582,1.36,15.6,-18.4,24,0,0,0,1805,-3013,3314,2519,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1258s
+031,CRAFT LABOR,4,13,audio_and_sysex,1303,1343,11.5,0.91,359,1.76,7.9,-8.8,24,1,0,0,-4088,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1303s
+032,CYBRASS,4,14,audio_and_sysex,1343,1365,13.4,4.33,522,2.24,11.2,-11.7,24,0,0,1,-4327,0,-522,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1343s
+033,Clipping A Lot More,4,12,audio_and_sysex,1283,1303,69.7,0.27,150,1.36,6.9,-7.5,18,0,0,1,3846,0,0,846,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1283s
+034,DARK MINDS,1,5,audio_and_sysex,62,84,41.8,1.85,295,1.21,11.7,-12.9,24,0,0,0,0,0,1268,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=62s
+035,DIRTY DRUM,5,2,audio_and_sysex,1417,1430,78.8,0.04,78,1.70,9.2,-9.9,24,0,0,0,8191,6410,5928,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1417s
+036,DIRTY FRETT BASS,5,3,audio_and_sysex,1430,1458,70.9,0.06,110,1.57,5.7,-6.5,24,0,0,1,0,-1860,116,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1430s
+037,DI_tOR_ED BRA_S,4,16,audio_and_sysex,1387,1401,57.5,1.56,223,2.08,7.7,-11.0,6,0,1,0,0,-4364,6262,-234,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1387s
+038,DRONE,5,9,audio_and_sysex,1531,1545,59.8,0.95,198,2.22,8.1,-9.2,6,0,1,0,-1003,4539,4728,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1531s
+039,DUO ORG,5,10,audio_and_sysex,1545,1574,58.5,1.41,238,1.01,6.4,-7.1,24,1,0,0,0,0,502,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1545s
+040,Das Model,1,6,audio_and_sysex,84,104,49.9,0.13,167,2.02,6.1,-6.9,6,0,0,0,0,0,1999,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=84s
+041,Deep Bass 9,4,15,audio_and_sysex,1365,1387,99.0,0.00,70,0.82,6.2,-6.9,24,0,1,0,0,1129,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1365s
+042,Dirty Organ,5,4,audio_and_sysex,1458,1483,20.8,1.63,498,0.76,5.6,-10.5,6,1,0,0,0,5284,1332,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1458s
+043,Dirty _cid B___,5,1,audio_and_sysex,1401,1417,65.4,0.49,117,2.46,7.3,-8.4,6,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1401s
+044,Dr Bass,5,6,audio_and_sysex,1497,1504,63.5,0.00,108,1.36,6.6,-7.3,18,0,0,0,0,0,1263,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1497s
+045,Dr Lead,5,7,audio_and_sysex,1504,1518,13.9,5.53,507,3.11,5.8,-6.5,24,0,0,0,0,0,1248,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1504s
+046,Dr. Press Growl,5,8,audio_and_sysex,1518,1531,41.8,2.68,333,2.00,13.3,-14.2,24,0,0,0,1233,6436,855,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1518s
+047,Duotronic Moogtrons,5,12,audio_and_sysex,1596,1622,49.5,2.39,329,1.44,8.3,-12.4,24,1,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1596s
+048,EG LOOP,5,14,audio_and_sysex,1651,1665,0.4,20.42,1157,2.18,10.4,-11.5,18,0,0,0,7248,0,0,708,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1651s
+049,Eastern Alliance,5,13,audio_and_sysex,1622,1651,31.5,0.01,473,0.95,7.2,-8.2,24,1,0,0,0,0,0,439,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1622s
+050,FLANGE-Sy__,1,7,audio_and_sysex,104,122,6.5,20.46,995,2.97,14.4,-15.9,24,0,1,0,1413,4785,0,-5593,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=104s
+051,FM Lead,6,2,audio_and_sysex,1696,1719,7.4,6.66,581,1.72,10.6,-11.7,24,0,0,0,3870,0,0,5344,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1696s
+052,FUNK ORGAN,3,1,audio_and_sysex,655,678,78.4,0.00,102,1.64,5.6,-6.0,24,0,0,0,0,0,210,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=655s
+053,Fat _ Brassy,5,16,audio_and_sysex,1676,1681,5.2,2.79,488,1.51,6.9,-7.4,24,0,0,0,926,0,577,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1676s
+054,Fat HARPSI,6,1,audio_and_sysex,1681,1696,14.8,8.06,807,1.00,14.0,-15.0,6,0,0,0,8191,0,0,8181,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1681s
+055,Gravity_ Reversed,6,3,audio_and_sysex,1719,1770,66.9,0.00,173,1.01,5.5,-6.3,24,1,0,0,0,4882,776,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1719s
+056,G_THNG PLAY HIGH,2,2,audio_and_sysex,311,326,0.0,10.62,1086,1.28,7.4,-12.0,24,0,0,0,0,0,956,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=311s
+057,HAP-E-LEAD,,,sysex_only,,,,,,,,,24,0,0,0,0,0,704,0,
+058,HARD FUNK BASS,1,8,audio_and_sysex,122,136,46.3,0.34,241,1.12,8.1,-9.9,18,0,1,0,0,0,730,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=122s
+059,HST Hopper,6,6,audio_and_sysex,1796,1805,8.0,5.56,702,1.17,9.1,-10.8,6,0,1,0,5806,0,0,3086,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1796s
+060,Happy Bass,6,4,audio_and_sysex,1770,1784,32.1,2.98,350,2.19,13.1,-16.9,18,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1770s
+061,Harp C Chord,6,5,audio_and_sysex,1784,1796,2.2,38.53,2293,1.45,17.0,-18.3,24,0,0,0,0,0,1577,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1784s
+062,Horn-ish Lead,1,9,audio_and_sysex,136,150,1.2,11.82,923,1.50,13.9,-14.9,18,0,0,0,0,3984,-423,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=136s
+063,In A Corn Field,6,7,audio_and_sysex,1805,1816,20.1,3.36,615,1.01,12.7,-13.6,12,1,0,0,-105,5834,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1805s
+064,Industrial Machine,6,8,audio_and_sysex,1816,1845,16.6,6.63,297,3.72,14.1,-15.1,24,0,0,0,-4258,1181,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1816s
+065,IntercranialVoyager,1,10,audio_and_sysex,150,175,41.6,0.49,198,1.55,9.3,-10.0,24,1,0,0,-1918,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=150s
+066,Just Add Drums,6,9,audio_and_sysex,1845,1867,54.3,1.49,277,1.41,13.1,-14.2,24,1,0,0,-154,-109,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1845s
+067,KICK BASS,1,11,audio_and_sysex,175,188,84.7,0.00,110,1.76,4.2,-4.9,6,0,0,0,443,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=175s
+068,KICK LEAD,6,10,audio_and_sysex,1867,1897,88.2,0.04,121,0.86,5.8,-6.6,24,1,0,0,0,0,531,6584,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1867s
+069,KLARINETIK,6,11,audio_and_sysex,1897,1914,0.0,0.83,328,1.00,3.9,-12.3,24,0,0,0,-558,112,161,24,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1897s
+070,LFO As Osc,1,12,audio_and_sysex,188,210,38.5,1.40,287,1.78,8.1,-9.0,24,0,0,0,0,5878,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=188s
+071,LITTLE LYRIC,6,14,audio_and_sysex,1937,1948,6.9,1.16,333,1.61,10.1,-11.4,24,0,1,0,1462,2721,1363,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1937s
+072,LOW BASS,1,13,audio_and_sysex,210,228,82.7,0.00,67,2.28,5.5,-5.8,24,0,0,0,4925,0,470,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=210s
+073,LiberatnLead 2003,6,12,audio_and_sysex,1914,1923,13.3,6.12,425,2.11,6.6,-10.9,24,0,1,0,0,0,1176,4433,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1914s
+074,LoSt PLaNet,6,15,audio_and_sysex,1948,1962,16.0,0.00,283,0.98,15.4,-19.3,24,0,0,0,-33,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1948s
+075,Looperang,,,sysex_only,,,,,,,,,24,0,0,0,3310,0,0,0,
+076,Lyrical Theremin,6,16,audio_and_sysex,1962,1979,0.1,0.09,331,1.41,9.3,-10.7,24,0,0,0,-910,0,634,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1962s
+077,MASS 19-,7,1,audio_and_sysex,1979,2005,29.1,1.50,318,1.07,9.0,-10.1,18,1,0,0,0,1969,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=1979s
+078,MECHA-BATTLE,2,3,audio_and_sysex,326,348,57.6,1.93,225,2.66,12.5,-13.0,6,0,0,0,6699,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=326s
+079,Minor Bender,7,2,audio_and_sysex,2005,2017,30.6,2.51,466,0.77,15.3,-16.6,24,1,0,0,2805,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2005s
+080,Noisy-lin,7,3,audio_and_sysex,2017,2032,5.0,5.32,659,1.25,8.5,-12.7,24,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2017s
+081,OCTAVE __ + LEAD,7,4,audio_and_sysex,2032,2061,41.0,3.53,350,1.85,11.3,-12.5,18,1,0,0,0,0,1378,4553,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2032s
+082,ODD ODE,7,6,audio_and_sysex,2071,2080,41.8,0.02,192,1.80,7.5,-8.3,24,0,0,0,0,0,430,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2071s
+083,OLD LEAD,7,7,audio_and_sysex,2080,2092,0.6,3.67,682,1.46,9.6,-10.5,12,0,0,0,0,1747,0,955,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2080s
+084,ORGAN GRINDER,7,10,audio_and_sysex,2120,2141,8.8,3.81,684,0.60,5.0,-10.6,6,1,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2120s
+085,Octavia,7,5,audio_and_sysex,2061,2071,21.0,0.49,311,1.50,12.7,-13.9,12,1,0,0,1260,-2432,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2061s
+086,Orbital Momentum X85,7,8,audio_and_sysex,2092,2106,75.3,0.01,79,1.50,9.1,-9.6,24,0,0,0,0,-2440,3432,-3234,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2092s
+087,Organ 2,7,9,audio_and_sysex,2106,2120,43.2,0.05,334,1.83,9.2,-12.1,6,0,1,0,0,0,540,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2106s
+088,Organ Time,7,11,audio_and_sysex,2141,2159,44.2,0.22,255,1.90,4.6,-5.4,12,0,0,0,542,0,536,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2141s
+089,RIGID BASS,7,16,audio_and_sysex,2216,2238,71.8,0.09,107,1.60,4.9,-5.2,6,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2216s
+090,RISING SYNC,8,1,audio_and_sysex,2238,2253,47.7,0.30,165,2.27,9.0,-9.3,24,0,1,1,4499,0,1982,-7596,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2238s
+091,RISING,8,2,audio_and_sysex,2253,2265,63.6,1.64,197,1.69,13.7,-14.7,12,0,0,0,0,8191,603,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2253s
+092,ROOM-TOM,2,4,audio_and_sysex,348,362,15.9,0.23,179,1.38,14.8,-15.8,6,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=348s
+093,RUBBER BANG,8,3,audio_and_sysex,2265,2278,53.5,1.17,303,2.16,7.2,-7.8,24,0,0,1,0,-1845,0,1251,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2265s
+094,RUN_,8,5,audio_and_sysex,2296,2310,16.1,9.27,676,2.87,13.6,-14.8,24,0,1,0,4222,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2296s
+095,RUNNER RUNNING,8,6,audio_and_sysex,2310,2329,30.9,0.14,235,1.25,7.5,-7.7,24,0,0,1,5466,-1595,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2310s
+096,Raw Bass 2,7,13,audio_and_sysex,2170,2180,65.7,0.22,164,1.54,5.0,-5.7,18,0,1,0,0,0,730,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2170s
+097,Raymond_s Caught,7,14,audio_and_sysex,2180,2195,0.2,0.59,500,1.10,18.3,-20.3,24,0,0,0,-936,1049,3256,-2580,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2180s
+098,Rhythmic 5thFiltration,7,15,audio_and_sysex,2195,2216,12.8,0.22,373,1.39,7.2,-7.9,24,1,0,0,-6342,-3840,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2195s
+099,Rubberrr,8,4,audio_and_sysex,2278,2296,46.4,1.07,210,1.85,7.7,-8.1,12,0,1,0,8191,6960,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2278s
+100,SAW LEAD,8,7,audio_and_sysex,2329,2339,8.7,4.62,654,1.40,8.3,-13.0,24,0,0,0,0,0,451,-598,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2329s
+101,SAWTEETH DUODANCER,8,8,audio_and_sysex,2339,2351,4.8,5.12,639,2.78,11.4,-12.5,6,1,0,1,0,-267,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2339s
+102,SMOOTH LEAD MODWHEELSYNC,8,9,audio_and_sysex,2351,2365,76.0,0.34,94,2.76,8.4,-9.0,24,0,1,0,5097,3485,4646,1086,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2351s
+103,SNUFFY,8,10,audio_and_sysex,2365,2381,23.5,0.39,300,1.83,8.1,-9.1,6,1,0,0,-3706,1307,0,496,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2365s
+104,SOFT LEAD WHEEL_BRASS,8,11,audio_and_sysex,2381,2395,5.3,0.00,374,1.19,7.2,-8.3,24,0,0,1,8188,0,-209,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2381s
+105,SOFT PRESS 4SPARKLE,8,12,audio_and_sysex,2395,2405,2.6,0.00,306,0.95,5.3,-6.9,24,0,1,0,4716,5810,0,4417,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2395s
+106,SPARKLESLIDE,8,13,audio_and_sysex,2405,2420,37.9,11.76,590,1.11,13.2,-14.6,24,0,0,0,-1284,3575,-1402,3257,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2405s
+107,STRINGOTRON,1,14,audio_and_sysex,228,254,13.0,8.44,692,1.60,12.0,-13.4,18,0,0,0,0,0,-293,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=228s
+108,STRYNGTH,1,16,audio_and_sysex,273,294,80.4,0.79,188,1.68,10.4,-11.2,12,0,0,0,-2305,-1834,248,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=273s
+109,SUNNY LEAD,8,15,audio_and_sysex,2431,2451,28.9,1.04,291,2.48,8.1,-9.3,12,0,0,0,1999,0,582,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2431s
+110,SUPER BASS,2,6,audio_and_sysex,388,400,98.7,0.00,59,1.32,2.9,-3.8,18,0,0,0,-1521,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=388s
+111,SYNTH GONG,9,1,audio_and_sysex,2464,2475,0.9,0.40,549,1.62,16.7,-17.2,24,0,0,1,-1592,-3463,0,4113,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2464s
+112,SYN_,3,4,audio_and_sysex,678,711,21.8,0.06,229,1.25,6.1,-7.1,6,0,1,0,0,0,380,3318,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=678s
+113,Sawyer Sweep,2,5,audio_and_sysex,362,388,75.3,1.06,155,1.75,6.4,-6.9,12,0,0,0,0,2536,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=362s
+114,Stringy Lead,1,15,audio_and_sysex,254,273,0.2,12.26,902,1.90,5.4,-10.5,24,0,0,0,0,0,-93,50,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=254s
+115,Strobe in the Dar__,8,14,audio_and_sysex,2420,2431,19.0,15.95,659,4.00,14.8,-22.2,24,0,1,0,0,0,8191,529,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2420s
+116,Sweet Roomy Lead,2,7,audio_and_sysex,400,420,0.5,0.42,355,1.16,6.3,-7.2,18,0,0,0,2591,2069,2364,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=400s
+117,Synchy,8,16,audio_and_sysex,2451,2464,81.0,0.34,136,1.20,5.6,-6.3,6,0,1,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2451s
+118,TAKE THE WHEEL,3,5,audio_and_sysex,711,740,38.6,0.00,192,1.08,9.6,-10.5,24,1,0,0,0,2255,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=711s
+119,TH()NK B_SS,9,3,audio_and_sysex,2492,2502,86.5,0.00,44,2.82,5.2,-6.0,24,0,1,0,0,0,865,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2492s
+120,THE INTRO TOTHAT ONE,9,4,audio_and_sysex,2502,2524,18.5,0.17,266,0.97,9.3,-9.9,6,1,0,0,0,805,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2502s
+121,THE end,2,9,audio_and_sysex,460,487,57.5,0.09,126,2.39,6.5,-6.8,18,0,1,0,0,3476,3687,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=460s
+122,TINE_E,3,6,audio_and_sysex,740,767,3.3,1.56,599,1.58,16.7,-17.9,12,0,0,0,0,0,154,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=740s
+123,TOY DELAY,2,10,audio_and_sysex,487,520,0.1,3.80,836,1.34,15.3,-16.2,18,1,1,0,-5998,0,-2578,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=487s
+124,TRIPLET 5THS,9,11,audio_and_sysex,2610,2621,55.2,0.53,215,1.53,8.2,-8.6,24,0,0,0,0,4635,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2610s
+125,TYMPANY HAT,3,7,audio_and_sysex,767,790,54.2,2.38,497,2.56,14.6,-17.5,18,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=767s
+126,Tastes Metallic,9,2,audio_and_sysex,2475,2492,15.8,3.88,552,1.64,9.0,-10.1,18,0,1,0,0,-2170,5163,1676,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2475s
+127,Terror Bass,2,8,audio_and_sysex,420,460,71.3,0.41,167,1.74,6.5,-6.8,18,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=420s
+128,The Zaxxor Chronicles,9,5,audio_and_sysex,2524,2546,36.2,1.93,358,0.68,10.6,-11.6,24,1,0,0,-2144,7650,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2524s
+129,TouchBass,9,6,audio_and_sysex,2546,2556,85.7,0.02,83,1.81,9.2,-9.9,24,0,0,0,1759,0,1030,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2546s
+130,Trajectory Achieved,9,7,audio_and_sysex,2556,2576,2.9,21.80,1119,3.73,12.1,-13.1,12,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2556s
+131,Triangle Lead,9,8,audio_and_sysex,2576,2587,57.3,0.02,144,2.32,4.7,-5.8,12,0,0,0,0,0,2361,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2576s
+132,Trigger-Bass,9,9,audio_and_sysex,2587,2594,94.2,0.15,96,1.92,6.3,-7.2,24,0,0,0,0,0,608,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2587s
+133,Trill Pickles,9,10,audio_and_sysex,2594,2610,0.5,0.62,445,1.65,8.9,-9.9,12,1,0,0,-2914,2650,0,4924,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2594s
+134,UBER_SUB,2,11,audio_and_sysex,520,545,96.7,0.00,62,1.75,2.9,-3.4,24,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=520s
+135,UNDER STRESS,2,12,audio_and_sysex,545,570,37.1,0.62,284,1.46,6.5,-6.7,6,1,1,0,-1033,1374,-257,-1581,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=545s
+136,Up in the Sky,9,12,audio_and_sysex,2621,2645,71.4,1.18,199,1.17,9.1,-9.9,24,1,0,0,-1737,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2621s
+137,Vocal Lead,2,13,audio_and_sysex,570,581,1.5,0.03,417,1.13,5.6,-6.8,6,0,1,0,0,0,1380,6321,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=570s
+138,WHISTLE,2,14,audio_and_sysex,581,603,0.0,2.26,958,1.02,7.3,-8.8,12,0,0,0,-255,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=581s
+139,WIND PIPE,9,14,audio_and_sysex,2656,2676,6.6,0.01,259,1.62,9.0,-10.1,6,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2656s
+140,Werkers Unite,9,13,audio_and_sysex,2645,2656,41.3,0.53,222,1.86,8.6,-9.5,24,1,0,0,2308,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2645s
+141,YE OLDE SYNTHE,2,15,audio_and_sysex,603,632,23.2,3.88,486,1.42,11.4,-12.5,24,0,0,1,2045,0,1462,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=603s
+142,Zaxxor_s Revenge,9,15,audio_and_sysex,2676,2710,65.6,0.44,165,1.36,7.3,-7.3,24,1,0,0,-1313,6080,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2676s
+143,ZeL_)_,2,16,audio_and_sysex,632,655,0.1,32.46,1610,3.05,14.8,-17.6,6,0,1,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=632s
+144,Zoboe,9,16,audio_and_sysex,2710,2721,45.6,0.00,192,1.04,6.4,-7.5,12,0,0,0,0,0,0,0,https://www.youtube.com/watch?v=Uo2cs6EIfSg&t=2710s
