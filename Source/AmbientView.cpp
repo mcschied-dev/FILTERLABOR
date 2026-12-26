@@ -32,6 +32,12 @@ constexpr int builtIn = count + (int) std::size (extraScenes);
 static_assert (builtIn == AmbientData::namedResourceListSize);
 static_assert (firstPreset + builtIn - 1 == dronePresets::ambientLast);
 constexpr double fadeMs = 8000, slideMs = 60000;
+constexpr const char* formNames[particle::numForms] { "Glut", "Schleier", "Ferro" };
+// A project that says nothing opens the Ambient view with the particles. A project that chose the gallery
+// picture keeps it: the choice is written as soon as somebody switches.
+constexpr bool particlesByDefault = true;
+// the key reads "Farbe" while the colours follow the form
+constexpr const char* colourNames[particle::numColours] { "Farbe", "Röhre", "Dämmerung", "Polarlicht", "Silber" };
 double nowMs() { return Time::getMillisecondCounterHiRes(); }
 bool picture (const File& f) { return f.hasFileExtension ("jpg;jpeg;png"); }
 void drawCover (Graphics& g, Image im, Rectangle<int> area)
@@ -63,7 +69,8 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
-    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &add, &prev, &next })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &add, &prev, &next,
+                     &particles, &form, &colour })
     {
         addAndMakeVisible (b);
         b->setWantsKeyboardFocus (false);
@@ -132,6 +139,17 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
             selectedAt = nowMs();
         }
     };
+    particles.onClick = [this] { chooseParticles (! particlesOn); };
+    form.onClick = [this] {
+        setForm ((particleForm + 1) % particle::numForms);
+        proc.apvts.state.setProperty ("ambientForm", particleForm, nullptr);
+        proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+    };
+    colour.onClick = [this] {
+        setColour ((particleColour + 1) % particle::numColours);
+        proc.apvts.state.setProperty ("ambientColour", particleColour, nullptr);
+        proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+    };
     prev.onClick = [this] { pageTo (page - 1); };
     next.onClick = [this] { pageTo (page + 1); };
     add.onClick = [this] {
@@ -168,6 +186,9 @@ void AmbientView::enter()
     }
     motion.setToggleState ((bool) proc.apvts.state.getProperty ("ambientMotion", true), dontSendNotification);
     lock.setToggleState ((bool) proc.apvts.state.getProperty ("ambientLock", false), dontSendNotification);
+    setForm ((int) proc.apvts.state.getProperty ("ambientForm", 0));
+    setColour ((int) proc.apvts.state.getProperty ("ambientColour", 0));
+    setParticles ((bool) proc.apvts.state.getProperty ("ambientParticles", particlesByDefault));
     const auto id = proc.apvts.state.getProperty ("ambientImage").toString();
     if (selected < 0 && id.isNotEmpty())
         for (int i = 0; i < (int) scenes.size(); ++i)
@@ -184,6 +205,12 @@ void AmbientView::enter()
 void AmbientView::pause()
 {
     stopTimer();
+    // The studio view reads the output again from here on, and the graphics card is given back.
+    field.reset();
+    particleImage = {};
+    particleMix = 0;
+    lastSubmitted = 0;
+    heldParticleSeconds = -1;
     slideshow.setToggleState (false, dontSendNotification);
 }
 
@@ -223,9 +250,10 @@ void AmbientView::select (int index, bool manual)
         if (slideshow.getToggleState()) slideshow.setToggleState (false, dontSendNotification);
     }
     selectedAt = nowMs();
+    if (manual && particlesOn) chooseParticles (false);     // who picks a picture wants to see it, also the one already chosen
     if (selected == index && shown == index) return;
     selected = index;
-    motion.setVisible (visibleControls && ! grid && selected < builtIn);
+    motion.setVisible (motionKeyShows());
     if (shown != selected) request (index, false);
     else proc.apvts.state.setProperty ("ambientImage", scenes[index].id, nullptr);
     repaint();
@@ -276,6 +304,7 @@ void AmbientView::readResults()
             selected = r.index;
             selectedAt = nowMs();
             showGallery (false);
+            if (particlesOn) chooseParticles (false);       // an imported picture is a picture somebody wants to see
         }
         if (r.small) { scenes[r.index].thumb = r.image; if (grid) repaint(); continue; }
         if (selected != r.index) continue;
@@ -283,7 +312,7 @@ void AmbientView::readResults()
         {
             Image mix (Image::RGB, getWidth(), getHeight(), true);
             Graphics g (mix);
-            drawScene (g, getLocalBounds());
+            drawPicture (g, getLocalBounds());        // the gallery picture alone, never the particles above it
             previous = mix;
             outgoing = -1;
         }
@@ -303,6 +332,7 @@ void AmbientView::timerCallback()
 {
     readResults();
     followWeather();
+    followSound();
     const double t = nowMs();
     if (blend < 1)
     {
@@ -391,12 +421,17 @@ void AmbientView::controls (bool visible)
 {
     visibleControls = visible;
     lastMove = nowMs();
-    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown })
+    for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &particles })
         b->setVisible (visible);
+    // The particles take the place of the picture: the keys that only steer the picture step aside for the form.
+    form.setVisible (visible && particlesOn && ! grid);
+    colour.setVisible (visible && particlesOn && ! grid);
+    lock.setVisible (visible && ! particlesOn);
+    slideshow.setVisible (visible && ! particlesOn);
     if (! visible) save.setVisible (false);
     presetTick = 0;
     volume.setVisible (visible);
-    motion.setVisible (visible && ! grid && isPositiveAndBelow (selected, builtIn));
+    motion.setVisible (motionKeyShows());
     add.setVisible (grid);
     prev.setVisible (grid && page > 0);
     next.setVisible (grid && (page + 1) * count < (int) scenes.size());
@@ -424,11 +459,22 @@ void AmbientView::resized()
 {
     const int w = getWidth(), h = getHeight(), pad = jlimit (22, 56, w / 30);
     studio.setBounds (pad, pad, 100, 38);
-    screen.setBounds (w - pad - 120, pad, 120, 38);
-    gallery.setBounds (screen.getX() - 112, pad, 104, 38);
-    slideshow.setBounds (gallery.getX() - 112, pad, 104, 38);
-    lock.setBounds (slideshow.getX() - 120, pad, 112, 38);
-    motion.setBounds (lock.getX() - 112, pad, 104, 38);
+    // Top row from the right. In a narrow window the keys shrink a little so that the row ends before Studio.
+    const float fit = jlimit (0.8f, 1.0f, (float) (w - 2 * pad - 100 - 12) / 688.0f);
+    int right = w - pad;
+    auto place = [&] (Key& key, int width) {
+        const int scaled = roundToInt ((float) width * fit);
+        key.setBounds (right - scaled, pad, scaled, 38);
+        right -= scaled + roundToInt (8.0f * fit);
+    };
+    place (screen, 120);
+    place (gallery, 104);
+    place (particles, 104);
+    form.setBounds (right - roundToInt (104.0f * fit), pad, roundToInt (104.0f * fit), 38);
+    place (slideshow, 104);
+    colour.setBounds (right - roundToInt (112.0f * fit), pad, roundToInt (112.0f * fit), 38);
+    place (lock, 112);
+    place (motion, 104);
     auto bottom = getLocalBounds().reduced (pad, pad).removeFromBottom (44);
     play.setBounds (bottom.removeFromLeft (96));
     bottom.removeFromLeft (12);
@@ -457,6 +503,19 @@ Rectangle<int> AmbientView::tile (int i) const
 
 void AmbientView::drawScene (Graphics& g, Rectangle<int> area)
 {
+    const bool usable = particleImage.isValid() && particleMix > 0.0f;
+    if (! usable || particleMix < 1.0f) drawPicture (g, area);
+    if (usable)
+    {
+        Graphics::ScopedSaveState save (g);
+        g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+        g.setOpacity (particleMix * particleMix * (3.0f - 2.0f * particleMix));
+        g.drawImage (particleImage, area.toFloat());
+    }
+}
+
+void AmbientView::drawPicture (Graphics& g, Rectangle<int> area)
+{
     Graphics::ScopedSaveState save (g);
     g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
     g.fillAll (Colour (0xff0a1315));
@@ -473,6 +532,213 @@ void AmbientView::drawScene (Graphics& g, Rectangle<int> area)
     drawCover (g, current, area);
     if (motion.getToggleState() && isPositiveAndBelow (shown, builtIn))
         ambientMotion::draw (g, current, area, shown, seconds, blend, weather);
+}
+
+// ---- the particle picture ----
+float AmbientView::pictureScale() const
+{
+    if (auto* display = Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+        return jlimit (1.0f, 2.0f, (float) display->scale);
+    return 1.0f;
+}
+
+void AmbientView::setForm (int index)
+{
+    particleForm = jlimit (0, particle::numForms - 1, index);
+    form.setButtonText (ui::U (formNames[particleForm]));
+    form.repaint();
+}
+
+void AmbientView::setColour (int index)
+{
+    particleColour = jlimit (0, particle::numColours - 1, index);
+    colour.setButtonText (ui::U (colourNames[particleColour]));
+    colour.repaint();
+}
+
+bool AmbientView::motionKeyShows() const
+{
+    return visibleControls && ! grid && ! particlesOn && isPositiveAndBelow (selected, builtIn);
+}
+
+void AmbientView::chooseParticles (bool on)
+{
+    setParticles (on);
+    if ((bool) proc.apvts.state.getProperty ("ambientParticles", particlesByDefault) == on) return;
+    proc.apvts.state.setProperty ("ambientParticles", on, nullptr);
+    proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void AmbientView::setParticles (bool on)
+{
+    particlesOn = on;
+    particles.setToggleState (on, dontSendNotification);
+    if (on)
+    {
+        // A failed field draws nothing any more: the next try gets a new one.
+        if (! field || field->failed()) field = std::make_unique<particle::Field>();
+        scopeLeft.resize (4096);
+        scopeRight.resize (4096);
+        listenerRate = 0;                 // prepared again with the rate of the moment
+        lastParticle = lastSubmitted = 0;
+        // What waits in the buffer of the output is as old as the last look at the studio view: let it go.
+        for (int i = 0; i < 16 && proc.readScope (scopeLeft.data(), scopeRight.data(), (int) scopeLeft.size()) > 0; ++i) {}
+        if (particleStart <= 0) particleStart = nowMs();
+        // The slide show would go on unseen behind the particles, and its key is away.
+        slideshow.setToggleState (false, dontSendNotification);
+    }
+    controls (visibleControls);
+}
+
+void AmbientView::adopt (const std::vector<uint8_t>& pixels, int width, int height)
+{
+    if (width <= 0 || height <= 0 || pixels.size() < (size_t) width * (size_t) height * 4) return;
+    if (particleImage.getWidth() != width || particleImage.getHeight() != height)
+        particleImage = Image (Image::ARGB, width, height, false);
+    Image::BitmapData bits (particleImage, Image::BitmapData::writeOnly);
+    for (int y = 0; y < height; ++y)        // the graphics card delivers blue, green, red, opaque: the layout of JUCE
+        std::memcpy (bits.getLinePointer (y), pixels.data() + (size_t) y * (size_t) width * 4, (size_t) width * 4);
+    ++picturesTaken;
+}
+
+void AmbientView::followSound()
+{
+    if (heldParticleSeconds >= 0) return;
+    // A project loaded while this view is open brings its own choice.
+    const auto& state = proc.apvts.state;
+    if ((bool) state.getProperty ("ambientParticles", particlesByDefault) != particlesOn) setParticles (! particlesOn);
+    if (jlimit (0, particle::numForms - 1, (int) state.getProperty ("ambientForm", 0)) != particleForm)
+        setForm ((int) state.getProperty ("ambientForm", 0));
+    if (jlimit (0, particle::numColours - 1, (int) state.getProperty ("ambientColour", 0)) != particleColour)
+        setColour ((int) state.getProperty ("ambientColour", 0));
+
+    const double now = nowMs();
+    const double dt = lastParticle > 0 ? jlimit (0.0, 0.1, (now - lastParticle) * 0.001) : 1.0 / 30.0;
+    lastParticle = now;
+
+    // The switch between picture and particles blends over a good second.
+    const bool usable = particlesOn && field != nullptr && ! field->failed();
+    const float target = usable && particleImage.isValid() ? 1.0f : 0.0f;
+    const bool blending = particleMix != target;
+    particleMix = target > particleMix ? jmin (target, particleMix + (float) (dt / 1.2)) : jmax (target, particleMix - (float) (dt / 0.8));
+    // Every step of the blend is painted, also on the ways out below: after a failure the renderer is gone
+    // and no new picture would ask for it.
+    if (blending) repaint();
+
+    if (particlesOn && field != nullptr && field->failed())
+    {
+        // Whatever went wrong, at setup or in the middle: back to the gallery picture, and say why.
+        message = field->unavailable() ? ui::translate ("Partikel brauchen eine Grafikkarte mit Metal")
+                                       : ui::translate ("Partikelbild ausgefallen") + " (" + String (field->failure()) + ")";
+        messageUntil = now + 5000;
+        field.reset();
+        chooseParticles (false);
+        repaint();
+        return;
+    }
+    // While the Ambient view is open it is the one reader of the output buffer (the studio view rests). Without
+    // particles the samples are let go, so that the studio view finds nothing old when it comes back.
+    if (scopeLeft.size() < 4096) { scopeLeft.resize (4096); scopeRight.resize (4096); }
+    if (! particlesOn || field == nullptr)
+        for (int i = 0; i < 8 && proc.readScope (scopeLeft.data(), scopeRight.data(), (int) scopeLeft.size()) > 0; ++i) {}
+    if (! particlesOn && particleMix <= 0.0f)
+    {
+        if (blending) { particleImage = {}; repaint(); }
+        field.reset();          // faded out: the graphics card is given back, the next switch sets it up again
+        return;
+    }
+    if (field == nullptr) return;
+
+    const double rate = proc.getSampleRate();
+    if (rate > 0 && rate != listenerRate) { listenerRate = rate; listener.prepare (rate); }
+    if (listenerRate > 0 && particlesOn)
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            const int count = proc.readScope (scopeLeft.data(), scopeRight.data(), (int) scopeLeft.size());
+            if (count <= 0) break;
+            listener.push (scopeLeft.data(), scopeRight.data(), count);
+        }
+        heard = listener.analyse (dt);
+    }
+    heard.event = jlimit (0.0f, 1.0f, proc.foundEventNow.load (std::memory_order_relaxed));
+    float driven = 0.0f;
+    for (auto& stage : proc.stageSat) driven = jmax (driven, stage.load (std::memory_order_relaxed));
+    heard.heat = jlimit (0.0f, 1.0f, 0.7f * driven + 0.5f * proc.fatActivity.load (std::memory_order_relaxed));
+    pointerPull *= (float) std::exp (-dt / 1.4);
+
+    if (grid || ! (isShowing() || renderHidden) || getWidth() <= 0 || getHeight() <= 0)
+    {
+        lastSubmitted = 0;          // unseen: the simulation rests and starts again with a normal step
+        return;
+    }
+    int width = 0, height = 0;
+    if (field->take (particlePixels, width, height))
+    {
+        adopt (particlePixels, width, height);
+        repaint();
+    }
+    else if (blending) repaint();
+    const float scale = pictureScale();
+    particle::Frame frame;
+    frame.form = (particle::Form) particleForm;
+    frame.colour = particleColour;
+    frame.figure = particleFigure;
+    frame.seconds = (now - particleStart) * 0.001;
+    // The simulation moves on by the time since the last picture that was really started: a left out
+    // picture must not slow the flow down.
+    frame.dt = lastSubmitted > 0 ? (float) jlimit (0.0, 0.1, (now - lastSubmitted) * 0.001) : 1.0f / 30.0f;
+    frame.drive = heard;
+    frame.pointerX = pointerX;
+    frame.pointerY = pointerY;
+    frame.pointerPull = pointerPull;
+    frame.width = roundToInt ((float) getWidth() * scale);
+    frame.height = roundToInt ((float) getHeight() * scale);
+    if (field->submit (frame)) { lastSubmitted = now; submittedDt = frame.dt; }     // a picture still on its way: this one is left out, nothing queues up
+}
+
+bool AmbientView::holdParticles (int index, const particle::Drive& drive, double seconds)
+{
+    if (getWidth() <= 0 || getHeight() <= 0) return false;
+    setForm (index);
+    field = std::make_unique<particle::Field> (320000, 1u, true);
+    particle::Frame frame;
+    frame.form = (particle::Form) particleForm;
+    frame.colour = particleColour;
+    frame.figure = particleFigure;
+    frame.seconds = seconds;
+    frame.dt = 1.0f / 30.0f;
+    frame.drive = drive;
+    frame.width = getWidth() * 2;
+    frame.height = getHeight() * 2;
+    int width = 0, height = 0;
+    if (field->failed() || ! field->renderNow (frame, 240) || ! field->take (particlePixels, width, height))
+    {
+        field.reset();
+        return false;
+    }
+    adopt (particlePixels, width, height);
+    particlesOn = true;
+    particles.setToggleState (true, dontSendNotification);
+    particleMix = 1.0f;
+    heldParticleSeconds = seconds;
+    heard = drive;
+    controls (visibleControls);
+    return true;
+}
+
+void AmbientView::stir (const MouseEvent& e, float pull)
+{
+    if (getWidth() <= 0 || getHeight() <= 0) return;
+    pointerX = jlimit (-1.0f, 1.0f, 2.0f * e.position.x / (float) getWidth() - 1.0f);
+    pointerY = jlimit (-1.0f, 1.0f, 1.0f - 2.0f * e.position.y / (float) getHeight());
+    pointerPull = jmax (pointerPull, pull);
+}
+
+void AmbientView::mouseDrag (const MouseEvent& e)
+{
+    lastMove = nowMs();
+    if (e.eventComponent == this) stir (e, 1.0f);
 }
 
 void AmbientView::paint (Graphics& g)
@@ -555,9 +821,10 @@ void AmbientView::paint (Graphics& g)
     }
 }
 
-void AmbientView::mouseMove (const MouseEvent&)
+void AmbientView::mouseMove (const MouseEvent& e)
 {
     lastMove = nowMs();
+    if (e.eventComponent == this) stir (e, 0.45f);
     if (! visibleControls) controls (true);
 }
 

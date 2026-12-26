@@ -997,6 +997,9 @@ Click **Ambient** in the Studio header.
 | **Motion** | Enables local animation and recording-driven weather in a built-in single-image scene. | On |
 | **Hold image** | Keeps the selected picture when changing sounds. Switching it on stops the slideshow. | Off |
 | **Slideshow** | Changes the picture once a minute with eight-second crossfades. Switching it on clears Hold image. | Off |
+| **Particles** | Switches between the particle view, which follows the sound of the plugin, and the gallery picture. | On |
+| **Embers** / **Veil** / **Ferro** | Steps through the three forms of the particle view. Shown with the other controls in the single view while Particles is on, in place of Slideshow. | Embers |
+| **Colour** / **Tube** / **Dusk** / **Aurora** / **Silver** | Steps through the colours of the particle view. **Colour** lets each form use its own. Shown with the other controls in the single view while Particles is on, in place of Hold image. | Colour |
 | **Gallery** / **Show scene** | Opens the picture grid or returns to the selected scene. | Single scene |
 | **Import** | Adds JPEG or PNG images to the gallery. You can also drop them onto the view. | |
 | **‹** / **›** | Moves between pages of six gallery pictures. | |
@@ -1008,7 +1011,56 @@ The left and right arrow keys change scenes or gallery pages. Escape first close
 
 Each of the 68 factory presets has a matching built-in scene. When Hold image is off, selecting one of these sounds recalls its scene. Choosing a picture manually stops the slideshow.
 
-The project remembers the selected image, Motion and Hold image. Leaving Ambient stops the slideshow. Imported images remain still.
+The project remembers the selected image, Motion, Hold image, Particles and the form and colours of the particles. A project that holds no choice yet, including one saved with an earlier version, opens Ambient with the particle view. Leaving Ambient stops the slideshow. Imported images remain still.
+
+#### Particles
+
+Unless the project holds another choice, Ambient opens with the particle view. In Embers and Veil it shows 320,000 fine glowing grains that the graphics card simulates and draws, in Ferro a dark liquid that the processor simulates and the graphics card draws. The view listens to the final output of the plugin, after Level, between about 30 Hz and 16 kHz. Two things come from elsewhere: events in the recordings and how hard the filter stages and the Fat stage are driven. While the plugin is bypassed the view hears nothing, in Filterlabor FX too, although the input passes through. Click **Particles** to see the gallery picture instead, and again to return. While the particle view shows in the single view and the controls are visible, two keys stand to the left of Particles: one steps through three forms, the other through the colours. A change between Embers and Veil flows from one into the other, Ferro fades in and out as a picture.
+
+| Form | What you see |
+|---|---|
+| **Embers** | A turning funnel of glowing grains over a ring of dust. The spectrum runs up the funnel, low at the foot and high at the top, and a band that sounds widens the funnel at its height. |
+| **Veil** | A sheet of fine threads of grains that takes one figure after the other: a flat cloth, a twisted band, a ring, a shell that is open at both ends and a calyx with five lobes. It holds each base figure for about four to nine seconds and blends into the next over about six to thirteen seconds. A full cycle takes roughly 53 to 106 seconds, faster with louder sound and more spectral movement. A slow flow carries the figure along and draws folds, lobes and tongues out of it. The louder and the lower the sound, the further it is carried, and a strong onset or an event in the recordings adds to that. The reach follows these with a delay: it grows over a second or two and settles over several. Round the closed figures the threads run slowly, a little faster with louder sound and more spectral movement. The mid range swells the smaller folds. The spectrum lies across the sheet, and a band that sounds ripples the part where it sits. From one side the sheet comes apart: grains let go, drift off as dust, fade and return to their place. A strong onset that lasts or an event in the recordings opens it further over about a second, a lot of treble opens it a little and more slowly, and it closes again over several seconds. A short onset opens it only partly. |
+| **Ferro** | One black, glossy mass in a round lit cell. It is a small simulated liquid of 720 parcels that hold together, designed for the look and not a physical model of a magnetic fluid. In silence it rests as a pool at the bottom. Sound lifts it: loudness and bass carry the mass, three magnets that wander slowly follow the ranges above the bass and draw arms out of it, and pointed teeth stand on its rim where the pull is strong. A strong new onset can throw drops off, at most about three times a second, and they usually fall back and merge again. The liquid tends to stay in one piece, but nothing forces parts that have drifted far apart back together. |
+
+| Colours | What you see |
+|---|---|
+| **Colour** | Each form uses its own colours: Embers the tube colours, Veil and Ferro the dusk colours. |
+| **Tube** | From dark red through orange and amber to warm white, like the glow of old valves. |
+| **Dusk** | Blue and dusty pink. |
+| **Aurora** | Blue, teal, green and amber. |
+| **Silver** | From a pale, cool blue-white to a warm white. |
+
+In Embers and Veil the colours tint the grains. In Ferro the mass stays black and the lit pane behind it takes the colours.
+
+| In the sound | In the picture |
+|---|---|
+| Loudness | Brightness, speed of the flow, how far the flow carries the figure of the veil, how soon the veil takes its next figure and how fast its threads run round, how high the liquid is held |
+| Below about 160 Hz | Speed of the turn of the embers, how far the flow carries the figure of the veil, the hold on the liquid |
+| About 160 Hz to 2 kHz | Turbulence, the smaller folds of the veil |
+| Above about 2 kHz | Single sparks, fine shaking, the veil coming apart |
+| Three ranges above the bass: about 140 to 700 Hz, 700 Hz to 3.3 kHz, above 3.3 kHz | One arm of the liquid each |
+| A strong new onset | A gentle push outward, the veil opening further and its figure carried further, possibly drops thrown off the liquid |
+| Slow change of the spectrum | Speed of the flow, how soon the veil takes its next figure and how fast its threads run round, slow swelling of the magnets |
+| Stereo width | Sway of the funnel |
+| Events in the recordings | More turbulence, the veil opening further and its figure carried further, possibly drops thrown off the liquid |
+| Hard-driven filter stages and Fat stage | A hotter glow |
+
+The view compares the sound with its own recent loudness, so a quiet preset still moves the picture. It follows a louder sound within a few seconds and adapts to a quieter one gradually over tens of seconds. The adjustment is limited: it lowers a loud sound by at most 12 dB and lifts a quiet one by at most 24 dB. It is a visual adjustment, not a loudness measurement. Silence leaves a dim, slow picture, and the liquid sinks to the bottom.
+
+On top of that, loudness, the three ranges and each band are read against their own last two to three seconds: each value is multiplied by a factor that is 1 for a sound that stands, grows by about a fifth for every dB of swell and shrinks by about a fifth for every dB of ebb, between 0.15 and 1.6. For the bands the swell is taken from their already limited values, so there the figure per dB is only approximate. For the loudness of a sound that stands at its usual level this means about two thirds of the range, the top after a swell of about 2.5 dB, and little after an ebb of 4 dB or more. The ranges and bands start from their own values, which can be much lower, and a value that is already at the top cannot rise further. While a sound is still rising, the loudness can stay near the top: with the three drone presets measured it did so for the first nine to ten seconds after the start. So the picture can breathe with the beating and the slow swells of a drone whose level hardly changes, and a note that is clearly louder than what came before makes it brighten.
+
+The picture is meant to move calmly. Most of what is heard is eased before it moves the picture. The values that decide where the grains and the liquid go and how fast they turn follow the sound with a delay: after a change in the sound such a value has covered half of the way in about three quarters of a second and nine tenths in about a second and three quarters. The grains and the liquid then take their own time to follow, and the very first value after the picture starts is taken as it is. The values for the light are eased less. A grain shows half of a change in its glow after roughly half a second when it warms up, it cools down more slowly, and the lit pane behind the liquid takes about two thirds of a second.
+
+A slow swell stays visible in the motion, a quick one is weakened: a beating at 0.2 Hz keeps about three quarters of its depth in the motion, one at 1.5 Hz about a twentieth, and a single burst of a tenth of a second moves the forms very little. A rich drone can show a small flutter in its onsets even while it stands. Weak onsets are therefore ignored, and a stronger one counts more the further it stands out. The drops of the liquid are the exception to the easing: a strong onset or an event in the recordings throws them off at once, and an onset has to be stronger for that than for the gentle push.
+
+The three ranges are sums of analysis bands, so their borders are approximate. The sound is analysed once per tick of the view, up to 30 times a second, from the latest stretch of sound, whether a picture is drawn in that tick or not. A very short click between two ticks can be missed, and how far a swell moves the values depends a little on where the ticks fall.
+
+Move the pointer over the view to stir the grains. Dragging pulls harder. In Ferro the pointer acts as one more magnet.
+
+Choosing a picture in the gallery returns to the picture, also when you choose the one that is already selected. Importing a picture does the same. Gallery, the Sound menu, Level, start and stop, and full screen keep working over the particles. Motion, Hold image and Slideshow are hidden, and switching Particles on stops a running slideshow.
+
+The particle view needs a graphics card with Metal. If the picture cannot be drawn, the view returns to the gallery picture and says why. It draws up to 30 pictures per second. The view asks for the size of its area in pixels of the display, on a dense display up to twice its size in points, and draws at most 3.7 million pixels. Sides are rounded down to even numbers and are at least 64 pixels long. A request of 2200 by 1656 pixels, the plugin window at its initial size on a dense display, is drawn point for point. A larger request, such as the largest plugin window on a dense display or a 4K display in full screen, is drawn smaller and scaled, so fine grains look softer there. The graphics card draws only while the particle view is showing: not behind the gallery grid, not in a minimised window and not after leaving Ambient. A window that is completely covered by another one is not detected. The analysis of the sound continues while the gallery grid is open. Leaving Ambient starts giving the graphics card back at once and waits for work that is still running, switching Particles off does so when the picture has faded out. Switching on again before that keeps what is there, after it the view sets the graphics card up again, which takes a moment.
 
 #### Weather from recordings
 

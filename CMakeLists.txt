@@ -108,6 +108,8 @@ add_executable(evolution_test EXCLUDE_FROM_ALL tests/evolution_test.cpp)
 add_executable(mutation_test EXCLUDE_FROM_ALL tests/mutation_test.cpp)
 add_executable(padplayer_test EXCLUDE_FROM_ALL tests/padplayer_test.cpp)
 add_executable(pad_test EXCLUDE_FROM_ALL tests/pad_test.cpp)
+add_executable(particle_audio_test EXCLUDE_FROM_ALL tests/particle_audio_test.cpp)
+add_executable(ferro_test EXCLUDE_FROM_ALL tests/ferro_test.cpp)
 
 # Comparison with foreign models (tests/reference) and the precisely solved model equation:
 #   cmake --build build --target compare_test && ./build/compare_test
@@ -190,6 +192,15 @@ target_include_directories(regler PRIVATE Source)
 add_executable(flaeche EXCLUDE_FROM_ALL tools/flaeche.cpp)
 target_include_directories(flaeche PRIVATE Source)
 
+# The particle picture of the Ambient view. Metal is spoken in Objective-C++: the one file is compiled by the C++
+# compiler as Objective-C++ with reference counting switched on, and the shaders are built from source when the view first opens.
+set_source_files_properties(Source/ParticleField.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+# One picture as PNG without a window and without JUCE, with the time the graphics card needs:
+#   cmake --build build --target partikel_bild && ./build/partikel_bild bild.png ferro 0.7 0.6 0.5 0.4 0.2
+add_executable(partikel_bild EXCLUDE_FROM_ALL tools/partikel_bild.mm Source/ParticleField.mm)
+set_source_files_properties(tools/partikel_bild.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+target_link_libraries(partikel_bild PRIVATE "-framework Metal" "-framework Foundation" "-framework CoreGraphics" "-framework ImageIO")
+
 # All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
 set_source_files_properties(Source/UiLanguage.cpp PROPERTIES
@@ -210,12 +221,14 @@ add_test(NAME theme_test COMMAND ui_preview)
 set_tests_properties(theme_test PROPERTIES ENVIRONMENT "FL_THEME_TEST=1")
 add_test(NAME weather_test COMMAND ui_preview)
 set_tests_properties(weather_test PROPERTIES ENVIRONMENT "FL_WEATHER_TEST=1")
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
-foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
+add_test(NAME particle_test COMMAND ui_preview)
+set_tests_properties(particle_test PROPERTIES ENVIRONMENT "FL_PARTICLE_TEST=1" SKIP_RETURN_CODE 77)
+add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
+foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
 # Keep wall-clock budgets independent of concurrent renders and sample loaders.
-set_tests_properties(slot_test phase_test drone_test weather_test found_test processor_test PROPERTIES RUN_SERIAL TRUE)
+set_tests_properties(slot_test phase_test drone_test weather_test found_test processor_test particle_test particle_audio_test ferro_test PROPERTIES RUN_SERIAL TRUE)
 # The preset pack, full windows (20 s preroll, 30 s measured, level against six factory presets, about 20 s)
 add_test(NAME pack_test COMMAND pack_test ${CMAKE_SOURCE_DIR}/presets/wandel-pack)
 # The installer of the pack in throw-away home folders (never the real one, a few seconds)
@@ -246,6 +259,6 @@ juce_add_binary_data(AmbientImages NAMESPACE AmbientData HEADER_NAME AmbientData
     Assets/Ambient/nachtschicht.png
     Assets/Ambient/morgennebel.png)
 foreach(target Filterlabor FilterlaborFX processor_test pack_test ui_preview)
-    target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp Source/LayerMaterials.cpp)
-    target_link_libraries(${target} PRIVATE AmbientImages)
+    target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp Source/LayerMaterials.cpp Source/ParticleField.mm)
+    target_link_libraries(${target} PRIVATE AmbientImages "-framework Metal")
 endforeach()

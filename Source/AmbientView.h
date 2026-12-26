@@ -1,5 +1,6 @@
 #pragma once
 #include "AmbientMotion.h"
+#include "ParticleField.h"
 
 // Own, pixel-accurate layout for the editor window and the entire screen.
 // All image files are read outside the audio and GUI thread.
@@ -19,6 +20,8 @@ public:
     void filesDropped (const juce::StringArray&, int, int) override;
     // Preview hook: draw a fixed weather at a fixed moment instead of following the Found Sounds and the clock.
     void holdWeather (ambientMotion::Sky held, double seconds) { heldSky = held; heldSeconds = seconds; repaint(); }
+    // Preview hook: the particle picture of one form for a fixed sound at a fixed moment, rendered at once.
+    bool holdParticles (int form, const particle::Drive&, double seconds);
 
 private:
     struct Key final : juce::Button
@@ -30,11 +33,21 @@ private:
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
     void timerCallback() override;
     void followWeather();
+    void followSound();
+    void setParticles (bool);
+    void chooseParticles (bool);        // setParticles and the note in the state of the plugin
+    bool motionKeyShows() const;
+    void setForm (int);
+    void setColour (int);
+    void stir (const juce::MouseEvent&, float pull);
+    void adopt (const std::vector<uint8_t>& pixels, int width, int height);
+    float pictureScale() const;
     ambientMotion::Sky shownSky() const;
     void controls (bool);
     void showGallery (bool);
@@ -44,6 +57,7 @@ private:
     void request (int, bool small);
     void readResults();
     void drawScene (juce::Graphics&, juce::Rectangle<int>);
+    void drawPicture (juce::Graphics&, juce::Rectangle<int>);
     juce::Rectangle<int> tile (int) const;
     static juce::File folder();
     struct Scene { juce::String name, id; juce::Image thumb; };
@@ -52,7 +66,8 @@ private:
     Key studio { ui::U ("‹  Studio") }, screen { "Vollbild" }, gallery { "Galerie" },
         motion { "Bewegung" }, lock { "Bild halten" }, slideshow { "Diashow" }, play { "Start" }, sound { "Preset" },
         soundUp { ui::U ("↑") }, soundDown { ui::U ("↓") }, save { "Speichern" },
-        add { "Importieren" }, prev { ui::U ("‹") }, next { ui::U ("›") };
+        add { "Importieren" }, prev { ui::U ("‹") }, next { ui::U ("›") },
+        particles { "Partikel" }, form { "Glut" }, colour { "Farbe" };
     juce::Slider volume;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -72,4 +87,16 @@ private:
     std::array<int, found::Mixer::numSlots> slotToken {}, slotCategory {};      // pot per playing sound, looked up once
     double lastWeather = 0, heldSeconds = -1;
     juce::ThreadPool loader { 1 };
+    // The particle picture: an alternative to the gallery picture that listens to the output of the plugin.
+    std::unique_ptr<particle::Field> field;
+    particle::Listener listener;
+    particle::Drive heard;
+    juce::Image particleImage;
+    std::vector<uint8_t> particlePixels;
+    std::vector<float> scopeLeft, scopeRight;
+    double listenerRate = 0, lastParticle = 0, lastSubmitted = 0, particleStart = 0, heldParticleSeconds = -1;
+    float particleMix = 0, pointerX = 0, pointerY = 0, pointerPull = 0, submittedDt = 0;
+    int particleForm = 0, particleColour = 0, picturesTaken = 0;
+    float particleFigure = -1.0f;       // a figure of the veil to hold (previews and tests), negative: it wanders
+    bool particlesOn = false, renderHidden = false;       // renderHidden: tests render without a window
 };

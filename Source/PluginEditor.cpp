@@ -5309,6 +5309,8 @@ void FilterlaborEditor::setAmbient (bool on)
             beginPresetNaming (true);
         };
     }
+    // Back from the full screen first: afterwards the view counts as left and would stay on the desktop.
+    if (! on && ambient->isOnDesktop()) setAmbientScreen (false);
     ambientActive = on;
     proc.apvts.state.setProperty ("ambientView", on, nullptr);
     if (on)

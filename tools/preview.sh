@@ -51,6 +51,12 @@ run_ambient()
     FL_UNCHANGED=1 FL_AMBIENT=gallery "$P" "$OUT/ambient-galerie.png" 700 1 0 "$preset" || status=1
     FL_UNCHANGED=1 FL_AMBIENT=scene FL_WEATHER=storm:1 "$P" "$OUT/ambient-sturm.png" 700 1 0 199 || status=1
     FL_UNCHANGED=1 FL_AMBIENT=scene FL_WEATHER=frost:0.8 "$P" "$OUT/ambient-frost.png" 700 1 0 199 || status=1
+    # the particle picture in its three forms for a fixed sound (form:loudness), needs a graphics card with Metal
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_PARTICLES=ember:0.7 "$P" "$OUT/ambient-glut.png" 700 1 0 199 || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_PARTICLES=veil:0.6 "$P" "$OUT/ambient-schleier.png" 700 1 0 199 || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_PARTICLES=veil:0.6:aurora "$P" "$OUT/ambient-schleier-polarlicht.png" 700 1 0 199 || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_PARTICLES=ember:0.7:silver "$P" "$OUT/ambient-glut-silber.png" 700 1 0 199 || status=1
+    FL_UNCHANGED=1 FL_AMBIENT=scene FL_PARTICLES=ferro:0.7 "$P" "$OUT/ambient-ferro.png" 700 1 0 199 || status=1
     FL_UNCHANGED=1 FL_AMBIENT=test FL_AMBIENT_TEST="$PWD/Assets/Ambient/eisstation.png" "$P" "$OUT/ambient-test.png" 700 1 0 190 || status=1
 }
 run_ensemble()

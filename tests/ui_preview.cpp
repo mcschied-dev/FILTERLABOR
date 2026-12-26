@@ -25,6 +25,21 @@ static void dispatchMessages (double seconds)
    #endif
 }
 
+// A plausible sound for the particle picture: one loudness, the ranges and the 24 bands follow it.
+static particle::Drive particleSound (float level)
+{
+    particle::Drive d;
+    d.level = level;
+    d.bass = 0.9f * level;
+    d.mid = 0.7f * level;
+    d.high = 0.5f * level;
+    d.motion = 0.3f * level;
+    d.width = 0.3f;
+    for (int b = 0; b < particle::numBands; ++b)
+        d.bands[(size_t) b] = level * (0.75f + 0.25f * std::sin ((float) b * 1.9f));
+    return d;
+}
+
 // Small sample file: C major, melody in quarters over three chords
 static void writeDemoMidi (const juce::File& file)
 {
@@ -145,6 +160,9 @@ int main (int argc, char** argv)
         return ok ? 0 : 9;
     }
     proc.apvts.state.setProperty ("ambientView", false, nullptr);
+    // The Ambient view opens with the particles unless the project says otherwise. The previews and tests below
+    // look at the gallery picture, so they say so. The particle test takes the entry away again to see the default.
+    proc.apvts.state.setProperty ("ambientParticles", false, nullptr);
     auto set = [&] (const char* id, float v) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (v)); };
     set ("cutoff", argc > 2 ? (float) atof (argv[2]) : 1240.0f); set ("resonance", 0.72f); set ("drive", 14.0f); set ("envAmount", 1.5f); set ("fSustain", 0.6f); set ("fat", 0.55f);
     const bool droneTab = argc > 3;
@@ -306,6 +324,1050 @@ int main (int argc, char** argv)
         m.close.onClick();
         proc.editorBeingDeleted (ed.get());
         return ok ? 0 : 13;
+    }
+    if (const char* listen = std::getenv ("FL_PARTICLE_LISTEN"))
+    {
+        // What the particle picture hears from a drone preset, in real time: FL_PARTICLE_LISTEN=<preset>:<seconds>[:<form>]
+        // prints the values that move the picture four times a second, how far the picture moved in that quarter
+        // of a second (mean difference per channel, 0 .. 255) and its brightness (mean of the largest channel, 0 .. 1).
+        // The notes of the general warm-up above are let go first, so the drone is heard alone.
+        const auto spec = juce::StringArray::fromTokens (listen, ":", "");
+        const int preset = spec[0].getIntValue();
+        const double seconds = spec.size() > 1 ? spec[1].getDoubleValue() : 20.0;
+        {
+            juce::MidiBuffer off;
+            for (int note = 0; note < 128; ++note) off.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+            off.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+            proc.processBlock (buf, off);
+            float last = 1.0f;
+            for (int i = 0; i < 2000 && last > 0.0f; ++i)       // until the voices and their release are gone
+            {
+                render (1, false);
+                last = buf.getMagnitude (0, buf.getNumSamples());
+            }
+            if (last > 0.0f) { std::printf ("FEHLER  die Stimmen des Vorlaufs klingen noch (%g)\n", (double) last); return 1; }
+        }
+        proc.apvts.state.setProperty ("ambientParticles", true, nullptr);
+        proc.apvts.state.setProperty ("ambientForm", spec.size() > 2 ? spec[2].getIntValue() : 1, nullptr);
+        e->ambientButton.onClick();
+        auto& ambient = *e->ambient;
+        // FL_PARTICLE_FIGURE=<0 .. 5>: holds one figure of the veil (0 sheet, 1 band, 2 ring, 3 shell, 4 calyx)
+        if (const char* held = std::getenv ("FL_PARTICLE_FIGURE")) ambient.particleFigure = (float) std::atof (held);
+        ambient.renderHidden = true;
+        if (preset > 0) proc.applyDronePreset (preset, true);
+        auto picture = [&] {
+            juce::Image image (juce::Image::RGB, 640, 360, true);
+            juce::Graphics g (image);
+            ambient.drawScene (g, image.getBounds());
+            return image;
+        };
+        auto imagesApart = [&] (const juce::Image& a, const juce::Image& b) {
+            double sum = 0;
+            for (int y = 0; y < 360; y += 2)
+                for (int x = 0; x < 640; x += 2)
+                {
+                    const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                    sum += std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue());
+                }
+            return sum / (3.0 * 320 * 180);
+        };
+        const double start = juce::Time::getMillisecondCounterHiRes();
+        double rendered = 0, nextPrint = 0.25;
+        int takenAtPrint = 0, stale = 0;
+        auto last = picture();
+        // How restless the picture is, counted from second 10 on (before that the level still finds its place):
+        // the difference from one picture to the next, the change of its light, and how far the values travel.
+        auto before = last;
+        double restFrames = 0, restMoved = 0, restLight = 0, restFlutter = 0, lightBefore = -1.0, restSeconds = 0, restFrom = -1.0;
+        double travel[4] {};
+        float valuesBefore[4] {};
+        int takenAtRest = -1;
+        // The same in the large: the light of 32 x 18 fields. A grain that wanders inside its field does not
+        // count here, a fold that moves or a light that flutters does.
+        std::vector<double> coarse (32 * 18), coarseBefore (32 * 18);
+        double restCoarse = 0;
+        auto fieldsOf = [] (const juce::Image& image, std::vector<double>& fields) {
+            std::fill (fields.begin(), fields.end(), 0.0);
+            for (int y = 0; y < 360; y += 2)
+                for (int x = 0; x < 640; x += 2)
+                    fields[(size_t) ((y / 20) * 32 + x / 20)] += image.getPixelAt (x, y).getBrightness() / 100.0;
+        };
+        auto lightOf = [] (const juce::Image& image) {
+            double light = 0;
+            for (int y = 0; y < 360; y += 2)
+                for (int x = 0; x < 640; x += 2)
+                    light += image.getPixelAt (x, y).getBrightness();
+            return light / (320.0 * 180.0);
+        };
+        std::printf ("    s  level  bass   mid  high  flux motion centr  bands min..max  moved  bright\n");
+        // FL_PARTICLE_STREAK=<file.png>: the last half second as one long exposure (the lightest of all its
+        // pictures), with one single picture beside it. The length of the streaks is the way of half a second.
+        const char* streakFile = std::getenv ("FL_PARTICLE_STREAK");
+        juce::Image streak, single;
+        int streakFrames = 0;
+        // FL_PARTICLE_STRIP=<file.png>: six pictures of the last three seconds, half a second apart, side by side in two rows.
+        const char* stripFile = std::getenv ("FL_PARTICLE_STRIP");
+        juce::Image strip (juce::Image::RGB, 1920, 720, true);
+        int stripTaken = 0;
+        for (;;)
+        {
+            const double now = (juce::Time::getMillisecondCounterHiRes() - start) * 0.001;
+            if (now > seconds) break;
+            while (rendered < now * 48000.0) { render (1, false); rendered += 512.0; }
+            ambient.timerCallback();
+            if (stripFile != nullptr && stripTaken < 6 && now > seconds - 3.0 + 0.5 * stripTaken)
+            {
+                juce::Graphics g (strip);
+                g.addTransform (juce::AffineTransform::translation ((float) (640 * (stripTaken % 3)), (float) (360 * (stripTaken / 3))));
+                ambient.drawScene (g, { 0, 0, 640, 360 });
+                ++stripTaken;
+            }
+            if (streakFile != nullptr && now > seconds - 0.5)
+            {
+                juce::Image frame (juce::Image::RGB, 960, 540, true);
+                { juce::Graphics g (frame); ambient.drawScene (g, frame.getBounds()); }
+                if (! streak.isValid()) { streak = frame.createCopy(); single = frame.createCopy(); }
+                else
+                {
+                    juce::Image::BitmapData to (streak, juce::Image::BitmapData::readWrite), from (frame, juce::Image::BitmapData::readOnly);
+                    for (int y = 0; y < 540; ++y)
+                    {
+                        auto* a = to.getLinePointer (y);
+                        const auto* b = from.getLinePointer (y);
+                        for (int i = 0; i < 960 * to.pixelStride; ++i) a[i] = std::max (a[i], b[i]);
+                    }
+                }
+                ++streakFrames;
+            }
+            // from second 10 on, in a short run from its first third, and only when a new picture has arrived.
+            // The long exposure draws in another size, so its half second is left out of the count.
+            if (now >= (seconds >= 14.0 ? 10.0 : seconds * 0.33) && ambient.picturesTaken != takenAtRest
+                && (streakFile == nullptr || now <= seconds - 0.5))
+            {
+                takenAtRest = ambient.picturesTaken;
+                const auto frame = picture();
+                const double light = lightOf (frame);
+                const auto& d = ambient.heard;
+                const float values[4] { d.level, d.bass, d.mid, d.flux };
+                fieldsOf (frame, coarse);
+                if (restFrom < 0.0) restFrom = now;
+                else
+                {
+                    double apart = 0;
+                    for (size_t i = 0; i < coarse.size(); ++i) apart += std::abs (coarse[i] - coarseBefore[i]);
+                    restCoarse += apart / (double) coarse.size();
+                    restMoved += imagesApart (before, frame);
+                    restFlutter += std::abs (light - lightBefore);
+                    for (int i = 0; i < 4; ++i) travel[i] += std::abs (values[i] - valuesBefore[i]);
+                    restFrames += 1.0;
+                    restSeconds = now - restFrom;
+                }
+                restLight += light;
+                lightBefore = light;
+                for (int i = 0; i < 4; ++i) valuesBefore[i] = values[i];
+                coarseBefore = coarse;
+                before = frame;
+            }
+            if (now >= nextPrint)
+            {
+                nextPrint += 0.25;
+                const auto& d = ambient.heard;
+                float low = 1.0f, high = 0.0f;
+                for (float band : d.bands) { low = std::min (low, band); high = std::max (high, band); }
+                // every stretch has to bring new pictures, or the columns of the picture would repeat an old one
+                if (now > 2.0 && ambient.picturesTaken == takenAtPrint) ++stale;
+                takenAtPrint = ambient.picturesTaken;
+                const auto shot = picture();
+                double light = 0;
+                for (int y = 0; y < 360; y += 2)
+                    for (int x = 0; x < 640; x += 2)
+                        light += shot.getPixelAt (x, y).getBrightness();        // the largest of the three channels
+                std::printf ("%5.1f  %5.2f %5.2f %5.2f %5.2f %5.2f  %5.2f %5.2f  %4.2f..%4.2f  %5.2f  %6.4f\n", now, d.level, d.bass, d.mid, d.high, d.flux,
+                             d.motion, d.centroid, low, high, imagesApart (last, shot), light / (320.0 * 180.0));
+                last = shot;
+            }
+            juce::Thread::sleep (30);
+        }
+        if (streakFile != nullptr && streak.isValid())
+        {
+            juce::Image both (juce::Image::RGB, 1920, 540, true);
+            { juce::Graphics g (both); g.drawImageAt (single, 0, 0); g.drawImageAt (streak, 960, 0); }
+            juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (streakFile));
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            if (stream.openedOk()) juce::PNGImageFormat().writeImageToStream (both, stream);
+            std::printf ("Belichtung  %d Bilder der letzten halben Sekunde in %s (links ein Bild, rechts alle)\n", streakFrames, out.getFullPathName().toRawUTF8());
+        }
+        if (stripFile != nullptr && stripTaken > 0)
+        {
+            juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (stripFile));
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            if (stream.openedOk()) juce::PNGImageFormat().writeImageToStream (strip, stream);
+            std::printf ("Folge  %d Bilder im Abstand einer halben Sekunde in %s\n", stripTaken, out.getFullPathName().toRawUTF8());
+        }
+        if (restFrames > 0 && restSeconds > 0)
+        {
+            const double light = restLight / (restFrames + 1.0);
+            std::printf ("Unruhe  %.0f Bilder in %.1f s (%.1f je s): von Bild zu Bild %.3f je Kanal (0..255), gemessen am Licht %.1f %%, "
+                         "Licht %.4f und sein Wechsel je Bild %.2f %%\n", restFrames, restSeconds, restFrames / restSeconds,
+                         restMoved / restFrames, 100.0 * restMoved / restFrames / std::max (1.0e-6, light * 255.0), light,
+                         100.0 * restFlutter / restFrames / std::max (1.0e-6, light));
+            std::printf ("Unruhe  im Groben (32 x 18 Felder): %.1f %% des Lichts je Sekunde\n", 100.0 * restCoarse / restSeconds / std::max (1.0e-6, light));
+            std::printf ("Unruhe  Weg der Werte je Sekunde: level %.2f  bass %.2f  mid %.2f  flux %.2f\n", travel[0] / restSeconds,
+                         travel[1] / restSeconds, travel[2] / restSeconds, travel[3] / restSeconds);
+        }
+        // A renderer that failed on the way would have left the gallery picture in the columns of the picture.
+        const bool drew = ambient.particlesOn && ambient.field != nullptr && ! ambient.field->failed() && ambient.picturesTaken > 10 && stale == 0;
+        if (! drew) std::printf ("FEHLER  die Partikel haben nicht bis zum Ende gezeichnet (%d Bilder, %d Viertelsekunden ohne neues Bild)\n", ambient.picturesTaken, stale);
+        e->setAmbient (false);
+        proc.editorBeingDeleted (ed.get());
+        return drew ? 0 : 1;
+    }
+    if (std::getenv ("FL_PARTICLE_TEST"))
+    {
+        // The particle picture of the Ambient view: first the renderer alone, then the view with the real processor.
+        // Pictures from a graphics card are compared with tolerances, never bit for bit.
+        int fails = 0;
+        auto check = [&] (bool ok, const juce::String& text) { std::printf ("%s  %s\n", ok ? "OK   " : "FEHLER", text.toRawUTF8()); if (! ok) ++fails; };
+        {
+            // Only a machine without Metal may skip this test. A shader that does not compile is a failure.
+            const double start = juce::Time::getMillisecondCounterHiRes();
+            particle::Field probe (320000, 1u, true);
+            const double coldMs = juce::Time::getMillisecondCounterHiRes() - start;
+            if (probe.unavailable())
+            {
+                std::printf ("UEBERSPRUNGEN  kein Metal auf diesem Rechner (%s): die Ansicht bleibt beim Galeriebild\n", probe.failure().c_str());
+                proc.editorBeingDeleted (ed.get());
+                return 77;
+            }
+            check (probe.ready() && ! probe.failed(), "Aufbau: Shader uebersetzt, Pipelines gebaut, erster Aufbau in diesem Prozess "
+                   + juce::String (juce::roundToInt (coldMs)) + " ms" + (probe.failed() ? " (" + juce::String (probe.failure()) + ")" : juce::String()));
+            if (probe.failed())
+            {
+                std::printf ("Partikel: %d Fehler\n", fails);
+                proc.editorBeingDeleted (ed.get());
+                return 1;
+            }
+        }
+        // Leaving in the middle of the setup: the object is gone when its destructor returns. It waits for the
+        // step the setup is in, without a promised limit: what is measured here is a sample.
+        {
+            double longest = 0.0;
+            for (int waitMs : { 0, 1, 3, 8, 20 })
+            {
+                auto field = std::make_unique<particle::Field>();
+                juce::Thread::sleep (waitMs);
+                const double start = juce::Time::getMillisecondCounterHiRes();
+                field.reset();
+                longest = std::max (longest, juce::Time::getMillisecondCounterHiRes() - start);
+            }
+            // The same with a picture on its way: the destructor waits for it and returns.
+            bool started = false;
+            double busyMs = 0.0;
+            {
+                auto busy = std::make_unique<particle::Field> (320000, 1u, true);
+                particle::Frame f;
+                f.width = 1280;
+                f.height = 720;
+                started = busy->submit (f);
+                const bool second = busy->submit (f);         // either left out or the first was already done
+                (void) second;
+                const double start = juce::Time::getMillisecondCounterHiRes();
+                busy.reset();
+                busyMs = juce::Time::getMillisecondCounterHiRes() - start;
+            }
+            check (started && longest < 1500.0 && busyMs < 1500.0, "Abbau, Stichprobe: fuenf Abbrueche 0 bis 20 ms nach dem Start laengstens "
+                   + juce::String (longest, 1) + " ms (unter 1500), Abbau gleich nach dem Start eines Bilds " + juce::String (busyMs, 1)
+                   + " ms (unter 1500, ob die Grafikkarte dabei noch rechnete, ist nicht festgestellt)");
+        }
+        // A size that changes, a failure that is injected: after a failure the object draws nothing, a new one does.
+        {
+            particle::Field field (100000, 1u, true);
+            particle::Frame f;
+            std::vector<uint8_t> pixels;
+            int gotW = 0, gotH = 0;
+            bool sizes = true;
+            for (auto size : { std::pair<int, int> { 640, 360 }, { 900, 500 }, { 320, 200 }, { 640, 360 } })
+            {
+                f.width = size.first;
+                f.height = size.second;
+                sizes = sizes && field.renderNow (f, 2) && field.take (pixels, gotW, gotH) && gotW == size.first && gotH == size.second
+                        && pixels.size() == (size_t) gotW * (size_t) gotH * 4;
+            }
+            field.injectFailure ("test");
+            const bool dead = field.failed() && ! field.ready() && ! field.unavailable() && ! field.submit (f) && ! field.renderNow (f, 0)
+                              && field.failure() == "test";
+            field.injectFailure ("second");
+            particle::Field next (100000, 1u, true);
+            check (sizes && dead && field.failure() == "test" && next.renderNow (f, 1) && next.take (pixels, gotW, gotH),
+                   "Groessenwechsel liefern Bilder der neuen Groesse, nach einem Fehler zeichnet das Objekt nichts mehr und nennt den ersten Grund, ein neues zeichnet");
+        }
+        constexpr int w = 640, h = 360;
+        struct Shot { std::vector<uint8_t> pixels; double mean = 0, lit = 0, white = 0, gpuMs = 0; bool ok = false; };
+        auto shoot = [&] (particle::Form form, const particle::Drive& drive, int count = 320000, float rate = 30.0f, int colour = 0, float figure = -1.0f) {
+            particle::Field field (count, 1u, true);
+            particle::Frame f;
+            f.form = form;
+            f.colour = colour;
+            f.figure = figure;
+            f.drive = drive;
+            f.dt = 1.0f / rate;
+            f.seconds = 20.0;
+            f.width = w;
+            f.height = h;
+            Shot shot;
+            int gotW = 0, gotH = 0;
+            shot.ok = field.renderNow (f, (int) (6.0f * rate)) && field.take (shot.pixels, gotW, gotH) && gotW == w && gotH == h
+                      && shot.pixels.size() == (size_t) w * h * 4;
+            if (! shot.ok) return shot;
+            double sum = 0;
+            int lit = 0, white = 0;
+            for (size_t i = 0; i < shot.pixels.size(); i += 4)
+            {
+                const int b = shot.pixels[i], g = shot.pixels[i + 1], r = shot.pixels[i + 2];
+                sum += b + g + r;
+                if (std::max ({ b, g, r }) > 96) ++lit;         // clearly brighter than the dark room, in any colour
+                if (b > 245 && g > 245 && r > 245) ++white;
+            }
+            shot.mean = sum / (3.0 * 255.0 * w * h);
+            shot.lit = 100.0 * lit / (double) (w * h);
+            shot.white = 100.0 * white / (double) (w * h);
+            shot.gpuMs = field.lastGpuMs();
+            return shot;
+        };
+        auto apart = [&] (const Shot& a, const Shot& b) {       // mean absolute difference per channel, 0 .. 255
+            double sum = 0;
+            for (size_t i = 0; i < a.pixels.size() && i < b.pixels.size(); i += 4)
+                sum += std::abs (a.pixels[i] - b.pixels[i]) + std::abs (a.pixels[i + 1] - b.pixels[i + 1]) + std::abs (a.pixels[i + 2] - b.pixels[i + 2]);
+            return sum / (3.0 * w * h);
+        };
+        const particle::Form forms[] { particle::Form::ember, particle::Form::stream, particle::Form::ferro };
+        const char* formNames[] { "Glut", "Schleier", "Ferro" };
+        const auto silence = particleSound (0.0f), loud = particleSound (0.8f);
+        Shot quiet[3], full[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            quiet[i] = shoot (forms[i], silence);
+            full[i] = shoot (forms[i], loud);
+            // 1. Silence is a calm picture, not a dead one, and nothing burns out.
+            check (quiet[i].ok && quiet[i].lit > 0.03 && quiet[i].mean < 0.25 && quiet[i].white < 1.0,
+                   juce::String (formNames[i]) + " in der Stille: mittlere Helligkeit " + juce::String (quiet[i].mean, 3) + ", deutlich leuchtend "
+                   + juce::String (quiet[i].lit, 2) + " % der Flaeche (mindestens 0,03), fast weiss " + juce::String (quiet[i].white, 2) + " % (unter 1)");
+            // 2. Loud sound is brighter and a different picture. The lit area doubles where grains glow. In Ferro the
+            //    pane is lit in silence too and the mass covers part of it: there the area only has to grow.
+            const double more = i == 2 ? 1.05 : 2.0;
+            check (full[i].ok && full[i].mean > 1.15 * quiet[i].mean && full[i].lit > more * quiet[i].lit && apart (quiet[i], full[i]) > 3.0 && full[i].white < 5.0,
+                   juce::String (formNames[i]) + " laut: Helligkeit " + juce::String (full[i].mean, 3) + " (Stille mal " + juce::String (full[i].mean / std::max (quiet[i].mean, 1.0e-9), 2)
+                   + ", mindestens 1,15), leuchtend " + juce::String (full[i].lit, 2) + " % (Stille mal " + juce::String (full[i].lit / std::max (quiet[i].lit, 1.0e-9), 2)
+                   + ", mindestens " + juce::String (more, 2) + "), Abstand zum stillen Bild " + juce::String (apart (quiet[i], full[i]), 1)
+                   + " (mindestens 3), fast weiss " + juce::String (full[i].white, 2) + " % (unter 5)");
+        }
+        // 3. The three forms are three pictures.
+        check (apart (full[0], full[1]) > 4.0 && apart (full[0], full[2]) > 4.0 && apart (full[1], full[2]) > 4.0,
+               "Drei Formen, drei Bilder: Abstaende " + juce::String (apart (full[0], full[1]), 1) + ", " + juce::String (apart (full[0], full[2]), 1)
+               + ", " + juce::String (apart (full[1], full[2]), 1) + " (je mindestens 4)");
+        // 3a. Ferro is one dark mass in a lit cell: a pool at the bottom in silence, lifted by sound.
+        {
+            auto mass = [&] (const Shot& shot, double& share) {
+                // inside 0.8 of the half height around the middle, dark against the brightness of the pane
+                std::vector<int> bright;
+                const int radius = (int) (0.8 * h / 2);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if ((x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < radius * radius)
+                        {
+                            const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                            bright.push_back (std::max ({ (int) shot.pixels[i], (int) shot.pixels[i + 1], (int) shot.pixels[i + 2] }));
+                        }
+                auto sorted = bright;
+                std::sort (sorted.begin(), sorted.end());
+                const int pane = sorted[sorted.size() * 9 / 10];
+                double sum = 0, dark = 0;
+                size_t n = 0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if ((x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < radius * radius)
+                            if (bright[n++] * 4 < pane) { dark += 1.0; sum += 1.0 - 2.0 * (y + 0.5) / h; }
+                share = 100.0 * dark / (double) bright.size();
+                return dark > 0 ? sum / dark : 0.0;
+            };
+            // How much of the dark area hangs together in its largest piece (neighbours left, right, above, below).
+            auto connected = [&] (const Shot& shot) {
+                const int radius = (int) (0.8 * h / 2);
+                std::vector<int> bright ((size_t) w * h, 255);
+                std::vector<int> inCell;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if ((x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < radius * radius)
+                        {
+                            const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                            bright[(size_t) y * w + (size_t) x] = std::max ({ (int) shot.pixels[i], (int) shot.pixels[i + 1], (int) shot.pixels[i + 2] });
+                            inCell.push_back (bright[(size_t) y * w + (size_t) x]);
+                        }
+                std::sort (inCell.begin(), inCell.end());
+                const int pane = inCell[inCell.size() * 9 / 10];
+                std::vector<char> dark ((size_t) w * h, 0);
+                int all = 0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if ((x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < radius * radius && bright[(size_t) y * w + (size_t) x] * 4 < pane)
+                        {
+                            dark[(size_t) y * w + (size_t) x] = 1;
+                            ++all;
+                        }
+                int largest = 0;
+                std::vector<int> stack;
+                for (int start = 0; start < w * h; ++start)
+                {
+                    if (dark[(size_t) start] != 1) continue;
+                    int members = 0;
+                    stack.assign (1, start);
+                    dark[(size_t) start] = 2;
+                    while (! stack.empty())
+                    {
+                        const int at = stack.back();
+                        stack.pop_back();
+                        ++members;
+                        const int x = at % w, y = at / w;
+                        for (const int next : { x > 0 ? at - 1 : -1, x < w - 1 ? at + 1 : -1, y > 0 ? at - w : -1, y < h - 1 ? at + w : -1 })
+                            if (next >= 0 && dark[(size_t) next] == 1) { dark[(size_t) next] = 2; stack.push_back (next); }
+                    }
+                    largest = std::max (largest, members);
+                }
+                return all > 0 ? 100.0 * largest / (double) all : 0.0;
+            };
+            double stillShare = 0, loudShare = 0;
+            const bool shots = quiet[2].ok && full[2].ok;
+            const double still = shots ? mass (quiet[2], stillShare) : 0.0, lifted = shots ? mass (full[2], loudShare) : 0.0;
+            const double stillPiece = shots ? connected (quiet[2]) : 0.0, loudPiece = shots ? connected (full[2]) : 0.0;
+            check (shots && stillShare > 4.0 && loudShare > 4.0 && still < -0.3 && lifted > still + 0.2 && stillPiece > 90.0 && loudPiece > 90.0,
+                   "Ferro als eine Masse: dunkle Flaeche in der Stille " + juce::String (stillShare, 1) + " % der Zelle mit Mitte bei " + juce::String (still, 2)
+                   + " (unter -0,3), laut " + juce::String (loudShare, 1) + " % mit Mitte bei " + juce::String (lifted, 2) + " (mindestens 0,2 hoeher), davon in einem Stueck "
+                   + juce::String (stillPiece, 1) + " und " + juce::String (loudPiece, 1) + " % (je ueber 90)");
+        }
+        // 3b. A first Ferro picture without a time step shows the liquid all the same: the pool at rest.
+        {
+            particle::Field field (320000, 1u, true);
+            particle::Frame f;
+            f.form = particle::Form::ferro;
+            f.drive = silence;
+            f.dt = 0.0f;
+            f.width = w;
+            f.height = h;
+            Shot shot;
+            int gotW = 0, gotH = 0;
+            shot.ok = field.renderNow (f, 0) && field.take (shot.pixels, gotW, gotH) && gotW == w && gotH == h && shot.pixels.size() == (size_t) w * h * 4;
+            int dark = 0, cell = 0, lit = 0, above = 0;
+            if (shot.ok)
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        if ((x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < (int) (0.8 * h / 2) * (int) (0.8 * h / 2))
+                        {
+                            const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                            const int most = std::max ({ (int) shot.pixels[i], (int) shot.pixels[i + 1], (int) shot.pixels[i + 2] });
+                            if (y >= h / 2) { ++cell; if (most < 16) ++dark; }         // the lower half, where the pool lies
+                            else { ++above; if (most > 40) ++lit; }                    // the upper half: the lit pane, free of liquid
+                        }
+            const double share = cell > 0 ? 100.0 * dark / (double) cell : 0.0, pane = above > 0 ? 100.0 * lit / (double) above : 0.0;
+            check (shot.ok && share > 8.0 && share < 60.0 && pane > 90.0, "Erstes Ferro-Bild ohne Zeitschritt: die Lache ist da, fast schwarz sind "
+                   + juce::String (share, 1) + " % der unteren Zellhaelfte (8 bis 60), die obere Haelfte leuchtet zu " + juce::String (pane, 1) + " % (ueber 90)");
+        }
+        // 3c. The colours alone: same seed, same sound, same moment, only the colour mode differs.
+        {
+            bool ok = true;
+            double nearest = 1.0e9, sameEmber = 0.0, sameVeil = 0.0, sameFerro = 0.0;
+            for (int form = 0; form < 3; ++form)
+            {
+                Shot shots[particle::numColours];
+                for (int c = 0; c < particle::numColours; ++c)
+                {
+                    shots[c] = c == 0 ? full[form] : shoot (forms[form], loud, 320000, 30.0f, c);
+                    ok = ok && shots[c].ok;
+                }
+                if (! ok) break;
+                for (int a = 1; a < particle::numColours; ++a)
+                    for (int b = a + 1; b < particle::numColours; ++b)
+                        nearest = std::min (nearest, apart (shots[a], shots[b]));
+                (form == 0 ? sameEmber : form == 1 ? sameVeil : sameFerro) = apart (shots[0], shots[form == 0 ? 1 : 2]);
+            }
+            check (ok && nearest > 2.0 && sameEmber < 1.5 && sameVeil < 1.5 && sameFerro < 1.5,
+                   "Farben allein (gleicher Klang, gleicher Augenblick, alle drei Formen): kleinster Abstand zweier der vier Farbmodi "
+                   + juce::String (nearest, 1) + " (mindestens 2), \"Farbe\" gleicht bei Glut der Roehre (" + juce::String (sameEmber, 3) + "), bei Schleier und Ferro der Daemmerung ("
+                   + juce::String (sameVeil, 3) + " und " + juce::String (sameFerro, 3) + ", je unter 1,5)");
+        }
+        // 3d. The figures of the veil: same seed, same sound, same moment, only the figure differs. Each one is
+        // a picture of its own, the way between two is neither of them, and none of them is dark or burnt out.
+        {
+            Shot figures[5], again, between;
+            bool ok = true;
+            for (int i = 0; i < 5; ++i) { figures[i] = shoot (forms[1], loud, 320000, 30.0f, 0, (float) i); ok = ok && figures[i].ok; }
+            again = shoot (forms[1], loud, 320000, 30.0f, 0, 2.0f);
+            between = shoot (forms[1], loud, 320000, 30.0f, 0, 2.7f);
+            ok = ok && again.ok && between.ok;
+            double nearest = 1.0e9, dimmest = 1.0, brightest = 0.0, burnt = 0.0;
+            if (ok)
+                for (int a = 0; a < 5; ++a)
+                {
+                    dimmest = std::min (dimmest, figures[a].mean);
+                    brightest = std::max (brightest, figures[a].mean);
+                    burnt = std::max (burnt, figures[a].white);
+                    for (int b = a + 1; b < 5; ++b) nearest = std::min (nearest, apart (figures[a], figures[b]));
+                }
+            const double same = ok ? apart (figures[2], again) : 1.0e9,
+                         way = ok ? std::min (apart (figures[2], between), apart (figures[3], between)) : 0.0;
+            check (ok && nearest > 4.0 && same < 1.5 && way > 3.0 && dimmest > 0.02 && brightest < 0.30 && burnt < 0.5,
+                   "Gestalten des Schleiers (Tuch, Band, Ring, Schale, Kelch): kleinster Abstand zweier Gestalten " + juce::String (nearest, 1)
+                   + " (mindestens 4), dieselbe Gestalt zweimal " + juce::String (same, 3) + " (unter 1,5), der Weg vom Ring zur Schale liegt von beiden "
+                   + juce::String (way, 1) + " entfernt (mindestens 3), Helligkeit " + juce::String (dimmest, 3) + " bis " + juce::String (brightest, 3)
+                   + " (0,02 bis 0,30), weiss hoechstens " + juce::String (burnt, 2) + " % (unter 0,5)");
+        }
+        // 3e. The loudest sound on the way from each figure to the next: the flow reaches furthest there and
+        // draws the sheet thin in places and close in others. Nothing may burn out and nothing may go dark.
+        {
+            const auto loudest = particleSound (1.0f);
+            double dimmest = 1.0, brightest = 0.0, burnt = 0.0, slowest = 0.0;
+            bool ok = true;
+            for (int i = 0; i < 5 && ok; ++i)
+            {
+                const auto shot = shoot (forms[1], loudest, 320000, 30.0f, 0, (float) i + 0.7f);
+                ok = shot.ok;
+                dimmest = std::min (dimmest, shot.mean);
+                brightest = std::max (brightest, shot.mean);
+                burnt = std::max (burnt, shot.white);
+                slowest = std::max (slowest, shot.gpuMs);
+            }
+            check (ok && dimmest > 0.02 && brightest < 0.35 && burnt < 1.0,
+                   "Schleier beim lautesten Klang auf halbem Weg zwischen je zwei Gestalten: Helligkeit " + juce::String (dimmest, 3) + " bis "
+                   + juce::String (brightest, 3) + " (0,02 bis 0,35), weiss hoechstens " + juce::String (burnt, 2) + " % (unter 1), Grafikkarte laengstens "
+                   + juce::String (slowest, 2) + " ms je Bild bei 640 mal 360");
+        }
+        // 3f. A whole round of the veil in motion, picture by picture at 30 a second: with a calm sound, with
+        // everything at its highest, and with a strong onset every two seconds on top of that. The loud rounds
+        // may move more, but they must not turn hectic, burn out, lose their light from one picture to the next
+        // (which is what grains that are set on their place unseen would show as) or take the graphics card
+        // long. Without onsets nothing of the figure may be cut off at the rim of the picture. With them the
+        // sheet lets go of dust that leaves the picture, which is meant: there the rim is only counted.
+        // FL_PARTICLE_ROUND=<file.png> writes the two pictures of the loud round that differ most, side by side,
+        // or, if a picture of that round was lit at its rim, the first of those in place of the second.
+        {
+            struct Round { bool ok = true; int cut = 0; double moved = 0, mostMoved = 0, light = 0, dimmest = 1.0, drop = 0, burnt = 0, cell = 0, gpu = 0;
+                           std::vector<uint8_t> worstBefore, worst, atRim; };
+            auto round = [&] (bool loudest, bool onsets) {
+                Round r;
+                particle::Field field (320000, 1u, true);
+                particle::Frame f;
+                f.form = forms[1];
+                f.dt = 1.0f / 30.0f;
+                f.width = w;
+                f.height = h;
+                f.drive = particleSound (loudest ? 1.0f : 0.3f);
+                if (loudest)
+                {
+                    f.drive.mid = f.drive.high = f.drive.motion = f.drive.bass = 1.0f;
+                    for (auto& band : f.drive.bands) band = 1.0f;
+                }
+                const int warm = 150, frames = 1650;          // 55 s: a whole round at the highest speed, half of one at rest
+                std::vector<uint8_t> before, now;
+                double lightBefore = 0, sumLight = 0, sumMoved = 0;
+                int gotW = 0, gotH = 0, counted = 0;
+                for (int i = 0; i < warm + frames && r.ok; ++i)
+                {
+                    f.seconds = 20.0 + (double) i / 30.0;
+                    if (onsets) f.drive.flux = f.drive.event = (i % 60) < 9 ? 1.0f : 0.0f;
+                    r.ok = field.renderNow (f, 0) && field.take (now, gotW, gotH) && gotW == w && gotH == h && now.size() == (size_t) w * h * 4;
+                    if (! r.ok || i < warm - 1) continue;
+                    double light = 0, moved = 0;
+                    int white = 0;
+                    std::array<double, 32 * 18> cells {};                 // how near to white the closest field of 20 by 20 pixels is
+                    std::array<double, 2 * 32 + 2 * 18> rim {};         // the outermost two rows and columns in stretches of 20 pixels:
+                                                                        // a grain of dust lights one pixel there, a fold that is cut off a stretch
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x)
+                        {
+                            const size_t at = ((size_t) y * w + (size_t) x) * 4;
+                            const int top = std::max ({ now[at], now[at + 1], now[at + 2] });
+                            light += top;
+                            if (y < 2) rim[(size_t) (x / 20)] += top;
+                            if (y >= h - 2) rim[(size_t) (32 + x / 20)] += top;
+                            if (x < 2) rim[(size_t) (64 + y / 20)] += top;
+                            if (x >= w - 2) rim[(size_t) (82 + y / 20)] += top;
+                            cells[(size_t) (y / 20) * 32 + (size_t) (x / 20)] += (now[at] + now[at + 1] + now[at + 2]) / 3.0;
+                            if (now[at] > 245 && now[at + 1] > 245 && now[at + 2] > 245) ++white;
+                            if (! before.empty())
+                                moved += std::abs (now[at] - before[at]) + std::abs (now[at + 1] - before[at + 1]) + std::abs (now[at + 2] - before[at + 2]);
+                        }
+                    light /= 255.0 * w * h;
+                    if (i >= warm)
+                    {
+                        const double share = 100.0 * moved / (3.0 * 255.0 * w * h) / std::max (light, 1.0e-6);
+                        sumMoved += share;
+                        sumLight += light;
+                        ++counted;
+                        if (share > r.mostMoved) { r.mostMoved = share; r.worstBefore = before; r.worst = now; }
+                        r.dimmest = std::min (r.dimmest, light);
+                        r.drop = std::max (r.drop, 100.0 * (lightBefore - light) / std::max (lightBefore, 1.0e-6));
+                        r.burnt = std::max (r.burnt, 100.0 * white / (double) (w * h));
+                        r.cell = std::max (r.cell, *std::max_element (cells.begin(), cells.end()) / (255.0 * 400.0));
+                        r.gpu = std::max (r.gpu, field.lastGpuMs());
+                        if (*std::max_element (rim.begin(), rim.end()) / 40.0 > 96.0) { if (r.cut == 0) r.atRim = now; ++r.cut; }
+                    }
+                    lightBefore = light;
+                    before.swap (now);
+                }
+                r.moved = sumMoved / std::max (1, counted);
+                r.light = sumLight / std::max (1, counted);
+                return r;
+            };
+            const auto calm = round (false, false), steady = round (true, false), wild = round (true, true);
+            if (const char* file = std::getenv ("FL_PARTICLE_ROUND"); file != nullptr && wild.ok && ! wild.worst.empty())
+            {
+                juce::Image pair (juce::Image::ARGB, 2 * w, h, true);
+                {
+                    juce::Image::BitmapData to (pair, juce::Image::BitmapData::writeOnly);
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < 2 * w; ++x)
+                        {
+                            const auto& from = x < w ? wild.worstBefore : wild.atRim.empty() ? wild.worst : wild.atRim;
+                            const size_t at = ((size_t) y * w + (size_t) (x % w)) * 4;
+                            to.setPixelColour (x, y, juce::Colour (from[at + 2], from[at + 1], from[at]));
+                        }
+                }
+                juce::File out (file);
+                out.deleteFile();
+                juce::FileOutputStream stream (out);
+                juce::PNGImageFormat().writeImageToStream (pair, stream);
+            }
+            check (calm.ok && steady.ok && wild.ok && wild.moved < 3.0 * std::max (calm.moved, 1.0) && steady.moved < 3.0 * std::max (calm.moved, 1.0)
+                   && wild.mostMoved < 25.0 && steady.mostMoved < 25.0 && wild.drop < 6.0 && steady.drop < 6.0 && calm.drop < 6.0
+                   && wild.burnt < 1.0 && steady.burnt < 1.0 && steady.cut == 0 && calm.cut == 0 && wild.dimmest > 0.02 && steady.dimmest > 0.02
+                   && wild.gpu < 12.0 && steady.gpu < 12.0 && calm.gpu < 12.0,
+                   "Ein ganzer Umlauf des Schleiers Bild fuer Bild (1650 Bilder, 30 je Sekunde), ruhiger Klang, alles am Anschlag, dazu ein Einsatz alle 2 s: Wechsel von Bild zu Bild "
+                   + juce::String (calm.moved, 2) + ", " + juce::String (steady.moved, 2) + " und " + juce::String (wild.moved, 2) + " % des Lichts (laut hoechstens das Dreifache), groesster einzelner Wechsel "
+                   + juce::String (calm.mostMoved, 1) + ", " + juce::String (steady.mostMoved, 1) + " und " + juce::String (wild.mostMoved, 1) + " % (unter 25), groesster Verlust an Licht von einem Bild zum naechsten "
+                   + juce::String (calm.drop, 2) + ", " + juce::String (steady.drop, 2) + " und " + juce::String (wild.drop, 2) + " % (unter 6), Licht im Mittel " + juce::String (calm.light, 3) + ", "
+                   + juce::String (steady.light, 3) + " und " + juce::String (wild.light, 3) + ", dunkelstes lautes Bild " + juce::String (std::min (steady.dimmest, wild.dimmest), 3)
+                   + " (ueber 0,02), weiss hoechstens " + juce::String (std::max (steady.burnt, wild.burnt), 2)
+                   + " % (unter 1), hellstes Feld von 20 mal 20 Bildpunkten " + juce::String (calm.cell, 2) + ", " + juce::String (steady.cell, 2) + " und " + juce::String (wild.cell, 2)
+                   + " (ohne Grenze, 1 waere weiss), Bilder mit einem hellen Stueck von 20 Bildpunkten am Bildrand " + juce::String (calm.cut) + ", " + juce::String (steady.cut)
+                   + " (beide keines) und mit Einsaetzen " + juce::String (wild.cut) + " (Staub, nur gezaehlt), Grafikkarte laengstens "
+                   + juce::String (calm.gpu, 2) + ", " + juce::String (steady.gpu, 2) + " und " + juce::String (wild.gpu, 2) + " ms (unter 12)");
+        }
+        // 4. The same sound again gives the same picture within the tolerance of the graphics card.
+        {
+            const auto again = shoot (forms[0], loud);
+            check (again.ok && apart (full[0], again) < 1.5, "Dasselbe noch einmal: Abstand " + juce::String (apart (full[0], again), 3) + " (unter 1,5)");
+        }
+        // 5. Brightness does not hang on the number of particles or on the picture rate.
+        {
+            const auto fewer = shoot (forms[0], loud, 100000), faster = shoot (forms[0], loud, 320000, 60.0f);
+            const double byCount = fewer.mean / full[0].mean, byRate = faster.mean / full[0].mean;
+            check (fewer.ok && faster.ok && byCount > 0.75 && byCount < 1.33 && byRate > 0.75 && byRate < 1.33,
+                   "Helligkeit mit 100000 statt 320000 Partikeln mal " + juce::String (byCount, 2) + ", mit 60 statt 30 Bildern je Sekunde mal "
+                   + juce::String (byRate, 2) + " (je 0,75 bis 1,33)");
+        }
+        // 6. Numbers that are no numbers give the picture of silence, not a black or white one.
+        {
+            auto broken = loud;
+            broken.level = broken.bass = broken.flux = std::numeric_limits<float>::quiet_NaN();
+            broken.mid = std::numeric_limits<float>::infinity();
+            for (auto& band : broken.bands) band = std::numeric_limits<float>::quiet_NaN();
+            const auto shot = shoot (forms[2], broken);
+            check (shot.ok && shot.lit > 0.03 && shot.white < 5.0 && shot.mean < 0.5,
+                   "NaN und Unendlich im Klang: Helligkeit " + juce::String (shot.mean, 3) + ", leuchtend " + juce::String (shot.lit, 2) + " %, fast weiss "
+                   + juce::String (shot.white, 2) + " %");
+        }
+        // 7. An onset alone changes the picture.
+        {
+            auto struck = particleSound (0.4f);
+            const auto calm = shoot (forms[0], struck);
+            struck.flux = 1.0f;
+            const auto hit = shoot (forms[0], struck);
+            check (calm.ok && hit.ok && apart (calm, hit) > 2.0, "Einsatzwert sechs Sekunden lang auf 1 statt auf 0: Abstand " + juce::String (apart (calm, hit), 1) + " (mindestens 2)");
+        }
+        // 8. Time on the graphics card for a full picture at the size of the plugin window on a dense display.
+        {
+            particle::Field field (320000, 1u, true);
+            particle::Frame f;
+            f.drive = loud;
+            f.dt = 1.0f / 30.0f;
+            f.width = 2200;
+            f.height = 1656;
+            std::vector<double> times;
+            std::vector<uint8_t> pixels;
+            int gotW = 0, gotH = 0;
+            bool ok = field.renderNow (f, 30);
+            for (int i = 0; i < 40 && ok; ++i)
+            {
+                f.seconds += f.dt;
+                f.form = forms[i % 3];
+                ok = field.renderNow (f, 0) && field.take (pixels, gotW, gotH);
+                times.push_back (field.lastGpuMs());
+            }
+            std::sort (times.begin(), times.end());
+            const double median = times.empty() ? 0.0 : times[times.size() / 2], worst = times.empty() ? 0.0 : times.back();
+            check (ok && gotW == 2200 && gotH == 1656 && median < 12.0, "Angeforderte 2200 mal 1656 Bildpunkte werden als " + juce::String (gotW) + " mal " + juce::String (gotH)
+                   + " gerechnet (eins zu eins), bei reihum wechselnder Form Grafikkarte im Mittel " + juce::String (median, 2) + " ms, laengstes Bild "
+                   + juce::String (worst, 2) + " ms (Mittel unter 12)");
+            // A larger window is rendered smaller and scaled by the view.
+            f.width = 3840;
+            f.height = 2160;
+            const bool large = field.renderNow (f, 0) && field.take (pixels, gotW, gotH);
+            check (large && gotW * gotH <= 3700000 && gotW * gotH > 3300000 && std::abs (gotW * 2160 - gotH * 3840) < 3840 * 2,
+                   "Angeforderte 3840 mal 2160 werden als " + juce::String (gotW) + " mal " + juce::String (gotH)
+                   + " gerechnet (hoechstens 3,7 Millionen Bildpunkte, gleiches Seitenverhaeltnis)");
+            bool bounded = true;
+            juce::String sizes;
+            for (auto size : { std::pair<int, int> { 4000, 4000 }, { 4400, 3312 }, { 6000, 900 }, { 1001, 5003 }, { 64000000, 64 }, { 1, 1 } })
+            {
+                f.width = size.first;
+                f.height = size.second;
+                bounded = bounded && field.renderNow (f, 0) && field.take (pixels, gotW, gotH) && gotW * gotH <= 3700000 && gotW % 2 == 0 && gotH % 2 == 0;
+                sizes << (sizes.isEmpty() ? "" : ", ") << gotW << " mal " << gotH;
+            }
+            check (bounded, "Andere Formen bleiben unter der Grenze: 4000 mal 4000, 4400 mal 3312, 6000 mal 900, 1001 mal 5003, 64000000 mal 64 und 1 mal 1 werden als " + sizes + " gerechnet");
+        }
+
+        // ---- the view ----
+        e->ambientButton.onClick();
+        auto& ambient = *e->ambient;
+        ambient.renderHidden = true;
+        auto spin = [&] (auto ready, int limit = 600) {
+            for (int i = 0; i < limit && ! ready(); ++i)
+            {
+                juce::Thread::sleep (10);
+                ambient.timerCallback();
+            }
+            return ready();
+        };
+        auto picture = [&] {
+            juce::Image image (juce::Image::RGB, 640, 360, true);
+            juce::Graphics g (image);
+            ambient.drawScene (g, image.getBounds());
+            return image;
+        };
+        auto imagesApart = [&] (const juce::Image& a, const juce::Image& b) {
+            double sum = 0;
+            for (int y = 0; y < 360; y += 2)
+                for (int x = 0; x < 640; x += 2)
+                {
+                    const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                    sum += std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue());
+                }
+            return sum / (3.0 * 320 * 180);
+        };
+        // 8a. A project that says nothing opens with the particles, and looking does not write the choice.
+        {
+            e->setAmbient (false);
+            proc.apvts.state.removeProperty ("ambientParticles", nullptr);
+            e->setAmbient (true);
+            const bool on = ambient.particlesOn && ambient.field != nullptr && ambient.form.isVisible() && ambient.colour.isVisible() && ! ambient.lock.isVisible();
+            const bool drawn = spin ([&] { return ambient.particleImage.isValid(); });
+            const bool unwritten = ! proc.apvts.state.hasProperty ("ambientParticles");
+            ambient.particles.onClick();
+            const bool written = proc.apvts.state.hasProperty ("ambientParticles") && ! (bool) proc.apvts.state.getProperty ("ambientParticles");
+            spin ([&] { return ambient.particleMix <= 0.0f && ambient.field == nullptr; });
+            e->setAmbient (false);
+            e->setAmbient (true);
+            check (on && drawn && unwritten && written && ! ambient.particlesOn,
+                   "Ohne Eintrag ambientParticles im Zustand: Partikel an und ein Bild da, der Eintrag bleibt ungeschrieben. Ausgeschaltet: im Zustand gemerkt, beim naechsten Oeffnen das Galeriebild");
+        }
+        spin ([&] { return ambient.shown >= 0; });
+        ambient.fadeStart -= 9000;
+        ambient.timerCallback();
+        check (! ambient.particlesOn && ambient.particles.isVisible() && ! ambient.form.isVisible() && ! ambient.colour.isVisible() && ambient.lock.isVisible()
+               && ambient.slideshow.isVisible() && ambient.field == nullptr,
+               "Galeriebild: Taste Partikel sichtbar, Tasten fuer Form und Farbe verborgen, keine Grafikkarte belegt");
+        const auto scene = picture();
+
+        // 9. Switching on: old output is discarded, the keys of the picture step aside, the particles blend in.
+        render (40, true);
+        const double startedAt = juce::Time::getMillisecondCounterHiRes();        // before the click: what the click itself costs counts
+        ambient.particles.onClick();
+        const double clickMs = juce::Time::getMillisecondCounterHiRes() - startedAt;
+        std::vector<float> scratch (4096);
+        check (ambient.particlesOn && (bool) proc.apvts.state.getProperty ("ambientParticles") && proc.readScope (scratch.data(), 4096) == 0,
+               "Einschalten: im Zustand gemerkt, alter Ausgang verworfen");
+        check (ambient.form.isVisible() && ambient.colour.isVisible() && ! ambient.lock.isVisible() && ! ambient.slideshow.isVisible() && ! ambient.motion.isVisible()
+               && ambient.gallery.isVisible() && ambient.screen.isVisible() && ambient.studio.isVisible(),
+               "Tasten: Form und Farbe sichtbar, Bild halten, Diashow und Bewegung treten zurueck, Galerie, Vollbild und Studio bleiben");
+        const bool appeared = spin ([&] { return ambient.particleImage.isValid(); });
+        const double firstMs = juce::Time::getMillisecondCounterHiRes() - startedAt;
+        const bool blended = spin ([&] { return ambient.particleMix >= 1.0f; });
+        check (appeared && blended && clickMs < 20.0 && imagesApart (scene, picture()) > 8.0, "Einschalten: der Klick selbst " + juce::String (clickMs, 1)
+               + " ms (unter 20, der Aufbau laeuft in einem eigenen Thread), erstes Partikelbild " + juce::String (juce::roundToInt (firstMs))
+               + " ms nach dem Klick, eingeblendet, Abstand zum Galeriebild " + juce::String (imagesApart (scene, picture()), 1) + " (mindestens 8)");
+        check (ambient.getComponentAt (ambient.screen.getBounds().getCentre()) == &ambient.screen
+               && ambient.getComponentAt (ambient.form.getBounds().getCentre()) == &ambient.form
+               && ambient.getComponentAt (ambient.play.getBounds().getCentre()) == &ambient.play, "Tasten liegen ueber dem Partikelbild und nehmen den Klick");
+
+        // 10. The view hears the plugin: sound moves the values, a host that stops lets them fall.
+        float heardLoud = 0.0f, heardBass = 0.0f;
+        for (int i = 0; i < 30; ++i)
+        {
+            render (3, i == 0);
+            juce::Thread::sleep (30);
+            ambient.timerCallback();
+            heardLoud = std::max (heardLoud, ambient.heard.level);
+            heardBass = std::max (heardBass, ambient.heard.bass);
+        }
+        const int taken = ambient.picturesTaken;
+        spin ([&] { return ambient.heard.level < 0.005f; }, 300);
+        check (heardLoud > 0.3f && ambient.heard.level < 0.02f && ambient.picturesTaken > taken,
+               "Klang des Plugins kommt an: Pegel bis " + juce::String (heardLoud, 2) + ", Bass bis " + juce::String (heardBass, 2)
+               + ", ohne neue Bloecke faellt der Pegel auf " + juce::String (ambient.heard.level, 3) + ", die Bilder laufen weiter");
+
+        // 11. The form key walks through the three forms and is remembered.
+        const auto emberPicture = picture();
+        ambient.form.onClick();
+        const bool second = ambient.particleForm == 1 && (int) proc.apvts.state.getProperty ("ambientForm") == 1 && ambient.form.getButtonText() == "Schleier";
+        ambient.form.onClick();
+        const bool third = ambient.particleForm == 2 && ambient.form.getButtonText() == "Ferro";
+        for (int i = 0; i < 150; ++i) { juce::Thread::sleep (20); ambient.timerCallback(); }
+        const double moved = imagesApart (emberPicture, picture());
+        ambient.form.onClick();
+        check (second && third && ambient.particleForm == 0 && moved > 4.0, "Formtaste: Glut, Schleier, Ferro und wieder Glut, nach drei Sekunden Ferro Abstand zum Glutbild "
+               + juce::String (moved, 1) + " (mindestens 4)");
+
+        // 11a. The colour key walks through the five entries and is remembered, also in a saved state. That a colour
+        //      mode changes the picture is checked above with the renderer alone (3c).
+        {
+            const bool first = ambient.particleColour == 0 && ambient.colour.getButtonText() == "Farbe";
+            juce::StringArray seen;
+            bool stored = true;
+            for (int i = 1; i <= particle::numColours; ++i)
+            {
+                ambient.colour.onClick();
+                stored = stored && ambient.particleColour == i % particle::numColours
+                         && (int) proc.apvts.state.getProperty ("ambientColour") == ambient.particleColour;
+                seen.add (ambient.colour.getButtonText());
+            }
+            juce::MemoryBlock saved;
+            ambient.colour.onClick();
+            ambient.colour.onClick();
+            ambient.colour.onClick();               // Polarlicht
+            proc.getStateInformation (saved);
+            ambient.colour.onClick();
+            proc.setStateInformation (saved.getData(), (int) saved.getSize());
+            ambient.timerCallback();
+            const bool loaded = ambient.particleColour == 3 && ambient.colour.getButtonText() == "Polarlicht";
+            while (ambient.particleColour != 0) ambient.colour.onClick();
+            check (first && stored && loaded && seen.joinIntoString (", ") == juce::String::fromUTF8 ("Röhre, Dämmerung, Polarlicht, Silber, Farbe"),
+                   "Farbtaste: " + seen.joinIntoString (", ").replace (juce::String::fromUTF8 ("ö"), "oe").replace (juce::String::fromUTF8 ("ä"), "ae")
+                   + ", im Zustand gemerkt und aus dem Zustand geladen");
+        }
+
+        // 12. The pointer stirs.
+        {
+            const juce::MouseEvent move (juce::Desktop::getInstance().getMainMouseSource(), { 480.0f, 200.0f }, juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                         &ambient, &ambient, juce::Time::getCurrentTime(), { 480.0f, 200.0f }, juce::Time::getCurrentTime(), 1, false);
+            ambient.mouseMove (move);
+            const float pulled = ambient.pointerPull;
+            const bool placed = ambient.pointerX > -1.0f && ambient.pointerX < 1.0f && std::abs (ambient.pointerY - (1.0f - 400.0f / (float) ambient.getHeight())) < 0.01f;
+            for (int i = 0; i < 100; ++i) { juce::Thread::sleep (20); ambient.timerCallback(); }
+            check (pulled > 0.4f && placed && ambient.pointerPull < 0.5f * pulled, "Mauszeiger ruehrt: Zug " + juce::String (pulled, 2) + ", nach zwei Sekunden "
+                   + juce::String (ambient.pointerPull, 2));
+        }
+
+        // 13. The gallery stays: picking a picture returns to the picture.
+        ambient.gallery.onClick();
+        check (ambient.grid && ! ambient.form.isVisible() && ambient.particles.isVisible(), "Galerie oeffnet sich ueber den Partikeln");
+        ambient.select (3, true);
+        const bool back = ! ambient.particlesOn && ! (bool) proc.apvts.state.getProperty ("ambientParticles") && ! ambient.grid;
+        const bool faded = spin ([&] { return ambient.particleMix <= 0.0f && ambient.particleImage.isNull() && ambient.shown == 3; });
+        check (back && faded && ambient.lock.isVisible() && ambient.slideshow.isVisible() && ! ambient.form.isVisible(),
+               "Bild in der Galerie gewaehlt: Partikel aus, Bild 4 zu sehen, Tasten des Bilds wieder da");
+
+        // 14. Leaving gives the graphics card back, coming back restores the choice.
+        ambient.particles.onClick();
+        ambient.form.onClick();
+        ambient.form.onClick();
+        spin ([&] { return ambient.particleImage.isValid(); });
+        e->setAmbient (false);
+        const bool released = ambient.field == nullptr && ambient.particleImage.isNull();
+        e->setAmbient (true);
+        check (released && ambient.particlesOn && ambient.particleForm == 2 && ambient.field != nullptr && spin ([&] { return ambient.particleImage.isValid(); }),
+               "Studio und zurueck: Grafikkarte freigegeben, danach wieder Partikel in der Form Ferro");
+
+        // 15. The smallest window: the top row ends before Studio, with and without particles.
+        {
+            e->setBoundsConstrained ({ 0, 0, 825, FilterlaborEditor::heightFor (825) });
+            const bool narrow = ambient.getWidth() == 825;
+            auto rowFits = [&] (std::initializer_list<juce::Component*> keys) {
+                int right = ambient.getWidth();
+                for (auto* key : keys)
+                {
+                    if (! key->isVisible() || key->getRight() > right) return false;
+                    right = key->getX();
+                }
+                return right >= ambient.studio.getRight() + 4;
+            };
+            const bool withParticles = rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.form, &ambient.colour });
+            ambient.particles.onClick();
+            const bool withPicture = rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.slideshow, &ambient.lock, &ambient.motion })
+                                     || (! ambient.motion.isVisible() && rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.slideshow, &ambient.lock }));
+            check (narrow && withParticles && withPicture, "Fenster 825 breit: obere Tastenreihe ohne Ueberlappung, linke Kante bei "
+                   + juce::String (ambient.motion.getX()) + ", Studio endet bei " + juce::String (ambient.studio.getRight()));
+        }
+
+        // 16. What the picture costs on the way into the window: copying it into an image.
+        {
+            std::vector<uint8_t> pixels ((size_t) 2200 * 1656 * 4, 60);
+            const double start = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 20; ++i) ambient.adopt (pixels, 2200, 1656);
+            const double each = (juce::Time::getMillisecondCounterHiRes() - start) / 20.0;
+            check (each < 8.0, "Bild von 3,6 Millionen Punkten uebernehmen: " + juce::String (each, 2) + " ms (unter 8)");
+        }
+
+        // 17. Picking the picture that is already chosen also returns to the picture.
+        {
+            ambient.particles.onClick();
+            const bool on = ambient.particlesOn;
+            ambient.gallery.onClick();
+            ambient.select (ambient.selected, true);
+            check (on && ! ambient.particlesOn && ! (bool) proc.apvts.state.getProperty ("ambientParticles") && ! ambient.grid,
+                   "Dasselbe Bild noch einmal gewaehlt: Partikel aus");
+        }
+        // 18. A preset that changes the picture behind the particles does not bring the motion key back, and
+        //     switching the particles on stops the slide show.
+        {
+            ambient.controls (true);
+            ambient.slideshow.onClick();
+            const bool sliding = ambient.slideshow.getToggleState();
+            ambient.particles.onClick();
+            const bool stopped = ! ambient.slideshow.getToggleState();
+            ambient.select (ambient.selected == 1 ? 2 : 1, false);
+            check (sliding && stopped && ambient.particlesOn && ! ambient.motion.isVisible() && ! ambient.lock.isVisible() && ambient.form.isVisible(),
+                   "Bildwechsel ohne Zutun des Nutzers (select ohne Handwahl, wie ihn ein Preset ausloest) hinter den Partikeln: Taste Bewegung bleibt verborgen, die Diashow haelt beim Einschalten an");
+        }
+        // 19. A project loaded while the view is open brings its own choice of particles and form.
+        {
+            ambient.form.onClick();                 // some form other than the saved one below
+            juce::MemoryBlock saved;
+            const int savedForm = ambient.particleForm;
+            proc.getStateInformation (saved);
+            ambient.particles.onClick();
+            ambient.form.onClick();
+            const bool changed = ! ambient.particlesOn && ambient.particleForm != savedForm;
+            proc.setStateInformation (saved.getData(), (int) saved.getSize());
+            ambient.timerCallback();
+            check (changed && ambient.particlesOn && ambient.particleForm == savedForm && ambient.field != nullptr,
+                   "Zustand bei offener Ansicht geladen: Partikel wieder an, Form " + juce::String (ambient.particleForm + 1) + " wie gesichert");
+        }
+        // 20. A failure in the middle: back to the gallery picture with a message, the next try gets a new field.
+        {
+            spin ([&] { return ambient.particleImage.isValid() && ambient.particleMix >= 1.0f; });
+            ambient.field->injectFailure ("test");
+            ambient.timerCallback();
+            const bool fell = ! ambient.particlesOn && ! (bool) proc.apvts.state.getProperty ("ambientParticles") && ambient.field == nullptr
+                              && ambient.message.contains ("test") && ambient.lock.isVisible();
+            // The way back blends over most of a second, and every step of it has to be painted: the renderer is
+            // gone by then, so nothing else asks for a repaint.
+            struct Counter : juce::CachedComponentImage
+            {
+                explicit Counter (int& n) : count (n) {}
+                void paint (juce::Graphics&) override {}
+                bool invalidateAll() override { ++count; return true; }
+                bool invalidate (const juce::Rectangle<int>&) override { ++count; return true; }
+                void releaseResources() override {}
+                int& count;
+            };
+            int repaints = 0, steps = 0;
+            const float mixAtFailure = ambient.particleMix;
+            ambient.blend = 1.0f;                   // no change of the gallery picture under way that would repaint anyway
+            ambient.previous = {};
+            ambient.setCachedComponentImage (new Counter (repaints));
+            while (ambient.particleMix > 0.0f && steps < 600)
+            {
+                juce::Thread::sleep (10);
+                ambient.timerCallback();
+                ++steps;
+            }
+            ambient.setCachedComponentImage (nullptr);
+            check (mixAtFailure > 0.5f && steps >= 10 && repaints >= steps, "Nach dem Fehler wird das Ausblenden gezeichnet: " + juce::String (steps)
+                   + " Schritte bis zum Galeriebild, " + juce::String (repaints) + " Aufforderungen zum Zeichnen (mindestens eine je Schritt)");
+            const bool gone = spin ([&] { return ambient.particleMix <= 0.0f && ambient.particleImage.isNull(); });
+            ambient.particles.onClick();
+            const bool again = spin ([&] { return ambient.particleImage.isValid(); });
+            check (fell && gone && again, "Fehler mitten im Betrieb: zurueck zum Galeriebild mit Meldung (" + ambient.message + "), neuer Versuch zeichnet wieder");
+        }
+        // 21. A picture that is left out does not slow the flow down: the next one covers the whole time.
+        {
+            spin ([&] { return ambient.particleMix >= 1.0f; });
+            // A second call right after the first finds the picture still on its way. Should the graphics card
+            // ever be faster than that, the try is repeated: the case has to happen to be tested.
+            bool leftOut = false;
+            double startedAt = 0.0;
+            int tries = 0;
+            for (; tries < 30 && ! leftOut; ++tries)
+            {
+                juce::Thread::sleep (40);
+                ambient.timerCallback();            // takes what is there and starts a picture
+                startedAt = ambient.lastSubmitted;
+                ambient.timerCallback();            // at once again
+                leftOut = ambient.lastSubmitted == startedAt;
+            }
+            juce::Thread::sleep (60);
+            ambient.timerCallback();
+            const double covered = (ambient.lastSubmitted - startedAt) * 0.001;
+            check (leftOut && ambient.lastSubmitted > startedAt && std::abs ((double) ambient.submittedDt - std::min (0.1, covered)) < 0.004,
+                   leftOut ? "Ausgelassenes Bild (im " + juce::String (tries) + ". Versuch): das naechste rechnet " + juce::String (ambient.submittedDt * 1000.0f, 1)
+                             + " ms weiter, vergangen sind " + juce::String (covered * 1000.0, 1) + " ms"
+                           : juce::String ("Ausgelassenes Bild: in 30 Versuchen wurde keines ausgelassen, der Fall ist nicht geprueft"));
+        }
+        // 22. Without particles the view still empties the output buffer, so the studio view finds nothing old.
+        {
+            ambient.particles.onClick();
+            const bool off = ! ambient.particlesOn;
+            render (40, true);
+            ambient.timerCallback();
+            ambient.timerCallback();
+            check (off && proc.readScope (scratch.data(), 4096) == 0, "Ohne Partikel: der Puffer des Ausgangs wird trotzdem geleert");
+            spin ([&] { return ambient.particleMix <= 0.0f; });
+            ambient.timerCallback();
+            check (ambient.field == nullptr, "Nach dem Ausblenden ist die Grafikkarte freigegeben");
+        }
+        // 23. The whole way of one picture into a window of 2200 x 1656: read back, copy, draw.
+        {
+            particle::Field field (320000, 1u, true);
+            particle::Frame f;
+            f.drive = loud;
+            f.width = 2200;
+            f.height = 1656;
+            std::vector<uint8_t> pixels;
+            int gotW = 0, gotH = 0;
+            juce::Image window (juce::Image::ARGB, 2200, 1656, true);
+            std::vector<double> readMs, copyMs, drawMs;
+            bool ok = field.renderNow (f, 10);
+            for (int i = 0; i < 20 && ok; ++i)
+            {
+                ok = field.renderNow (f, 0);
+                const double a = juce::Time::getMillisecondCounterHiRes();
+                ok = ok && field.take (pixels, gotW, gotH);
+                const double b = juce::Time::getMillisecondCounterHiRes();
+                ambient.adopt (pixels, gotW, gotH);
+                const double c = juce::Time::getMillisecondCounterHiRes();
+                {
+                    juce::Graphics g (window);
+                    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+                    g.drawImage (ambient.particleImage, window.getBounds().toFloat());
+                }
+                const double d = juce::Time::getMillisecondCounterHiRes();
+                readMs.push_back (b - a);
+                copyMs.push_back (c - b);
+                drawMs.push_back (d - c);
+            }
+            auto median = [] (std::vector<double>& v) { std::sort (v.begin(), v.end()); return v.empty() ? 0.0 : v[v.size() / 2]; };
+            const double read = median (readMs), copy = median (copyMs), draw = median (drawMs);
+            check (ok && read + copy + draw < 25.0, "Weg eines Bilds von " + juce::String (gotW) + " mal " + juce::String (gotH) + " ins Fenster (Median aus 20): zuruecklesen "
+                   + juce::String (read, 2) + " ms, kopieren " + juce::String (copy, 2) + " ms, in ein Bild von 2200 mal 1656 zeichnen " + juce::String (draw, 2)
+                   + " ms, laengstes Zeichnen " + juce::String (drawMs.empty() ? 0.0 : drawMs.back(), 2) + " ms (Summe der Mediane unter 25)");
+            ambient.particleImage = {};
+        }
+        e->setAmbient (false);
+        std::printf ("Partikel: %d Fehler\n", fails);
+        proc.editorBeingDeleted (ed.get());
+        return fails ? 1 : 0;
     }
     if (std::getenv ("FL_WEATHER_TEST"))
     {
@@ -1494,6 +2556,18 @@ int main (int argc, char** argv)
             ambient.holdWeather ({ (ambientMotion::Weather) juce::jmax (0, names.indexOf (spec[0])), spec[1].getFloatValue(), 6.0 }, at);
             expect (names.contains (spec[0]), "Wetter fuer die Vorschau");
         }
+        if (const char* wanted = std::getenv ("FL_PARTICLES"))
+        {
+            // Particle picture <form>:<loudness>[:<colour>] for a fixed sound, for example FL_PARTICLES=ferro:0.7
+            // or FL_PARTICLES=veil:0.6:aurora
+            const auto spec = juce::StringArray::fromTokens (wanted, ":", "");
+            const juce::StringArray names { "ember", "veil", "ferro" };
+            const juce::StringArray colours { "form", "tube", "dusk", "aurora", "silver" };
+            if (spec.size() > 2) ambient.setColour (juce::jmax (0, colours.indexOf (spec[2])));
+            if (const char* held = std::getenv ("FL_PARTICLE_FIGURE")) ambient.particleFigure = (float) std::atof (held);
+            expect (names.contains (spec[0]) && ambient.holdParticles (names.indexOf (spec[0]), particleSound (spec[1].getFloatValue()), 20.0),
+                    "Partikelbild fuer die Vorschau");
+        }
         if (mode == "gallery" || mode == "test")
         {
             ambient.gallery.onClick();
@@ -1611,6 +2685,12 @@ int main (int argc, char** argv)
                 expect (ambient.isOnDesktop() && ambient.getPeer() && ambient.getPeer()->isFullScreen(), "Natives Vollbild");
                 ambient.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
                 expect (! ambient.isOnDesktop() && ambient.getParentComponent() == e, "Escape ins Editorfenster");
+                // Straight from the full screen to the studio: the view must come home before it counts as left.
+                e->setAmbientScreen (true);
+                e->setAmbient (false);
+                expect (! ambient.isOnDesktop() && ambient.getParentComponent() == e && ! ambient.isVisible(), "Vollbild direkt ins Studio: Ansicht wieder im Editor");
+                e->setAmbient (true);
+                expect (! ambient.isOnDesktop() && ambient.getBounds() == e->getLocalBounds() && ! ambient.full, "Danach Ambient im Fenster, nicht im Vollbild");
                 juce::Timer::callAfterDelay (350, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
             });
             juce::MessageManager::getInstance()->runDispatchLoop();
