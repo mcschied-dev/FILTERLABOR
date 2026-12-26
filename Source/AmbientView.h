@@ -34,6 +34,7 @@ private:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override;
     void fileDragExit (const juce::StringArray&) override;
@@ -45,6 +46,9 @@ private:
     bool motionKeyShows() const;
     void setForm (int);
     void setColour (int);
+    int offeredForm (int) const;        // the form itself if the view offers it, otherwise the first one it offers
+    bool severalForms() const;
+    void fadeKeys (float); bool pointerMoved (const juce::MouseEvent&); void nameColour();
     void stir (const juce::MouseEvent&, float pull);
     void adopt (const std::vector<uint8_t>& pixels, int width, int height);
     float pictureScale() const;
@@ -98,5 +102,13 @@ private:
     float particleMix = 0, pointerX = 0, pointerY = 0, pointerPull = 0, submittedDt = 0;
     int particleForm = 0, particleColour = 0, picturesTaken = 0;
     float particleFigure = -1.0f;       // a figure of the veil to hold (previews and tests), negative: it wanders
+    // The forms the view offers. The embers and the ferro liquid stay in the renderer and in the tests, but for
+    // now the view shows the veil alone: a state that names another form gets the veil, and with a single form
+    // there is no form key. Tests switch all three on to keep the key and the other forms covered.
+    std::array<bool, particle::numForms> offered { false, true, false };
+    // In full screen the keys fade out after the pointer has rested. JUCE repeats the last position of the
+    // pointer whenever something under it appears or goes, so a movement only counts if the position changed.
+    juce::Point<int> pointerAt { -100000, -100000 };
+    float keysAlpha = 1.0f;
     bool particlesOn = false, renderHidden = false;       // renderHidden: tests render without a window
 };

@@ -1,10 +1,10 @@
-# Filterlabor 1.1.2 · Studio gallery
+# Filterlabor 1.2.0 · Studio gallery
 
 Start with **Vowel Mist**. Open the Root layer to see the grains, then try **Live Freeze**. The orange line marks the position in the captured audio. The Stereo page shows how the left and right voices move before reverb.
 
 These 12 panels cover all 12 layer generators and all eight filter models. Open the links below each panel for full-size screenshots. The personal presets and recordings shown here are examples.
 
-[Listen to six presets](../audio/atlas-1.1.2.mp3) · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.1.2/Atlas.html) · [Manual](../manual.md) · [Release 1.1.2](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.1.2)
+[Listen to six presets](../audio/atlas-1.1.2.mp3) · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Atlas.html) · [Manual](../manual.md) · [Release 1.2.0](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.2.0)
 
 [01 Layers and stereo](#layers-and-stereo) · [02 Generator controls](#generator-controls) · [03 Live Freeze](#live-freeze) · [04 Filter matrix](#filter-matrix)
 

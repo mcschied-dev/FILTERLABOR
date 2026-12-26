@@ -19,8 +19,8 @@ struct Problem: LocalizedError {
 }
 
 struct Installation {
-    static let release = "Filterlabor-v1.1.2-macOS-arm64"
-    static let digest = "c050c789980694e034a82119b4c6a07b487c9316b0a13436053ddf742c446a05"
+    static let release = "Filterlabor-v1.2.0-macOS-arm64"
+    static let digest = "ba16de77d9cb775eae487691a0b1272e79766839004e4175691c517266454b3c"
     let home: URL
     let archive: URL
     let parts: [Part]
@@ -43,7 +43,7 @@ struct Installation {
         guard values.isDirectory == true, values.isSymbolicLink != true,
               let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
               info["CFBundleIdentifier"] as? String == part.id else {
-            throw Problem(tr("Unbekanntes Installationsziel – bitte prüfen. ", "Unexpected item at destination. Check ") + url.path)
+            throw Problem(tr("Unbekanntes Installationsziel. Bitte prüfen: ", "Unexpected item at destination. Check ") + url.path)
         }
     }
 
@@ -77,7 +77,7 @@ struct Installation {
         guard hash.map({ String(format: "%02x", $0) }).joined() == Self.digest else {
             throw Problem(tr("Die Prüfsumme stimmt nicht. Bitte lade die DMG erneut.", "Checksum mismatch. Please download the disk image again."))
         }
-        progress(0.21, tr("Entpacke Filterlabor 1.1.2 …", "Extracting Filterlabor 1.1.2 …"))
+        progress(0.21, tr("Entpacke Filterlabor 1.2.0 …", "Extracting Filterlabor 1.2.0 …"))
         try run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path])
         let source = work.appendingPathComponent(Self.release)
         let backup = support.appendingPathComponent("Backups/" + ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-") + "-" + UUID().uuidString.prefix(6))

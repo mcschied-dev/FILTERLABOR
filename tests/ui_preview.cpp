@@ -93,6 +93,91 @@ struct ThrowAwayFolder
     ~ThrowAwayFolder() { folder.deleteRecursively(); }
 };
 
+// The keys of the Ambient view in full screen: they stay for five seconds after the last use, fade, go together
+// with the pointer, and only real use brings them back. The handlers are called directly with constructed
+// events: what JUCE delivers by itself, a native full screen and the cursor of the system are not covered.
+static void fullScreenKeyChecks (AmbientView& ambient, const std::function<void (bool, const juce::String&)>& report)
+{
+    auto event = [] (juce::Component& on, float x, float y, bool dragged = false) {
+        const juce::Point<float> at (x, y);
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                 &on, &on, juce::Time::getCurrentTime(), at, juce::Time::getCurrentTime(), 1, dragged);
+    };
+    auto rest = [&] (double ms) { ambient.lastMove -= ms; ambient.timerCallback(); };
+    auto shown = [&] { return ambient.visibleControls && ambient.screen.isVisible() && ambient.keysAlpha == 1.0f && ambient.screen.getAlpha() == 1.0f; };
+    auto hidden = [&] { return ! ambient.visibleControls && ! ambient.screen.isVisible() && ! ambient.volume.isVisible(); };
+
+    ambient.mouseMove (event (ambient, 300.0f, 300.0f));
+    ambient.setFull (true);
+    rest (4000);
+    const bool stays = shown();
+    rest (1300);                        // 5.3 s: in the middle of the fade
+    const float halfway = ambient.keysAlpha;
+    const bool fading = ambient.visibleControls && halfway > 0.2f && halfway < 0.8f && ambient.screen.isVisible()
+                        && std::abs (ambient.screen.getAlpha() - halfway) < 0.01f && std::abs (ambient.volume.getAlpha() - halfway) < 0.01f;
+    ambient.mouseMove (event (ambient, 310.0f, 300.0f));      // a movement in the middle of the fade: back at once
+    const bool caught = ambient.visibleControls && ambient.screen.isVisible();
+    ambient.timerCallback();
+    const bool restored = shown();
+    rest (5700);
+    const bool gone = hidden() && ! ambient.colour.isVisible() && ambient.getMouseCursor() == juce::MouseCursor::NoCursor;
+    report (stays && fading && caught && restored && gone, "Vollbild: Tasten bleiben 5 s, blenden aus (Deckkraft in der Mitte " + juce::String (halfway, 2)
+            + "), eine Bewegung holt sie zurueck, danach sind sie samt Mauszeiger weg");
+
+    ambient.mouseMove (event (ambient, 310.0f, 300.0f));      // what JUCE sends when a key goes: the old position once more
+    for (int i = 0; i < 10; ++i) ambient.timerCallback();
+    const bool stayGone = hidden();
+    ambient.mouseMove (event (ambient, 312.0f, 301.0f));
+    const bool back = shown() && ambient.getMouseCursor() == juce::MouseCursor::NormalCursor;
+    report (stayGone && back, "Vollbild: die wiederholte alte Zeigerposition holt die Tasten nicht zurueck, eine echte Bewegung schon");
+
+    // Dragging is a movement too, and where it ends is where the pointer rests.
+    rest (5700);
+    const bool goneAgain = hidden();
+    ambient.mouseDrag (event (ambient, 340.0f, 320.0f, true));
+    const bool dragShows = shown();
+    ambient.mouseDrag (event (ambient, 400.0f, 350.0f, true));
+    ambient.mouseUp (event (ambient, 410.0f, 360.0f, true));  // the button comes up somewhere else than the last drag
+    rest (5700);
+    ambient.mouseMove (event (ambient, 410.0f, 360.0f));      // the repeated position after the drag
+    ambient.timerCallback();
+    const bool dragEndKnown = hidden();
+    ambient.mouseUp (event (ambient, 410.0f, 360.0f));        // a click on the picture
+    const bool clickShows = shown() && ! ambient.grid && ambient.full;
+    report (goneAgain && dragShows && dragEndKnown && clickShows, "Vollbild: Ziehen holt die Tasten zurueck, die Position beim Loslassen gilt als Ruheposition, ein Klick holt sie zurueck");
+
+    // Use that moves nothing on the screen: the wheel over the level slider, a movement and a click on a key.
+    ambient.lastMove -= 4900;
+    ambient.mouseWheelMove (event (ambient.volume, 20.0f, 8.0f), juce::MouseWheelDetails());
+    rest (4900);
+    const bool wheel = shown();
+    ambient.lastMove -= 4900;
+    ambient.mouseMove (event (ambient.screen, 11.0f, 9.0f));
+    rest (4900);
+    const bool overKey = shown();
+    ambient.lastMove -= 4900;
+    ambient.mouseUp (event (ambient.gallery, 12.0f, 9.0f));
+    rest (4900);
+    const bool onKey = shown() && ! ambient.grid;
+    rest (5700);
+    ambient.mouseWheelMove (event (ambient, 500.0f, 400.0f), juce::MouseWheelDetails());
+    const bool wheelShows = shown();
+    report (wheel && overKey && onKey && wheelShows, "Vollbild: Mausrad am Pegelregler, Bewegung und Klick auf einer Taste zaehlen als Bedienung, das Mausrad holt verborgene Tasten zurueck");
+
+    // A picture dragged over the view holds the keys, and leaving the full screen while they are gone brings
+    // keys and pointer back.
+    ambient.fileDragEnter ({}, 0, 0);
+    rest (60000);
+    const bool held = shown();
+    ambient.fileDragExit ({});
+    rest (60000);
+    const bool released = hidden() && ambient.getMouseCursor() == juce::MouseCursor::NoCursor;
+    ambient.setFull (false);
+    const bool windowed = shown() && ambient.getMouseCursor() == juce::MouseCursor::NormalCursor;
+    rest (60000);
+    report (held && released && windowed && shown(), "Vollbild: fileDragEnter haelt die Tasten, setFull (false) stellt Tasten und den Zeiger der Ansicht wieder her, im Fenster bleiben die Tasten");
+}
+
 int main (int argc, char** argv)
 {
     // Optional online test uses its own target, never the user’s sample folder.
@@ -351,6 +436,7 @@ int main (int argc, char** argv)
         proc.apvts.state.setProperty ("ambientForm", spec.size() > 2 ? spec[2].getIntValue() : 1, nullptr);
         e->ambientButton.onClick();
         auto& ambient = *e->ambient;
+        ambient.offered = { true, true, true };     // the listening run may ask for any form, also one the view does not offer
         // FL_PARTICLE_FIGURE=<0 .. 5>: holds one figure of the veil (0 sheet, 1 band, 2 ring, 3 shell, 4 calyx)
         if (const char* held = std::getenv ("FL_PARTICLE_FIGURE")) ambient.particleFigure = (float) std::atof (held);
         ambient.renderHidden = true;
@@ -1007,8 +1093,8 @@ int main (int argc, char** argv)
             std::sort (times.begin(), times.end());
             const double median = times.empty() ? 0.0 : times[times.size() / 2], worst = times.empty() ? 0.0 : times.back();
             check (ok && gotW == 2200 && gotH == 1656 && median < 12.0, "Angeforderte 2200 mal 1656 Bildpunkte werden als " + juce::String (gotW) + " mal " + juce::String (gotH)
-                   + " gerechnet (eins zu eins), bei reihum wechselnder Form Grafikkarte im Mittel " + juce::String (median, 2) + " ms, laengstes Bild "
-                   + juce::String (worst, 2) + " ms (Mittel unter 12)");
+                   + " gerechnet (eins zu eins), bei reihum wechselnder Form Grafikkarte im Median " + juce::String (median, 2) + " ms, laengstes Bild "
+                   + juce::String (worst, 2) + " ms (Median unter 12)");
             // A larger window is rendered smaller and scaled by the view.
             f.width = 3840;
             f.height = 2160;
@@ -1032,6 +1118,53 @@ int main (int argc, char** argv)
         e->ambientButton.onClick();
         auto& ambient = *e->ambient;
         ambient.renderHidden = true;
+        // 7z. As shipped the view offers the veil alone: no form key, the colour key in its place, and a state
+        //     that names the embers or the ferro liquid shows the veil and keeps what it says.
+        {
+            proc.apvts.state.setProperty ("ambientParticles", true, nullptr);
+            proc.apvts.state.setProperty ("ambientForm", 0, nullptr);
+            ambient.timerCallback();
+            const bool fromEmbers = ambient.particlesOn && ambient.particleForm == 1 && (int) proc.apvts.state.getProperty ("ambientForm") == 0;
+            proc.apvts.state.setProperty ("ambientForm", 2, nullptr);
+            ambient.timerCallback();
+            const bool fromFerro = ambient.particleForm == 1 && (int) proc.apvts.state.getProperty ("ambientForm") == 2;
+            e->setAmbient (false);
+            e->setAmbient (true);
+            const bool entered = ambient.particleForm == 1 && (int) proc.apvts.state.getProperty ("ambientForm") == 2;
+            const bool keys = ! ambient.form.isVisible() && ambient.colour.isVisible() && ambient.particles.isVisible()
+                              && ambient.colour.getRight() <= ambient.particles.getX() && ambient.particles.getX() - ambient.colour.getRight() <= 8
+                              && ambient.getComponentAt (ambient.colour.getBounds().getCentre()) == &ambient.colour;
+            check (fromEmbers && fromFerro && entered && keys, "Wie ausgeliefert: nur der Schleier, ein Zustand mit Glut oder Ferro zeigt den Schleier und behaelt seinen Eintrag, "
+                   "keine Formtaste, die Farbtaste sitzt neben Partikel (Abstand " + juce::String (ambient.particles.getX() - ambient.colour.getRight()) + ")");
+            // With one form the colour key has four steps: the colours of the veil stand under their own name.
+            proc.apvts.state.setProperty ("ambientColour", 0, nullptr);
+            ambient.timerCallback();
+            ambient.setColour (0);
+            juce::StringArray steps (ambient.colour.getButtonText());
+            for (int i = 0; i < 4; ++i) { ambient.colour.onClick(); steps.add (ambient.colour.getButtonText()); }
+            proc.apvts.state.setProperty ("ambientColour", 2, nullptr);     // a state that names the dusk colours outright
+            ambient.timerCallback();
+            const bool named = ambient.particleColour == 2 && ambient.colour.getButtonText() == juce::String::fromUTF8 ("Dämmerung");
+            ambient.colour.onClick();
+            const bool onward = ambient.particleColour == 1 && ambient.colour.getButtonText() == juce::String::fromUTF8 ("Röhre");
+            check (steps.joinIntoString (", ") == juce::String::fromUTF8 ("Dämmerung, Röhre, Polarlicht, Silber, Dämmerung") && named && onward,
+                   "Farbtaste mit einer Form: " + steps.joinIntoString (", ").replace (juce::String::fromUTF8 ("ö"), "oe").replace (juce::String::fromUTF8 ("ä"), "ae")
+                   + " (kein doppelter Schritt), auch ein Zustand, der die Daemmerung beim Namen nennt, geht zur Roehre weiter");
+            proc.apvts.state.removeProperty ("ambientColour", nullptr);
+            proc.apvts.state.removeProperty ("ambientForm", nullptr);
+            ambient.timerCallback();
+            // A preview may still hold the embers: the colour key then names their own colours.
+            ambient.setForm (0);            // what holdParticles does first
+            const bool emberName = ambient.colour.getButtonText() == juce::String::fromUTF8 ("Röhre");
+            ambient.setForm (1);
+            check (emberName && ambient.colour.getButtonText() == juce::String::fromUTF8 ("Dämmerung"), "Vorschau mit Glut: die Farbtaste nennt deren eigene Farben, mit dem Schleier wieder die Daemmerung");
+            fullScreenKeyChecks (ambient, [&] (bool ok, const juce::String& text) { check (ok, text); });
+            // From here on all three forms are offered, so that the form key and the other two stay covered.
+            ambient.offered = { true, true, true };
+            ambient.resized();
+            ambient.timerCallback();
+            ambient.setColour (ambient.particleColour);
+        }
         auto spin = [&] (auto ready, int limit = 600) {
             for (int i = 0; i < limit && ! ready(); ++i)
             {
@@ -1202,12 +1335,20 @@ int main (int argc, char** argv)
                 }
                 return right >= ambient.studio.getRight() + 4;
             };
+            ambient.offered = { false, true, false };
+            ambient.resized();
+            ambient.controls (true);
+            const bool asShipped = ! ambient.form.isVisible() && rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.colour });
+            const int shippedLeft = ambient.colour.getX();
+            ambient.offered = { true, true, true };
+            ambient.resized();
+            ambient.controls (true);
             const bool withParticles = rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.form, &ambient.colour });
             ambient.particles.onClick();
             const bool withPicture = rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.slideshow, &ambient.lock, &ambient.motion })
                                      || (! ambient.motion.isVisible() && rowFits ({ &ambient.screen, &ambient.gallery, &ambient.particles, &ambient.slideshow, &ambient.lock }));
-            check (narrow && withParticles && withPicture, "Fenster 825 breit: obere Tastenreihe ohne Ueberlappung, linke Kante bei "
-                   + juce::String (ambient.motion.getX()) + ", Studio endet bei " + juce::String (ambient.studio.getRight()));
+            check (narrow && asShipped && withParticles && withPicture, "Fenster 825 breit: obere Tastenreihe ohne Ueberlappung, wie ausgeliefert linke Kante bei "
+                   + juce::String (shippedLeft) + ", mit allen Tasten bei " + juce::String (ambient.motion.getX()) + ", Studio endet bei " + juce::String (ambient.studio.getRight()));
         }
 
         // 16. What the picture costs on the way into the window: copying it into an image.
@@ -2653,11 +2794,7 @@ int main (int argc, char** argv)
                 expect (e->ambientActive && wait ([&] { return ambient.shown == 26; })
                         && ! ambient.motion.isVisible() && ambient.folder().getChildFile (juce::File (path).getFileName()).existsAsFile(), "Eigenes Bild in isolierte Galerie kopiert");
             }
-            ambient.setFull (true);
-            ambient.lastMove -= 4000;
-            ambient.timerCallback();
-            expect (! ambient.visibleControls, "Vollbild blendet Bedienelemente aus");
-            ambient.setFull (false);
+            fullScreenKeyChecks (ambient, [&] (bool ok, const juce::String& text) { expect (ok, text.toRawUTF8()); });
             ambient.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
             expect (! e->ambientActive && e->canvas.isVisible(), "Escape zurueck ins Studio");
         }

@@ -32,12 +32,17 @@ constexpr int builtIn = count + (int) std::size (extraScenes);
 static_assert (builtIn == AmbientData::namedResourceListSize);
 static_assert (firstPreset + builtIn - 1 == dronePresets::ambientLast);
 constexpr double fadeMs = 8000, slideMs = 60000;
+// Full screen: the keys start to fade after this rest of the pointer and are gone after the fade.
+constexpr double hideAfterMs = 5000, hideFadeMs = 600;
 constexpr const char* formNames[particle::numForms] { "Glut", "Schleier", "Ferro" };
 // A project that says nothing opens the Ambient view with the particles. A project that chose the gallery
 // picture keeps it: the choice is written as soon as somebody switches.
 constexpr bool particlesByDefault = true;
 // the key reads "Farbe" while the colours follow the form
 constexpr const char* colourNames[particle::numColours] { "Farbe", "Röhre", "Dämmerung", "Polarlicht", "Silber" };
+// The choice of the colour key that paints the same picture as "Farbe" does for a form. While the view offers
+// a single form, "Farbe" and this choice are one and the same: the key then shows the name and steps past the double.
+constexpr int ownColours[particle::numForms] { 1, 2, 2 };
 double nowMs() { return Time::getMillisecondCounterHiRes(); }
 bool picture (const File& f) { return f.hasFileExtension ("jpg;jpeg;png"); }
 void drawCover (Graphics& g, Image im, Rectangle<int> area)
@@ -141,12 +146,20 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
     };
     particles.onClick = [this] { chooseParticles (! particlesOn); };
     form.onClick = [this] {
-        setForm ((particleForm + 1) % particle::numForms);
+        int next = particleForm;
+        for (int i = 1; i < particle::numForms && next == particleForm; ++i)
+            if (offered[(size_t) ((particleForm + i) % particle::numForms)]) next = (particleForm + i) % particle::numForms;
+        setForm (next);
         proc.apvts.state.setProperty ("ambientForm", particleForm, nullptr);
         proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
     };
     colour.onClick = [this] {
-        setColour ((particleColour + 1) % particle::numColours);
+        // With one form its own colours stand under their name and "follows the form" is the same step:
+        // both count as that one step, so that the key always goes Dusk, Tube, Aurora, Silver.
+        const int own = ownColours[particleForm];
+        int next = ((! severalForms() && particleColour == own ? 0 : particleColour) + 1) % particle::numColours;
+        if (! severalForms() && next == own) next = (next + 1) % particle::numColours;
+        setColour (next);
         proc.apvts.state.setProperty ("ambientColour", particleColour, nullptr);
         proc.updateHostDisplay (AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true));
     };
@@ -161,6 +174,8 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
             filesDropped (files, 0, 0);
         });
     };
+    // A pointer that moves over a key counts as a movement too: the keys report it here.
+    for (auto* child : getChildren()) child->addMouseListener (this, false);
 }
 
 AmbientView::~AmbientView()
@@ -186,7 +201,7 @@ void AmbientView::enter()
     }
     motion.setToggleState ((bool) proc.apvts.state.getProperty ("ambientMotion", true), dontSendNotification);
     lock.setToggleState ((bool) proc.apvts.state.getProperty ("ambientLock", false), dontSendNotification);
-    setForm ((int) proc.apvts.state.getProperty ("ambientForm", 0));
+    setForm (offeredForm ((int) proc.apvts.state.getProperty ("ambientForm", 0)));
     setColour ((int) proc.apvts.state.getProperty ("ambientColour", 0));
     setParticles ((bool) proc.apvts.state.getProperty ("ambientParticles", particlesByDefault));
     const auto id = proc.apvts.state.getProperty ("ambientImage").toString();
@@ -357,8 +372,20 @@ void AmbientView::timerCallback()
         play.setToggleState (running, dontSendNotification);
         play.setButtonText (running ? "Stopp" : "Start");
     }
-    if (full && visibleControls && ! grid && ! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown() && ! drag && t - lastMove > 3500 && ! Component::getCurrentlyModalComponent())
-        controls (false);
+    // In full screen the keys fade out once the pointer has rested, and only a pointer that moves brings them back.
+    const bool resting = full && visibleControls && ! grid && ! drag && ! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown()
+                         && ! Component::getCurrentlyModalComponent();
+    const double rested = t - lastMove - hideAfterMs;
+    if (resting && rested >= hideFadeMs) controls (false);
+    else fadeKeys (resting && rested > 0 ? 1.0f - (float) (rested / hideFadeMs) : 1.0f);
+}
+
+void AmbientView::fadeKeys (float alpha)
+{
+    if (approximatelyEqual (alpha, keysAlpha)) return;
+    keysAlpha = alpha;
+    for (auto* child : getChildren()) child->setAlpha (alpha);
+    repaint();
 }
 
 void AmbientView::followWeather()
@@ -421,10 +448,13 @@ void AmbientView::controls (bool visible)
 {
     visibleControls = visible;
     lastMove = nowMs();
+    fadeKeys (1.0f);
+    // With the keys the pointer goes too, so that nothing lies on the picture in full screen.
+    setMouseCursor (visible || ! full ? MouseCursor::NormalCursor : MouseCursor::NoCursor);
     for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &particles })
         b->setVisible (visible);
     // The particles take the place of the picture: the keys that only steer the picture step aside for the form.
-    form.setVisible (visible && particlesOn && ! grid);
+    form.setVisible (visible && particlesOn && ! grid && severalForms());
     colour.setVisible (visible && particlesOn && ! grid);
     lock.setVisible (visible && ! particlesOn);
     slideshow.setVisible (visible && ! particlesOn);
@@ -470,9 +500,11 @@ void AmbientView::resized()
     place (screen, 120);
     place (gallery, 104);
     place (particles, 104);
+    const int formRight = right;
     form.setBounds (right - roundToInt (104.0f * fit), pad, roundToInt (104.0f * fit), 38);
     place (slideshow, 104);
-    colour.setBounds (right - roundToInt (112.0f * fit), pad, roundToInt (112.0f * fit), 38);
+    // Without a choice of forms there is no form key, and the colour key moves up into its place.
+    colour.setBounds ((severalForms() ? right : formRight) - roundToInt (112.0f * fit), pad, roundToInt (112.0f * fit), 38);
     place (lock, 112);
     place (motion, 104);
     auto bottom = getLocalBounds().reduced (pad, pad).removeFromBottom (44);
@@ -542,17 +574,38 @@ float AmbientView::pictureScale() const
     return 1.0f;
 }
 
+int AmbientView::offeredForm (int index) const
+{
+    index = jlimit (0, particle::numForms - 1, index);
+    if (offered[(size_t) index]) return index;
+    for (int i = 0; i < particle::numForms; ++i)
+        if (offered[(size_t) i]) return i;
+    return index;
+}
+
+bool AmbientView::severalForms() const
+{
+    return std::count (offered.begin(), offered.end(), true) > 1;
+}
+
+// Sets any form, offered or not: the previews and the tests render all three through holdParticles.
 void AmbientView::setForm (int index)
 {
     particleForm = jlimit (0, particle::numForms - 1, index);
     form.setButtonText (ui::U (formNames[particleForm]));
     form.repaint();
+    nameColour();       // the own colours of the form can be others
 }
 
 void AmbientView::setColour (int index)
 {
     particleColour = jlimit (0, particle::numColours - 1, index);
-    colour.setButtonText (ui::U (colourNames[particleColour]));
+    nameColour();
+}
+
+void AmbientView::nameColour()
+{
+    colour.setButtonText (ui::U (colourNames[particleColour == 0 && ! severalForms() ? ownColours[particleForm] : particleColour]));
     colour.repaint();
 }
 
@@ -607,8 +660,8 @@ void AmbientView::followSound()
     // A project loaded while this view is open brings its own choice.
     const auto& state = proc.apvts.state;
     if ((bool) state.getProperty ("ambientParticles", particlesByDefault) != particlesOn) setParticles (! particlesOn);
-    if (jlimit (0, particle::numForms - 1, (int) state.getProperty ("ambientForm", 0)) != particleForm)
-        setForm ((int) state.getProperty ("ambientForm", 0));
+    if (const int wanted = offeredForm ((int) state.getProperty ("ambientForm", 0)); wanted != particleForm)
+        setForm (wanted);
     if (jlimit (0, particle::numColours - 1, (int) state.getProperty ("ambientColour", 0)) != particleColour)
         setColour ((int) state.getProperty ("ambientColour", 0));
 
@@ -737,8 +790,30 @@ void AmbientView::stir (const MouseEvent& e, float pull)
 
 void AmbientView::mouseDrag (const MouseEvent& e)
 {
+    // A drag is a movement too: it brings the keys back, and where it ends is where the pointer rests.
     lastMove = nowMs();
+    const bool moved = pointerMoved (e);
     if (e.eventComponent == this) stir (e, 1.0f);
+    if (moved && ! visibleControls) controls (true);
+}
+
+void AmbientView::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& wheel)
+{
+    // The wheel over the level slider moves nothing on the screen and holds no button: it counts as use all the same.
+    lastMove = nowMs();
+    if (! visibleControls) controls (true);
+    if (e.eventComponent == this) Component::mouseWheelMove (e, wheel);
+}
+
+// True when the pointer stands somewhere else on the screen than at the last event. JUCE sends the last
+// position again whenever something under the pointer appears or goes, the keys that have just faded out
+// included. Taken as a movement, that brought the keys back in the moment they went.
+bool AmbientView::pointerMoved (const MouseEvent& e)
+{
+    const auto at = e.getScreenPosition();
+    if (at == pointerAt) return false;
+    pointerAt = at;
+    return true;
 }
 
 void AmbientView::paint (Graphics& g)
@@ -783,6 +858,7 @@ void AmbientView::paint (Graphics& g)
         drawScene (g, all);
         if (visibleControls)
         {
+            if (keysAlpha < 1.0f) g.beginTransparencyLayer (keysAlpha);
             ColourGradient shade (Colour (0x85000608), 0, 0, Colour (0xf0091012), 0, (float) h, false);
             shade.addColour (0.22, Colours::transparentBlack);
             shade.addColour (0.61, Colours::transparentBlack);
@@ -800,11 +876,12 @@ void AmbientView::paint (Graphics& g)
                 g.setColour (Colours::white);
                 g.drawText (selected < builtIn ? ui::translate (scenes[selected].name) : scenes[selected].name, pad + 1, y + 20, w - pad * 2, 52, Justification::centredLeft, true);
             }
+            if (keysAlpha < 1.0f) g.endTransparencyLayer();
         }
     }
     if (visibleControls)
     {
-        g.setColour (Colours::white);
+        g.setColour (Colours::white.withAlpha (keysAlpha));
         g.setFont (ui::font (14, true));
         g.drawText (ui::translate ("Pegel"), volume.getX() - 64, volume.getY(), 58, 44, Justification::centredRight);
         g.setFont (ui::mono (13.5f));
@@ -823,6 +900,7 @@ void AmbientView::paint (Graphics& g)
 
 void AmbientView::mouseMove (const MouseEvent& e)
 {
+    if (! pointerMoved (e)) return;
     lastMove = nowMs();
     if (e.eventComponent == this) stir (e, 0.45f);
     if (! visibleControls) controls (true);
@@ -830,6 +908,9 @@ void AmbientView::mouseMove (const MouseEvent& e)
 
 void AmbientView::mouseUp (const MouseEvent& e)
 {
+    // A click or the end of a drag is use, on a key as well, and the pointer rests where the button came up.
+    lastMove = nowMs();
+    pointerMoved (e);
     if (e.eventComponent != this || ! e.mouseWasClicked()) return;
     if (! visibleControls) { controls (true); return; }
     if (grid)
