@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-project(Filterlabor VERSION 1.2.0 LANGUAGES C CXX)
+project(Filterlabor VERSION 1.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -109,6 +109,8 @@ add_executable(mutation_test EXCLUDE_FROM_ALL tests/mutation_test.cpp)
 add_executable(padplayer_test EXCLUDE_FROM_ALL tests/padplayer_test.cpp)
 add_executable(pad_test EXCLUDE_FROM_ALL tests/pad_test.cpp)
 add_executable(particle_audio_test EXCLUDE_FROM_ALL tests/particle_audio_test.cpp)
+# The conductor of the veil: when the net takes another figure, lets go, stands still. No JUCE, no graphics card.
+add_executable(veil_test EXCLUDE_FROM_ALL tests/veil_test.cpp)
 add_executable(ferro_test EXCLUDE_FROM_ALL tests/ferro_test.cpp)
 
 # Comparison with foreign models (tests/reference) and the precisely solved model equation:
@@ -200,6 +202,14 @@ set_source_files_properties(Source/ParticleField.mm PROPERTIES LANGUAGE CXX COMP
 add_executable(partikel_bild EXCLUDE_FROM_ALL tools/partikel_bild.mm Source/ParticleField.mm)
 set_source_files_properties(tools/partikel_bild.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
 target_link_libraries(partikel_bild PRIVATE "-framework Metal" "-framework Foundation" "-framework CoreGraphics" "-framework ImageIO")
+# The veil for a piece of sound, picture by picture as raw frames for ffmpeg, with what the graphics card needs:
+#   cmake --build build --target netz_film && ./build/netz_film klang.raw 1024 576 30 90 1 | ffmpeg -f rawvideo -pix_fmt bgra -s 1024x576 -r 30 -i - film.mp4
+add_executable(netz_film EXCLUDE_FROM_ALL tools/netz_film.mm Source/ParticleField.mm)
+set_source_files_properties(tools/netz_film.mm PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xobjective-c++;-fobjc-arc")
+target_link_libraries(netz_film PRIVATE "-framework Metal" "-framework Foundation" "-framework CoreGraphics")
+# What the veil decides for a piece of sound, as a table and without a graphics card:
+#   cmake --build build --target netz_verlauf && ./build/netz_verlauf klang.raw 600 30 1 5
+add_executable(netz_verlauf EXCLUDE_FROM_ALL tools/netz_verlauf.cpp)
 
 # All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
@@ -223,8 +233,8 @@ add_test(NAME weather_test COMMAND ui_preview)
 set_tests_properties(weather_test PROPERTIES ENVIRONMENT "FL_WEATHER_TEST=1")
 add_test(NAME particle_test COMMAND ui_preview)
 set_tests_properties(particle_test PROPERTIES ENVIRONMENT "FL_PARTICLE_TEST=1" SKIP_RETURN_CODE 77)
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
-foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
+add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test veil_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
+foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test veil_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
 # Keep wall-clock budgets independent of concurrent renders and sample loaders.

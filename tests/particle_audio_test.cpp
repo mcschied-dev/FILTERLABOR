@@ -321,7 +321,54 @@ int main()
         check (high - low > 0.4f, "a beating pair of tones moves the level over more than four tenths of the range");
     }
 
-    std::printf ("10. Cost\n");
+    std::printf ("10. The tail of a reverb (an estimate from the output, nothing is read from the reverb itself)\n");
+    {
+        // a low and a high tone (80 Hz and 5 kHz, well inside the lows and the highs) stand for eight seconds,
+        // then both die away at their own speed (dB a second)
+        auto dying = [] (double lowFall, double topFall) {
+            return Source ([=] (double t, float& l, float& r) {
+                const double after = std::max (0.0, t - 8.0);
+                const double low = 0.05 * std::pow (10.0, -lowFall * after / 20.0), top = 0.03 * std::pow (10.0, -topFall * after / 20.0);
+                l = r = (float) (low * std::sin (pi2 * 80.0 * t) + top * std::sin (pi2 * 5000.0 * t));
+            });
+        };
+        auto follow = [] (particle::Listener& listener, const Source& source, double from, double seconds, float& peak) {
+            std::vector<float> l (256), r (256);
+            double since = 0.0;
+            particle::Drive last = listener.now();
+            for (long long done = 0; done < (long long) (seconds * 48000.0); done += 256)
+            {
+                for (int i = 0; i < 256; ++i) source (from + (double) (done + i) / 48000.0, l[(size_t) i], r[(size_t) i]);
+                listener.push (l.data(), r.data(), 256);
+                since += 256.0 / 48000.0;
+                while (since >= 1.0 / 30.0) { since -= 1.0 / 30.0; last = listener.analyse (1.0 / 30.0); peak = std::max (peak, last.tail); }
+            }
+            return last;
+        };
+        auto tailOf = [&] (double lowFall, double topFall, float& standing, float& afterwards) {
+            particle::Listener listener;
+            listener.prepare (48000.0);
+            const Source source = dying (lowFall, topFall);
+            standing = 0.0f;
+            follow (listener, source, 0.0, 8.0, standing);
+            float peak = 0.0f, ignored = 0.0f;
+            follow (listener, source, 8.0, 2.5, peak);
+            afterwards = follow (listener, [] (double, float& l, float& r) { l = r = 0.0f; }, 10.5, 6.0, ignored).tail;
+            return peak;
+        };
+        float standing = 0.0f, afterReverb = 0.0f, standingToo = 0.0f, afterFader = 0.0f, none = 0.0f, afterNone = 0.0f;
+        const float reverb = tailOf (8.0, 20.0, standing, afterReverb);      // the highs go first, as in a room
+        const float fader = tailOf (8.0, 8.0, standingToo, afterFader);      // everything falls alike, as with a fader
+        const float held = tailOf (0.0, 0.0, none, afterNone);               // nothing falls
+        std::printf ("     standing sound %.3f, dying like a room %.3f, pulled down evenly %.3f, held %.3f, six seconds of silence later %.3f\n",
+                     standing, reverb, fader, held, afterReverb);
+        check (standing < 0.05f && held < 0.05f, "a sound that stands has no tail");
+        check (reverb > 0.4f, "a sound whose highs die first counts as a tail");
+        check (fader < 0.5f * reverb, "a level that only drops gives less than half of that");
+        check (afterReverb == 0.0f && afterFader == 0.0f, "in the silence after it the value is exactly zero again");
+    }
+
+    std::printf ("11. Cost\n");
     {
         particle::Listener listener;
         listener.prepare (48000.0);

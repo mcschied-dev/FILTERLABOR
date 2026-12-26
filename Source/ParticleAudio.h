@@ -32,6 +32,17 @@ struct Drive
     float width = 0.0f;        // side against mid, mono = 0, out of phase = 1
     float event = 0.0f;        // events in the Found Sounds, set by the caller
     float heat = 0.0f;         // saturation of the filter stages, set by the caller
+    // An estimate, not a measurement: how much the sound is dying away like a reverb tail. The level has been
+    // falling steadily for a moment, and the highs go faster than the lows. A level that only drops (a fader,
+    // a quieter passage) gives less than half of the value.
+    float tail = 0.0f;
+    // How far the listener has lifted or lowered the sound to compare it with its own level: -12 dB is 0,
+    // no change a third, +24 dB is 1. Whoever wants to know how the sound itself has changed takes it back.
+    float gain = 1.0f / 3.0f;
+    // The spectrum in six parts of four bands each, as it stands: lifted like the bands, but without their
+    // swell against the last seconds and without their slow fall. The bands are made for the eye, and after
+    // one loud note they stand low for some seconds. Whoever asks whether the sound has changed reads these.
+    std::array<float, 6> parts {};
     std::array<float, numBands> bands {};
 };
 
@@ -78,6 +89,8 @@ public:
         for (auto& part : parts) part = {};
         reference = floorDb;
         referenceSet = false;
+        fallKnown = false;
+        fallAll = fallLow = fallTop = 0.0f;
     }
 
     /** The newest output samples, any block size. Not finite values count as silence. */
@@ -157,13 +170,16 @@ public:
             reference += (totalDb - reference) * (float) (1.0 - std::exp (-dt / tau));
         }
         const float lift = referenceSet ? std::clamp (targetDb - reference, -12.0f, 24.0f) : 0.0f;
+        drive.gain = (lift + 12.0f) / 36.0f;
 
         const float up = coefficient (dt, 0.03), down = coefficient (dt, 0.25);
         float grown = 0.0f, drift = 0.0f, weight = 0.0f, moment = 0.0f;
+        drive.parts.fill (0.0f);
         for (int b = 0; b < numBands; ++b)
         {
             const size_t i = (size_t) b;
             const float value = silent[i] ? 0.0f : unit ((db[i] + lift + 66.0f) / 54.0f);
+            drive.parts[i / 4] += 0.25f * value;
             grown += std::max (0.0f, value - fast[i]);
             fast[i] += (value - fast[i]) * coefficient (dt, 0.12);
             slow[i] += (value - slow[i]) * coefficient (dt, 3.0);
@@ -190,6 +206,31 @@ public:
         const double both = midPower + sidePower;
         const float wide = both > 1.0e-9 * (double) size && std::isfinite (both) ? unit ((float) (sidePower / both)) : 0.0f;
         drive.width += (wide - drive.width) * coefficient (dt, 0.3);
+
+        // The tail: how fast the whole and its two ends fall, in dB a second, each read off a level that is
+        // smoothed first. Nothing of this can be heard in a picture without time or below the floor.
+        const float allDb = toDb (total), lowDb = toDb (low + middle * 0.25), topDb = toDb (top + middle * 0.25);
+        if (dt > 0.0 && allDb > floorDb + 14.0f)
+        {
+            if (! fallKnown) { heldAll = allDb; heldLow = lowDb; heldTop = topDb; fallAll = fallLow = fallTop = 0.0f; fallKnown = true; }
+            const float quick = coefficient (dt, 0.15), calm = coefficient (dt, 0.45);
+            const float beforeAll = heldAll, beforeLow = heldLow, beforeTop = heldTop;
+            heldAll += (allDb - heldAll) * quick;
+            heldLow += (lowDb - heldLow) * quick;
+            heldTop += (topDb - heldTop) * quick;
+            fallAll += ((beforeAll - heldAll) / (float) dt - fallAll) * calm;
+            fallLow += ((beforeLow - heldLow) / (float) dt - fallLow) * calm;
+            fallTop += ((beforeTop - heldTop) / (float) dt - fallTop) * calm;
+            // from 2 dB a second it counts, 12 dB a second is all of it, and the highs have to lead by some dB a second
+            const float dying = unit ((fallAll - 2.0f) / 10.0f) * (0.4f + 0.6f * unit ((fallTop - fallLow) / 6.0f));
+            drive.tail += (dying - drive.tail) * coefficient (dt, dying > drive.tail ? 0.3 : 1.0);
+        }
+        else if (dt > 0.0)
+        {
+            fallKnown = false;
+            drive.tail *= (float) std::exp (-dt / 0.5);
+            if (drive.tail < 1.0e-4f) drive.tail = 0.0f;
+        }
         return drive;
     }
 
@@ -247,6 +288,8 @@ private:
     std::array<Part, 4> parts {};
     float reference = floorDb;
     bool referenceSet = false;
+    bool fallKnown = false;
+    float heldAll = floorDb, heldLow = floorDb, heldTop = floorDb, fallAll = 0.0f, fallLow = 0.0f, fallTop = 0.0f;
     Drive drive;
 };
 }

@@ -72,6 +72,7 @@ bool LayerMaterials::freeze (size_t layer, double reference, int seconds)
         if (peak < 1.0f / 32767 || now < stop || now + 1024 > start + capacity || clearRequested) return false;
     }
     job.audio = juce::Base64::toBase64 (audio.getData(), audio.getDataSize());
+    job.live = true;
     submit (layer, std::move (job), true);
     return true;
 }
@@ -367,6 +368,12 @@ void LayerMaterials::run()
                                job.path.isNotEmpty() ? State::file : State::internal;
             s.display = { state, job.path.fromLastOccurrenceOf ("/", false, false), material->samples.size() / material->rate, std::move (preview) };
             delete s.pending.exchange (material.release());
+            // A live capture that has really become the material of this slot: said once, for the picture.
+            if (job.live && state == State::frozen)
+            {
+                const uint64_t count = (captureStamp.load (std::memory_order_relaxed) >> stampTimeBits) + 1;
+                captureStamp.store ((count << stampTimeBits) | stampNow(), std::memory_order_release);
+            }
         }
         wait (50);
     }

@@ -93,6 +93,13 @@ public:
     PadSource padSource { padPlayer, apvts };
     LayerMaterials materials;
     bool freezeLayer (size_t layer, int seconds = 10, bool spectral = false);
+    /** The parameters the two pads of the filter can move, in the order of their menus. */
+    inline static constexpr const char* filterPadIds[] {
+        "cutoff", "resonance", "drive", "saturation", "droneFilterMove", "droneWidth", "droneMove", "droneTempo"
+    };
+    /** Message thread: where the first pad of the filter stands, 0 .. 1 on both axes, read from the two
+        parameters its axes are assigned to. False if they cannot be found. */
+    bool filterPadPosition (float& x, float& y) const;
     /** Message thread: the file of the surface (an empty File removes it), kept in the state as "morphSource". */
     void setPadSource (const juce::File&);
 

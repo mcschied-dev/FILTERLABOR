@@ -691,12 +691,15 @@ int main (int argc, char** argv)
         }
         constexpr int w = 640, h = 360;
         struct Shot { std::vector<uint8_t> pixels; double mean = 0, lit = 0, white = 0, gpuMs = 0; bool ok = false; };
-        auto shoot = [&] (particle::Form form, const particle::Drive& drive, int count = 320000, float rate = 30.0f, int colour = 0, float figure = -1.0f) {
+        auto shoot = [&] (particle::Form form, const particle::Drive& drive, int count = 320000, float rate = 30.0f, int colour = 0, float figure = -1.0f,
+                          float opening = -1.0f, float strands = -1.0f) {
             particle::Field field (count, 1u, true);
             particle::Frame f;
             f.form = form;
             f.colour = colour;
             f.figure = figure;
+            f.opening = opening;
+            f.strands = strands;
             f.drive = drive;
             f.dt = 1.0f / rate;
             f.seconds = 20.0;
@@ -928,19 +931,159 @@ int main (int argc, char** argv)
                    + juce::String (brightest, 3) + " (0,02 bis 0,35), weiss hoechstens " + juce::String (burnt, 2) + " % (unter 1), Grafikkarte laengstens "
                    + juce::String (slowest, 2) + " ms je Bild bei 640 mal 360");
         }
-        // 3f. A whole round of the veil in motion, picture by picture at 30 a second: with a calm sound, with
-        // everything at its highest, and with a strong onset every two seconds on top of that. The loud rounds
-        // may move more, but they must not turn hectic, burn out, lose their light from one picture to the next
-        // (which is what grains that are set on their place unseen would show as) or take the graphics card
-        // long. Without onsets nothing of the figure may be cut off at the rim of the picture. With them the
-        // sheet lets go of dust that leaves the picture, which is meant: there the rim is only counted.
-        // FL_PARTICLE_ROUND=<file.png> writes the two pictures of the loud round that differ most, side by side,
-        // or, if a picture of that round was lit at its rim, the first of those in place of the second.
+        // 3e2. An opening between two folds and threads that span out, held for a look: same seed, same sound,
+        // same moment as the plain figure. The opening takes the light from a part of the net and gives it to
+        // the folds beside it (it is moved, not put out) and leaves the size and the light of the net as they are. The threads leave the outline on one side only and end
+        // inside the picture. Neither costs the graphics card anything worth naming.
         {
-            struct Round { bool ok = true; int cut = 0; double moved = 0, mostMoved = 0, light = 0, dimmest = 1.0, drop = 0, burnt = 0, cell = 0, gpu = 0;
-                           std::vector<uint8_t> worstBefore, worst, atRim; };
-            auto round = [&] (bool loudest, bool onsets) {
-                Round r;
+            struct Box { int left = 1 << 20, right = -1, top = 1 << 20, bottom = -1; };
+            auto boxOf = [&] (const Shot& shot, int least) {
+                Box box;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                        if (std::max ({ (int) shot.pixels[i], (int) shot.pixels[i + 1], (int) shot.pixels[i + 2] }) > least)
+                        { box.left = std::min (box.left, x); box.right = std::max (box.right, x); box.top = std::min (box.top, y); box.bottom = std::max (box.bottom, y); }
+                    }
+                return box;
+            };
+            // picture points that have become clearly darker (first, by more than 24 of 255) and clearly lighter (second)
+            auto moved = [&] (const Shot& before, const Shot& after) {
+                std::pair<int, int> count { 0, 0 };
+                for (size_t i = 0; i + 3 < before.pixels.size(); i += 4)
+                {
+                    const int was = std::max ({ (int) before.pixels[i], (int) before.pixels[i + 1], (int) before.pixels[i + 2] });
+                    const int is = std::max ({ (int) after.pixels[i], (int) after.pixels[i + 1], (int) after.pixels[i + 2] });
+                    if (is < was - 24) ++count.first;
+                    if (is > was + 24) ++count.second;
+                }
+                return count;
+            };
+            auto rimOf = [&] (const Shot& shot) {
+                int count = 0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                        if (std::max ({ (int) shot.pixels[i], (int) shot.pixels[i + 1], (int) shot.pixels[i + 2] }) > 44
+                            && (x < w / 50 || x >= w - w / 50 || y < h / 50 || y >= h - h / 50)) ++count;
+                    }
+                return count;
+            };
+            bool ok = true;
+            juce::String told;
+            double slowestPlain = 0.0, slowest = 0.0;
+            for (const int figure : { 3, 4 })
+            {
+                const Shot plain = shoot (forms[1], loud, 320000, 30.0f, 0, (float) figure);
+                const Shot open = shoot (forms[1], loud, 320000, 30.0f, 0, (float) figure, 1.0f, -1.0f);
+                const Shot spanned = shoot (forms[1], loud, 320000, 30.0f, 0, (float) figure, -1.0f, 1.0f);
+                if (! (plain.ok && open.ok && spanned.ok)) { ok = false; break; }
+                slowestPlain = std::max (slowestPlain, plain.gpuMs);
+                slowest = std::max ({ slowest, open.gpuMs, spanned.gpuMs });
+                const Box was = boxOf (plain, 60), is = boxOf (open, 60);
+                const int grown = std::max ({ std::abs (is.left - was.left), std::abs (is.right - was.right), std::abs (is.top - was.top), std::abs (is.bottom - was.bottom) });
+                const auto light = moved (plain, open);
+                const int rimWas = rimOf (plain);
+                // threads: lit pixels outside the outline of the plain figure, by side. The outline is taken with
+                // the same threshold as the pixels that are counted: a faint glow at the rim of the plain figure
+                // is no thread.
+                const Box faint = boxOf (plain, 44);
+                const Box out = boxOf (spanned, 44);
+                int beyond[4] {};
+                const int atRim = rimOf (spanned);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const size_t i = ((size_t) y * w + (size_t) x) * 4;
+                        if (std::max ({ (int) spanned.pixels[i], (int) spanned.pixels[i + 1], (int) spanned.pixels[i + 2] }) <= 44) continue;
+                        if (x < faint.left - 4) ++beyond[0];
+                        if (x > faint.right + 4) ++beyond[1];
+                        if (y < faint.top - 4) ++beyond[2];
+                        if (y > faint.bottom + 4) ++beyond[3];
+                    }
+                const int across = std::max (beyond[0], beyond[1]), other = std::min (beyond[0], beyond[1]);
+                told += juce::String (figure == 3 ? "Schale" : "Kelch") + ": Oeffnung aendert das Bild um " + juce::String (apart (plain, open), 2) + ", Helligkeit "
+                      + juce::String (plain.mean, 3) + " auf " + juce::String (open.mean, 3) + ", Umriss verschoben um hoechstens " + juce::String (grown)
+                      + " Bildpunkte, " + juce::String (light.first) + " Bildpunkte werden deutlich dunkler und " + juce::String (light.second) + " deutlich heller. Faeden: "
+                      + juce::String (beyond[0]) + " helle Bildpunkte links vom Umriss, " + juce::String (beyond[1]) + " rechts, " + juce::String (beyond[2])
+                      + " darueber, " + juce::String (beyond[3]) + " darunter, am Bildrand " + juce::String (atRim) + " (ohne Faeden " + juce::String (rimWas) + "), Umriss mit Faeden " + juce::String (out.left) + " bis "
+                      + juce::String (out.right) + " (ohne " + juce::String (faint.left) + " bis " + juce::String (faint.right) + "). ";
+                ok = ok && apart (plain, open) > 0.15 && std::abs (open.mean - plain.mean) < 0.10 * plain.mean && open.white < 0.5 && grown <= w / 16
+                        && light.first >= 150 && light.second * 2 >= light.first && across >= 40 && other * 8 <= across && atRim <= rimWas + 2 && spanned.white < 0.5;
+            }
+            check (ok, "Oeffnung und gespannte Faeden, festgehalten (640 mal 360, gleicher Klang und Augenblick wie die Gestalt allein). " + told
+                   + "Verlangt: die Oeffnung aendert das Bild (ueber 0,15), laesst die Helligkeit innerhalb von 10 % und den Umriss innerhalb eines Sechzehntels der Breite,"
+                     " macht mindestens 150 Bildpunkte deutlich dunkler (um mehr als 24 von 255) und mindestens halb so viele deutlich heller (verschoben, nicht geloescht); die Faeden zeigen mindestens 40 helle"
+                     " Bildpunkte ausserhalb des Umrisses auf einer Seite, auf der anderen hoechstens ein Achtel davon, und am Bildrand nicht mehr als ohne sie (2 Bildpunkte Spiel). Nur gemessen, nicht verlangt: Grafikkarte laengstens " + juce::String (slowest, 2) + " ms je Bild (ohne beides "
+                   + juce::String (slowestPlain, 2) + " ms)");
+        }
+        // 3f. The ways between the figures in motion. The net no longer goes round by itself: the sound decides
+        // when it takes another figure and which. So every way that is allowed is walked here on purpose,
+        // picture by picture at 30 a second and as long as a change takes: forward with everything at its
+        // highest, back with a calm sound. A way may move more when it is loud, but it must not turn hectic,
+        // burn out, lose its light from one picture to the next (which is what grains that are set on their place
+        // unseen would show as), reach the rim of the picture or take the graphics card long. The limits are the
+        // ones the round of the earlier state had to keep.
+        // FL_PARTICLE_ROUND=<file.png> writes the two pictures of the loud ways that differ most, side by side,
+        // or, if a picture was lit at its rim, the first of those in place of the second.
+        struct Look { double light = 0, moved = 0, white = 0, cell = 0; bool rim = false; };
+        auto look = [&] (const std::vector<uint8_t>& now, const std::vector<uint8_t>& before) {
+            Look l;
+            double light = 0, moved = 0;
+            int white = 0;
+            std::array<double, 32 * 18> cells {};                 // how near to white the closest field of 20 by 20 pixels is
+            std::array<double, 2 * 32 + 2 * 18> rim {};         // the outermost two rows and columns in stretches of 20 pixels:
+                                                                // a grain of dust lights one pixel there, a fold that is cut off a stretch
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const size_t at = ((size_t) y * w + (size_t) x) * 4;
+                    const int top = std::max ({ now[at], now[at + 1], now[at + 2] });
+                    light += top;
+                    if (y < 2) rim[(size_t) (x / 20)] += top;
+                    if (y >= h - 2) rim[(size_t) (32 + x / 20)] += top;
+                    if (x < 2) rim[(size_t) (64 + y / 20)] += top;
+                    if (x >= w - 2) rim[(size_t) (82 + y / 20)] += top;
+                    cells[(size_t) (y / 20) * 32 + (size_t) (x / 20)] += (now[at] + now[at + 1] + now[at + 2]) / 3.0;
+                    if (now[at] > 245 && now[at + 1] > 245 && now[at + 2] > 245) ++white;
+                    if (! before.empty())
+                        moved += std::abs (now[at] - before[at]) + std::abs (now[at + 1] - before[at + 1]) + std::abs (now[at + 2] - before[at + 2]);
+                }
+            l.light = light / (255.0 * w * h);
+            l.moved = 100.0 * moved / (3.0 * 255.0 * w * h) / std::max (l.light, 1.0e-6);
+            l.white = 100.0 * white / (double) (w * h);
+            l.cell = *std::max_element (cells.begin(), cells.end()) / (255.0 * 400.0);
+            l.rim = *std::max_element (rim.begin(), rim.end()) / 40.0 > 96.0;
+            return l;
+        };
+        auto percentile = [] (std::vector<double> values, double share) {
+            if (values.empty()) return 0.0;
+            std::sort (values.begin(), values.end());
+            return values[std::min (values.size() - 1, (size_t) (share * (double) values.size()))];
+        };
+        auto savePair = [&] (const char* file, const std::vector<uint8_t>& left, const std::vector<uint8_t>& right) {
+            juce::Image pair (juce::Image::ARGB, 2 * w, h, true);
+            {
+                juce::Image::BitmapData to (pair, juce::Image::BitmapData::writeOnly);
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < 2 * w; ++x)
+                    {
+                        const auto& from = x < w ? left : right;
+                        const size_t at = ((size_t) y * w + (size_t) (x % w)) * 4;
+                        to.setPixelColour (x, y, juce::Colour (from[at + 2], from[at + 1], from[at]));
+                    }
+            }
+            juce::File out (file);
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            juce::PNGImageFormat().writeImageToStream (pair, stream);
+        };
+        {
+            struct Ways { bool ok = true; int ways = 0, pictures = 0, cut = 0; double moved = 0, mostMoved = 0, light = 0, dimmest = 1.0, drop = 0, burnt = 0, cell = 0, gpu = 0;
+                          int worstFrom = 0, worstTo = 0; std::vector<uint8_t> worstBefore, worst, atRim; std::vector<double> times; };
+            auto walk = [&] (Ways& all, int from, int to, bool loudest) {
                 particle::Field field (320000, 1u, true);
                 particle::Frame f;
                 f.form = forms[1];
@@ -953,91 +1096,177 @@ int main (int argc, char** argv)
                     f.drive.mid = f.drive.high = f.drive.motion = f.drive.bass = 1.0f;
                     for (auto& band : f.drive.bands) band = 1.0f;
                 }
-                const int warm = 150, frames = 1650;          // 55 s: a whole round at the highest speed, half of one at rest
+                f.pairFrom = from;
+                f.pairTo = to;
+                const int warm = 150, frames = 390;          // 13 s, the middle of how long a change takes
                 std::vector<uint8_t> before, now;
-                double lightBefore = 0, sumLight = 0, sumMoved = 0;
-                int gotW = 0, gotH = 0, counted = 0;
-                for (int i = 0; i < warm + frames && r.ok; ++i)
+                double lightBefore = 0;
+                int gotW = 0, gotH = 0;
+                for (int i = 0; i < warm + frames + 60 && all.ok; ++i)
                 {
                     f.seconds = 20.0 + (double) i / 30.0;
-                    if (onsets) f.drive.flux = f.drive.event = (i % 60) < 9 ? 1.0f : 0.0f;
-                    r.ok = field.renderNow (f, 0) && field.take (now, gotW, gotH) && gotW == w && gotH == h && now.size() == (size_t) w * h * 4;
-                    if (! r.ok || i < warm - 1) continue;
-                    double light = 0, moved = 0;
-                    int white = 0;
-                    std::array<double, 32 * 18> cells {};                 // how near to white the closest field of 20 by 20 pixels is
-                    std::array<double, 2 * 32 + 2 * 18> rim {};         // the outermost two rows and columns in stretches of 20 pixels:
-                                                                        // a grain of dust lights one pixel there, a fold that is cut off a stretch
-                    for (int y = 0; y < h; ++y)
-                        for (int x = 0; x < w; ++x)
-                        {
-                            const size_t at = ((size_t) y * w + (size_t) x) * 4;
-                            const int top = std::max ({ now[at], now[at + 1], now[at + 2] });
-                            light += top;
-                            if (y < 2) rim[(size_t) (x / 20)] += top;
-                            if (y >= h - 2) rim[(size_t) (32 + x / 20)] += top;
-                            if (x < 2) rim[(size_t) (64 + y / 20)] += top;
-                            if (x >= w - 2) rim[(size_t) (82 + y / 20)] += top;
-                            cells[(size_t) (y / 20) * 32 + (size_t) (x / 20)] += (now[at] + now[at + 1] + now[at + 2]) / 3.0;
-                            if (now[at] > 245 && now[at + 1] > 245 && now[at + 2] > 245) ++white;
-                            if (! before.empty())
-                                moved += std::abs (now[at] - before[at]) + std::abs (now[at + 1] - before[at + 1]) + std::abs (now[at + 2] - before[at + 2]);
-                        }
-                    light /= 255.0 * w * h;
+                    f.pairMix = veil::gentle ((float) (i - warm) / (float) frames);
+                    all.ok = field.renderNow (f, 0) && field.take (now, gotW, gotH) && gotW == w && gotH == h && now.size() == (size_t) w * h * 4;
+                    if (! all.ok || i < warm - 1) continue;
+                    const Look l = look (now, before);
                     if (i >= warm)
                     {
-                        const double share = 100.0 * moved / (3.0 * 255.0 * w * h) / std::max (light, 1.0e-6);
-                        sumMoved += share;
-                        sumLight += light;
-                        ++counted;
-                        if (share > r.mostMoved) { r.mostMoved = share; r.worstBefore = before; r.worst = now; }
-                        r.dimmest = std::min (r.dimmest, light);
-                        r.drop = std::max (r.drop, 100.0 * (lightBefore - light) / std::max (lightBefore, 1.0e-6));
-                        r.burnt = std::max (r.burnt, 100.0 * white / (double) (w * h));
-                        r.cell = std::max (r.cell, *std::max_element (cells.begin(), cells.end()) / (255.0 * 400.0));
-                        r.gpu = std::max (r.gpu, field.lastGpuMs());
-                        if (*std::max_element (rim.begin(), rim.end()) / 40.0 > 96.0) { if (r.cut == 0) r.atRim = now; ++r.cut; }
+                        all.moved += l.moved;
+                        all.light += l.light;
+                        ++all.pictures;
+                        if (l.moved > all.mostMoved) { all.mostMoved = l.moved; all.worstBefore = before; all.worst = now; all.worstFrom = from; all.worstTo = to; }
+                        all.dimmest = std::min (all.dimmest, l.light);
+                        all.drop = std::max (all.drop, 100.0 * (lightBefore - l.light) / std::max (lightBefore, 1.0e-6));
+                        all.burnt = std::max (all.burnt, l.white);
+                        all.cell = std::max (all.cell, l.cell);
+                        all.gpu = std::max (all.gpu, field.lastGpuMs());
+                        all.times.push_back (field.lastGpuMs());
+                        if (l.rim) { if (all.cut == 0) all.atRim = now; ++all.cut; }
                     }
-                    lightBefore = light;
+                    lightBefore = l.light;
                     before.swap (now);
                 }
-                r.moved = sumMoved / std::max (1, counted);
-                r.light = sumLight / std::max (1, counted);
-                return r;
+                ++all.ways;
             };
-            const auto calm = round (false, false), steady = round (true, false), wild = round (true, true);
-            if (const char* file = std::getenv ("FL_PARTICLE_ROUND"); file != nullptr && wild.ok && ! wild.worst.empty())
-            {
-                juce::Image pair (juce::Image::ARGB, 2 * w, h, true);
+            Ways loudWays, calmWays;
+            int forbidden = 0;
+            for (int a = 0; a < veil::numFigures; ++a)
+                for (int b = a + 1; b < veil::numFigures; ++b)
                 {
-                    juce::Image::BitmapData to (pair, juce::Image::BitmapData::writeOnly);
-                    for (int y = 0; y < h; ++y)
-                        for (int x = 0; x < 2 * w; ++x)
-                        {
-                            const auto& from = x < w ? wild.worstBefore : wild.atRim.empty() ? wild.worst : wild.atRim;
-                            const size_t at = ((size_t) y * w + (size_t) (x % w)) * 4;
-                            to.setPixelColour (x, y, juce::Colour (from[at + 2], from[at + 1], from[at]));
-                        }
+                    if (! veil::allowed[a][b]) { ++forbidden; continue; }
+                    walk (loudWays, a, b, true);
+                    walk (calmWays, b, a, false);
                 }
-                juce::File out (file);
-                out.deleteFile();
-                juce::FileOutputStream stream (out);
-                juce::PNGImageFormat().writeImageToStream (pair, stream);
+            loudWays.moved /= std::max (1, loudWays.pictures); loudWays.light /= std::max (1, loudWays.pictures);
+            calmWays.moved /= std::max (1, calmWays.pictures); calmWays.light /= std::max (1, calmWays.pictures);
+            // The time of the graphics card is judged on its 99th percentile, the longest picture is only named:
+            // among several thousand pictures one may wait for something else on the machine.
+            const double calmGpu = percentile (calmWays.times, 0.99), loudGpu = percentile (loudWays.times, 0.99);
+            if (const char* file = std::getenv ("FL_PARTICLE_ROUND"); file != nullptr && loudWays.ok && ! loudWays.worst.empty())
+                savePair (file, loudWays.worstBefore, loudWays.atRim.empty() ? loudWays.worst : loudWays.atRim);
+            check (loudWays.ok && calmWays.ok && loudWays.ways == 9 && calmWays.ways == 9 && forbidden == 1
+                   && loudWays.moved < 3.0 * std::max (calmWays.moved, 1.0) && loudWays.mostMoved < 25.0 && calmWays.mostMoved < 25.0
+                   && loudWays.drop < 6.0 && calmWays.drop < 6.0 && loudWays.burnt < 1.0 && calmWays.burnt < 1.0 && loudWays.cut == 0 && calmWays.cut == 0
+                   && loudWays.dimmest > 0.02 && calmWays.dimmest > 0.02 && loudGpu < 12.0 && calmGpu < 12.0,
+                   "Die neun erlaubten Wege zwischen den Gestalten des Schleiers Bild fuer Bild (je 13 s, 30 Bilder je Sekunde), hin mit allem am Anschlag, zurueck mit ruhigem Klang: Wechsel von Bild zu Bild "
+                   + juce::String (calmWays.moved, 2) + " (ruhig) und " + juce::String (loudWays.moved, 2) + " % des Lichts (laut hoechstens das Dreifache), groesster einzelner Wechsel "
+                   + juce::String (calmWays.mostMoved, 1) + " und " + juce::String (loudWays.mostMoved, 1) + " % (unter 25, laut auf dem Weg von " + veil::figureName (loudWays.worstFrom) + " nach "
+                   + veil::figureName (loudWays.worstTo) + "), groesster Verlust an Licht von einem Bild zum naechsten " + juce::String (calmWays.drop, 2) + " und " + juce::String (loudWays.drop, 2)
+                   + " % (unter 6), Licht im Mittel " + juce::String (calmWays.light, 3) + " und " + juce::String (loudWays.light, 3) + ", dunkelstes Bild "
+                   + juce::String (std::min (calmWays.dimmest, loudWays.dimmest), 3) + " (ueber 0,02), weiss hoechstens " + juce::String (std::max (calmWays.burnt, loudWays.burnt), 2)
+                   + " % (unter 1), hellstes Feld von 20 mal 20 Bildpunkten " + juce::String (calmWays.cell, 2) + " und " + juce::String (loudWays.cell, 2)
+                   + " (ohne Grenze, 1 waere weiss), Bilder mit einem hellen Stueck von 20 Bildpunkten am Bildrand " + juce::String (calmWays.cut) + " und " + juce::String (loudWays.cut)
+                   + " (keines), Grafikkarte 99 % der Bilder unter " + juce::String (calmGpu, 2) + " und " + juce::String (loudGpu, 2) + " ms (unter 12), laengstes Bild "
+                   + juce::String (calmWays.gpu, 2) + " und " + juce::String (loudWays.gpu, 2) + " ms");
+        }
+        // 3g. The net left to itself for four minutes and twenty seconds, picture by picture, with a sound that
+        // does what a piece does: it stands, takes another colour and keeps it, falls silent, comes back, and
+        // at last changes very much. Nothing is held here: the net chooses its figures, lets thread groups go,
+        // dissolves once to a cloud and gathers, and the camera goes close when the sound is calm. What is counted
+        // as a fault is a figure that reaches the rim of the picture while the camera stands wide and the net
+        // holds together. A close-up fills the picture on purpose, and a cloud lets grains leave it: those
+        // pictures are counted apart and only have to stay free of burnt areas and steps.
+        // FL_PARTICLE_FREE=<file.png> writes the two pictures that differ most, or the first one that was lit at
+        // its rim in the wide shot.
+        {
+            auto colour = [] (float level, float centre, float spread, float width, double t) {
+                particle::Drive d;
+                if (level <= 0.0f) return d;
+                const float swell = 1.0f + 0.04f * (float) std::sin (t * 0.9) + 0.03f * (float) std::sin (t * 0.37 + 1.0);
+                for (int i = 0; i < particle::numBands; ++i)
+                {
+                    const float x = ((float) i - centre) / spread;
+                    d.bands[(size_t) i] = std::min (1.0f, level * swell * std::exp (-x * x));
+                }
+                auto mean = [&] (int from, int to) { float sum = 0.0f; for (int i = from; i < to; ++i) sum += d.bands[(size_t) i]; return sum / (float) (to - from); };
+                d.bass = mean (0, 6);
+                d.mid = mean (6, 16);
+                d.high = mean (16, 24);
+                d.level = std::min (1.0f, level * swell);
+                d.flux = 0.10f + 0.05f * (float) std::sin (t * 7.0);
+                d.motion = 0.2f;
+                d.width = width;
+                return d;
+            };
+            auto piece = [&] (double t) {
+                if (t < 95.0)  return colour (0.50f, 5.0f, 4.0f, 0.10f, t);       // a calm low sound: time for a close-up
+                if (t < 140.0) return colour (0.55f, 16.0f, 4.0f, 0.12f, t);      // it turns bright and stays so
+                if (t < 165.0) return colour (0.0f, 0.0f, 1.0f, 0.0f, t);         // silence
+                if (t < 200.0) return colour (0.60f, 10.0f, 4.0f, 0.10f, t);      // it comes back
+                return colour (0.95f, 16.0f, 9.0f, 0.60f, t);                      // and changes very much
+            };
+            particle::Field field (320000, 1u, true);
+            particle::Frame f;
+            f.form = forms[1];
+            f.dt = 1.0f / 30.0f;
+            f.width = w;
+            f.height = h;
+            const int settle = 150, frames = 7800;
+            bool ok = true;
+            std::vector<uint8_t> before, now, worstBefore, worst, atRim;
+            double lightBefore = 0, sumMoved = 0, mostMoved = 0, mostMovedAt = 0, drop = 0, dropAt = 0, burnt = 0, burntNear = 0, dimmest = 1.0, dimmestSilent = 1.0, gpu = 0, cell = 0;
+            int gotW = 0, gotH = 0, counted = 0, cutWide = 0, cutLoose = 0, cutNear = 0, nearPictures = 0, loosePictures = 0;
+            double firstCutAt = 0;
+            std::vector<double> times;
+            for (int i = 0; i < frames && ok; ++i)
+            {
+                const double t = (double) i / 30.0;
+                f.seconds = t;
+                f.drive = piece (t);
+                ok = field.renderNow (f, 0) && field.take (now, gotW, gotH) && gotW == w && gotH == h && now.size() == (size_t) w * h * 4;
+                if (! ok || i < settle - 1) continue;
+                const Look l = look (now, before);
+                const auto& score = field.conductor().now();
+                const bool near = score.nearness > 0.02f, loose = score.swarm > 0.02f || score.gather > 0.0f;
+                if (i >= settle)
+                {
+                    sumMoved += l.moved;
+                    ++counted;
+                    if (l.moved > mostMoved) { mostMoved = l.moved; mostMovedAt = t; worstBefore = before; worst = now; }
+                    const double fell = 100.0 * (lightBefore - l.light) / std::max (lightBefore, 1.0e-6);
+                    if (fell > drop) { drop = fell; dropAt = t; }
+                    (near ? burntNear : burnt) = std::max (near ? burntNear : burnt, l.white);
+                    cell = std::max (cell, l.cell);
+                    gpu = std::max (gpu, field.lastGpuMs());
+                    times.push_back (field.lastGpuMs());
+                    (f.drive.level > 0.0f ? dimmest : dimmestSilent) = std::min (f.drive.level > 0.0f ? dimmest : dimmestSilent, l.light);
+                    nearPictures += near ? 1 : 0;
+                    loosePictures += loose && ! near ? 1 : 0;
+                    if (l.rim)
+                    {
+                        if (near) ++cutNear;
+                        else if (loose) ++cutLoose;
+                        else { if (cutWide == 0) { atRim = now; firstCutAt = t; } ++cutWide; }
+                    }
+                }
+                lightBefore = l.light;
+                before.swap (now);
             }
-            check (calm.ok && steady.ok && wild.ok && wild.moved < 3.0 * std::max (calm.moved, 1.0) && steady.moved < 3.0 * std::max (calm.moved, 1.0)
-                   && wild.mostMoved < 25.0 && steady.mostMoved < 25.0 && wild.drop < 6.0 && steady.drop < 6.0 && calm.drop < 6.0
-                   && wild.burnt < 1.0 && steady.burnt < 1.0 && steady.cut == 0 && calm.cut == 0 && wild.dimmest > 0.02 && steady.dimmest > 0.02
-                   && wild.gpu < 12.0 && steady.gpu < 12.0 && calm.gpu < 12.0,
-                   "Ein ganzer Umlauf des Schleiers Bild fuer Bild (1650 Bilder, 30 je Sekunde), ruhiger Klang, alles am Anschlag, dazu ein Einsatz alle 2 s: Wechsel von Bild zu Bild "
-                   + juce::String (calm.moved, 2) + ", " + juce::String (steady.moved, 2) + " und " + juce::String (wild.moved, 2) + " % des Lichts (laut hoechstens das Dreifache), groesster einzelner Wechsel "
-                   + juce::String (calm.mostMoved, 1) + ", " + juce::String (steady.mostMoved, 1) + " und " + juce::String (wild.mostMoved, 1) + " % (unter 25), groesster Verlust an Licht von einem Bild zum naechsten "
-                   + juce::String (calm.drop, 2) + ", " + juce::String (steady.drop, 2) + " und " + juce::String (wild.drop, 2) + " % (unter 6), Licht im Mittel " + juce::String (calm.light, 3) + ", "
-                   + juce::String (steady.light, 3) + " und " + juce::String (wild.light, 3) + ", dunkelstes lautes Bild " + juce::String (std::min (steady.dimmest, wild.dimmest), 3)
-                   + " (ueber 0,02), weiss hoechstens " + juce::String (std::max (steady.burnt, wild.burnt), 2)
-                   + " % (unter 1), hellstes Feld von 20 mal 20 Bildpunkten " + juce::String (calm.cell, 2) + ", " + juce::String (steady.cell, 2) + " und " + juce::String (wild.cell, 2)
-                   + " (ohne Grenze, 1 waere weiss), Bilder mit einem hellen Stueck von 20 Bildpunkten am Bildrand " + juce::String (calm.cut) + ", " + juce::String (steady.cut)
-                   + " (beide keines) und mit Einsaetzen " + juce::String (wild.cut) + " (Staub, nur gezaehlt), Grafikkarte laengstens "
-                   + juce::String (calm.gpu, 2) + ", " + juce::String (steady.gpu, 2) + " und " + juce::String (wild.gpu, 2) + " ms (unter 12)");
+            const auto& c = field.conductor();
+            int clouds = 0, inSilence = 0;
+            juce::String told;
+            for (int i = 0; i < c.changeCount(); ++i)
+            {
+                const auto& change = c.change (i);
+                clouds += change.swarm ? 1 : 0;
+                inSilence += change.at > 141.0 && change.at < 165.0 ? 1 : 0;
+                told += juce::String (i > 0 ? ", " : "") + juce::String ((int) std::lround (change.at)) + " s " + veil::figureName (change.from) + " nach " + veil::figureName (change.to)
+                        + (change.swarm ? " (als Wolke)" : "");
+            }
+            if (const char* file = std::getenv ("FL_PARTICLE_FREE"); file != nullptr && ok && ! worst.empty())
+                savePair (file, worstBefore, atRim.empty() ? worst : atRim);
+            check (ok && c.changesEver() >= 3 && c.changesEver() <= 6 && inSilence == 0 && clouds == 1 && c.closeUpsEver() >= 1 && nearPictures > 300
+                   && cutWide == 0 && mostMoved < 25.0 && drop < 6.0 && burnt < 1.0 && burntNear < 1.0 && dimmest > 0.02 && percentile (times, 0.99) < 12.0,
+                   "Der Schleier sich selbst ueberlassen (260 s Bild fuer Bild, Klang steht, wird hell, schweigt 25 s, kommt wieder, aendert sich sehr): "
+                   + juce::String ((int) c.changesEver()) + " groessere Wandlungen (3 bis 6: " + told + "), davon in der Stille " + juce::String (inSilence) + " (keine) und als Wolke "
+                   + juce::String (clouds) + " (eine), Nahfahrten " + juce::String ((int) c.closeUpsEver()) + " (mindestens eine, " + juce::String (nearPictures) + " Bilder nah), Wechsel von Bild zu Bild im Mittel "
+                   + juce::String (sumMoved / std::max (1, counted), 2) + " % des Lichts, groesster " + juce::String (mostMoved, 1) + " % bei " + juce::String (mostMovedAt, 1)
+                   + " s (unter 25), groesster Verlust an Licht von einem Bild zum naechsten " + juce::String (drop, 2) + " % bei " + juce::String (dropAt, 1) + " s (unter 6), weiss hoechstens "
+                   + juce::String (burnt, 2) + " % in der Totalen und " + juce::String (burntNear, 2) + " % in der Nahfahrt (je unter 1), dunkelstes Bild mit Klang " + juce::String (dimmest, 3)
+                   + " (ueber 0,02), in der Stille " + juce::String (dimmestSilent, 3) + ", hellstes Feld " + juce::String (cell, 2) + ", Bilder mit einem hellen Stueck am Bildrand: in der Totalen bei gehaltenem Netz "
+                   + juce::String (cutWide) + (cutWide > 0 ? " (das erste bei " + juce::String (firstCutAt, 1) + " s)" : juce::String()) + " (keines), als Wolke " + juce::String (cutLoose) + " von "
+                   + juce::String (loosePictures) + " und in der Nahfahrt " + juce::String (cutNear) + " von " + juce::String (nearPictures) + " (beides nur gezaehlt), Grafikkarte 99 % der Bilder unter "
+                   + juce::String (percentile (times, 0.99), 2) + " ms (unter 12), laengstes Bild " + juce::String (gpu, 2) + " ms");
         }
         // 4. The same sound again gives the same picture within the tolerance of the graphics card.
         {
@@ -1322,6 +1551,94 @@ int main (int argc, char** argv)
         check (released && ambient.particlesOn && ambient.particleForm == 2 && ambient.field != nullptr && spin ([&] { return ambient.particleImage.isValid(); }),
                "Studio und zurueck: Grafikkarte freigegeben, danach wieder Partikel in der Form Ferro");
 
+        // 14a. A live capture that succeeded lets the veil stand still once. What counts is the worker's word
+        // that the captured sound has become a material, not the click: a capture that found nothing to take
+        // shows nothing. Mostly it is taken in the studio while this view is away: coming back in time shows it
+        // once, coming back late does not, and neither a project that brings its captures along nor the hold of
+        // the reverb is one. What has been shown is noted in the processor: a view that is built anew (a closed
+        // and opened editor) does not show it again. Two captures in a row are one standing still.
+        {
+            auto showVeil = [&] (int formToShow) { proc.apvts.state.setProperty ("ambientForm", formToShow, nullptr); ambient.timerCallback(); };
+            // the conductor is read only once the field is ready: until then it belongs to the thread that builds the picture
+            auto crystals = [&] { return ambient.field != nullptr && ambient.field->ready() ? (int) ambient.field->conductor().crystalsEver() : -1; };
+            auto ticks = [&] (int n) { for (int i = 0; i < n; ++i) { juce::Thread::sleep (10); ambient.timerCallback(); } };
+            auto workerSays = [&] (uint32_t count) {         // without a tick of the view: it is away meanwhile
+                for (int i = 0; i < 1000 && proc.materials.liveCaptures() != count; ++i) juce::Thread::sleep (10);
+                return proc.materials.liveCaptures() == count;
+            };
+            showVeil (1);
+            spin ([&] { return ambient.particleImage.isValid(); });
+            const uint32_t first = proc.materials.liveCaptures();
+            // nothing to take: the history has just been forgotten
+            proc.materials.forgetHistory();
+            const bool refused = ! proc.freezeLayer (0);
+            ticks (50);
+            const bool nothing = refused && proc.materials.liveCaptures() == first && ! ambient.capturePending() && crystals() == 0;
+            // a capture that succeeds while the veil is seen
+            render (60, true);
+            const bool took = proc.freezeLayer (0);
+            const bool told = workerSays (first + 1);
+            const bool stood = spin ([&] { return crystals() == 1; }, 300);
+            ticks (80);
+            const bool once = took && told && stood && crystals() == 1 && ! ambient.capturePending()
+                           && proc.materials.liveCapturesShown() == first + 1;
+            // a second one while the net still stands: it belongs to the same standing still
+            render (20, true);
+            const bool tookAgain = proc.freezeLayer (0) && workerSays (first + 2);
+            ticks (80);
+            const bool together = tookAgain && crystals() == 1 && ! ambient.capturePending() && proc.materials.liveCapturesShown() == first + 2;
+            // taken in the studio, back in time
+            e->setAmbient (false);
+            render (20, true);
+            const bool tookAway = proc.freezeLayer (0) && workerSays (first + 3);
+            const bool waits = ambient.capturePending();
+            e->setAmbient (true);
+            const bool shownBack = spin ([&] { return crystals() == 1; }, 600);
+            ticks (80);
+            const bool onceBack = tookAway && waits && shownBack && crystals() == 1 && ! ambient.capturePending();
+            // away and back once more, at once: the same capture is fresh by the clock, but it has been shown
+            e->setAmbient (false);
+            e->setAmbient (true);
+            spin ([&] { return ambient.particleImage.isValid() && crystals() >= 0; }, 600);
+            ticks (80);
+            const bool notAgain = crystals() == 0 && ! ambient.capturePending();
+            // a view that is built anew, as with a closed and opened editor, knows it too
+            bool newView = false;
+            {
+                AmbientView other (proc);
+                newView = ! other.capturePending();
+            }
+            // taken in the studio, back too late (for this the view calls a capture stale after 0.3 s, not after 20)
+            e->setAmbient (false);
+            render (20, true);
+            const bool tookLate = proc.freezeLayer (0) && workerSays (first + 4);
+            const double freshFor = ambient.captureFreshMs;
+            ambient.captureFreshMs = 300.0;
+            juce::Thread::sleep (500);
+            e->setAmbient (true);
+            spin ([&] { return ambient.particleImage.isValid() && crystals() >= 0; }, 600);
+            ticks (80);
+            const bool expired = tookLate && crystals() == 0 && ! ambient.capturePending() && proc.materials.liveCapturesShown() == proc.materials.liveCaptures();
+            ambient.captureFreshMs = freshFor;
+            // what a project brings along, and the hold of the reverb
+            juce::XmlElement kept ("materials");
+            proc.materials.save (kept);
+            proc.materials.restore (&kept);
+            if (auto* hold = proc.apvts.getParameter ("revFreeze")) hold->setValueNotifyingHost (1.0f);
+            render (20, true);
+            ticks (100);
+            const bool noOthers = proc.materials.liveCaptures() == first + 4 && crystals() == 0 && ! ambient.capturePending();
+            if (auto* hold = proc.apvts.getParameter ("revFreeze")) hold->setValueNotifyingHost (0.0f);
+            check (nothing && once && together && onceBack && notAgain && newView && expired && noOthers,
+                   juce::String ("Live-Aufnahme und Schleier: ohne Material keine Kristallisation (") + (nothing ? "ja" : "NEIN") + "), eine gelungene Aufnahme bei sichtbarem Schleier genau einmal ("
+                   + (once ? "ja" : "NEIN") + "), eine zweite waehrend der Kristallisation gehoert zu ihr (" + (together ? "ja" : "NEIN")
+                   + "), im Studio aufgenommen und rechtzeitig zurueck genau einmal (" + (onceBack ? "ja" : "NEIN") + "), noch einmal weg und zurueck nicht wieder ("
+                   + (notAgain ? "ja" : "NEIN") + "), eine neu gebaute Ansicht kennt sie als gezeigt (" + (newView ? "ja" : "NEIN") + "), zu spaet zurueck gar nicht ("
+                   + (expired ? "ja" : "NEIN") + "), ein geladenes Material und das Halten des Halls zaehlen nicht (" + (noOthers ? "ja" : "NEIN") + "), gelungene Aufnahmen laut Arbeiter "
+                   + juce::String ((int) (proc.materials.liveCaptures() - first)) + " (4)");
+            showVeil (2);
+            spin ([&] { return ambient.particleImage.isValid(); });
+        }
         // 15. The smallest window: the top row ends before Studio, with and without particles.
         {
             e->setBoundsConstrained ({ 0, 0, 825, FilterlaborEditor::heightFor (825) });
@@ -2706,6 +3023,9 @@ int main (int argc, char** argv)
             const juce::StringArray colours { "form", "tube", "dusk", "aurora", "silver" };
             if (spec.size() > 2) ambient.setColour (juce::jmax (0, colours.indexOf (spec[2])));
             if (const char* held = std::getenv ("FL_PARTICLE_FIGURE")) ambient.particleFigure = (float) std::atof (held);
+            // FL_VEIL_OPENING, FL_VEIL_STRANDS = 0 .. 1: an opening between two folds and threads that span out, held
+            if (const char* held = std::getenv ("FL_VEIL_OPENING")) ambient.particleOpening = (float) std::atof (held);
+            if (const char* held = std::getenv ("FL_VEIL_STRANDS")) ambient.particleStrands = (float) std::atof (held);
             expect (names.contains (spec[0]) && ambient.holdParticles (names.indexOf (spec[0]), particleSound (spec[1].getFloatValue()), 20.0),
                     "Partikelbild fuer die Vorschau");
         }

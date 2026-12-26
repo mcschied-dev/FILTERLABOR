@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ParticleAudio.h"
+#include "VeilConductor.h"
 
 #include <cstdint>
 #include <memory>
@@ -26,12 +27,30 @@ struct Frame
     Form form = Form::ember;
     int colour = 0;                 // 0 .. numColours - 1
     double seconds = 0.0;           // running time of the picture
-    float dt = 1.0f / 60.0f;        // time since the last picture
+    float dt = 1.0f / 60.0f;        // time since the last picture, for the grains: at most a tenth of a second counts
+    // The time that has really passed since the last picture, if it is longer than dt (a slow host, a busy
+    // graphics card): the veil decides by it, so that a rest of twenty seconds stays twenty seconds with five
+    // pictures a second as well. At most one second counts, negative: the same as dt.
+    float elapsed = -1.0f;
     Drive drive;                    // what the picture hears
     float pointerX = 0.0f, pointerY = 0.0f;     // pointer in the picture, -1 .. 1, y up
     float pointerPull = 0.0f;       // how strongly the pointer stirs, 0 .. 1
     int width = 1280, height = 720; // size of the picture in pixels
-    float figure = -1.0f;           // the figure of the veil to hold, 0 .. 5 (sheet, band, ring, shell, calyx, the fraction is the way to the next). Negative: it wanders by itself
+    float figure = -1.0f;           // the figure of the veil to hold, 0 .. 5 (sheet, band, ring, shell, calyx, the fraction is the way to the next). Negative: the sound decides
+    // What the veil is told from outside. A live capture that has just succeeded is shown once: the caller sets
+    // the mark in every picture until the conductor has answered it (capturesHeard has grown; before that: crystalsEver has grown or crystalNow
+    // says so). The pad is the first pad of the filter,
+    // 0 .. 1 on both axes: a slow pull on it leads a fold through the net.
+    bool captured = false;
+    bool padKnown = false;
+    float padX = 0.5f, padY = 0.5f;
+    // For tests and previews of the veil, negative leaves the decision to the net: a place on the way between
+    // two figures, how far the threads have let go, the net as a cloud, how near the camera is, how far an
+    // opening between two folds is open, how far threads span out of the outline.
+    int pairFrom = -1, pairTo = -1;
+    float pairMix = 0.0f;
+    float apart = -1.0f, swarm = -1.0f, nearness = -1.0f;
+    float opening = -1.0f, strands = -1.0f;
 };
 
 class Field
@@ -64,6 +83,8 @@ public:
     /** Time the graphics card spent on the last picture, in milliseconds. */
     double lastGpuMs() const noexcept;
     int particleCount() const noexcept;
+    /** What decides the long course of the veil: its figure, its changes and why, the camera. For tools and tests. */
+    const veil::Conductor& conductor() const noexcept;
 
 private:
     struct Impl;

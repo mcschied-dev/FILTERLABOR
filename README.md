@@ -1,12 +1,12 @@
-# Filterlabor 1.2.0 · Particles
+# Filterlabor 1.3.0 · Veil
 
 A five-layer drone synthesizer, a playable instrument and a stereo effect for Apple Silicon Macs. Pick a sound and let it evolve, or capture a few seconds of the mix and play them back as a cloud of grains. The standalone app and both VST3s share the same controls. English is the default. Click **EN** or **DE** to switch languages.
 
-**[Download the installer](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-v1.2.0-macOS-arm64.dmg)** · [Manual install ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-v1.2.0-macOS-arm64.zip) · [Release notes and checksums](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.2.0) · [Manual](docs/manual.md)
+**[Download the installer](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-v1.3.0-macOS-arm64.dmg)** · [Manual install ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-v1.3.0-macOS-arm64.zip) · [Release notes and checksums](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.3.0) · [Manual](docs/manual.md)
 
 ## Listen first
 
-**[Play six excerpts (1:36)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/v1.2.0/docs/audio/atlas-1.1.2.mp3)** · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Atlas.html) · [All 68 presets as one MP3 (18:08)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-Atlas-68.mp3) · [Track list](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-Atlas-68.txt)
+**[Play six excerpts (1:36)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/v1.3.0/docs/audio/atlas-1.1.2.mp3)** · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Atlas.html) · [All 68 presets as one MP3 (18:08)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Atlas-68.mp3) · [Track list](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Atlas-68.txt)
 
 The short preview moves from **Vowel Mist** through **Glass Hymn**, **Slow Twin**, **Soft Relay** and **Dark Current** to **Between Voices**. Each excerpt starts 11 seconds into a preset render. All use the same gain and short fades. The complete player opens locally in a browser. Search by name, bank or filter model. You can also find it in `Atlas/Atlas.html` on the disk image and in the ZIP.
 
@@ -16,11 +16,15 @@ The short preview moves from **Vowel Mist** through **Glass Hymn**, **Slow Twin*
 
 ## A picture that listens
 
-![Ambient with the particle veil in the dusk colours](docs/bilder/dark/ambient-particles-en.png)
+![Ambient with the veil as a calyx: two folds have parted and two threads span out over the dark](docs/bilder/dark/ambient-veil-en.png)
 
-New in 1.2.0: **Ambient** opens with a veil of 320,000 glowing grains in place of the landscape. The graphics card simulates and draws them, and they follow the output of the plugin. Loud and low sound carries the veil further, the mid range swells its smaller folds, and a strong onset or a lot of treble lets part of it drift off as dust. The veil passes through five figures, a flat cloth, a twisted band, a ring, an open shell and a calyx, in about one to two minutes.
+**Ambient** opens with a veil of 320,000 glowing grains in place of the landscape. The graphics card simulates and draws them, and they follow the output of the plugin. The picture above is a preview render that holds one figure with an opening and two threads.
 
-Click the colour key beside **Particles** for **Dusk**, **Tube**, **Aurora** or **Silver**. Click **Particles** to see the gallery picture again. In **Full screen** the controls fade out once the pointer has rested for five seconds, and the pointer disappears with them. Moving it brings them back. The [manual](docs/manual.md#particles) describes what the picture listens to.
+New in 1.3.0: the sound decides what the veil does. Its five figures, a flat cloth, a twisted band, a ring, an open shell and a calyx, no longer follow each other on a clock. In silence the veil settles in the figure it has. An unchanged sound is meant to keep the same figure, subject to two limits of the hearing that the manual describes. When the colour of the sound, its stereo width or its energy changes clearly and the change lasts for a few seconds, the veil takes one step to a related figure and then rests. A very large change can let nearly the whole veil go as a loose cloud that gathers again, and this is rare on purpose.
+
+The flow, the folds and the loose grains keep moving all the while, and smaller things happen in between. A lasting bass, moving mids, an open stereo picture or a sound that dies away each give the sheet a gesture of its own. A single bright partial can send a light along a few threads. Now and then two folds of the shell or the calyx part and show the dark behind them, or one to three fine threads extend from one side of the figure and then return. The camera mostly holds a wide shot and sometimes comes close to one fold. A **Live Freeze** that succeeds can let the veil stand still once. While the particle view is showing, movement of the parameters assigned to the first global filter XY pad, for example through automation, leads a fold through the veil. Pad movements made in Studio are not replayed afterwards.
+
+Click the colour key beside **Particles** for **Dusk**, **Tube**, **Aurora** or **Silver**. Click **Particles** to see the gallery picture again. In **Full screen** the controls fade out once the pointer has rested for five seconds, and the pointer disappears with them. Moving it brings them back. The [manual](docs/manual.md#particles) describes what the picture listens to and names two known limits of this hearing.
 
 ## Turn a drone into new material
 
@@ -38,16 +42,22 @@ The UDO Super 6 inspired the way Filterlabor pairs voices. Open **Stereo** in a 
 
 - **Five layers, twelve generators.** Switch a layer from Granular to Wavetable, FM, Resonator, Pulsar or Spectral Freeze to see its own controls. Classic, Swarm, Harmonics, Breath, Choir and Singing Bowl round out the set. Try different amounts of detuning and stereo motion against a steady Sub.
 - **Eight filter models, 58 choices.** Open the matrix above the response graph. Try a Low Pass Gate on a soft attack or move between 4 and 12 stages of Phaser. When entering the phase chain or changing the stage count, the new chain runs silently for 300 ms before the 60 ms crossfade. Switching between Allpass and Phaser at the same stage count takes 60 ms.
-- **68 offline presets.** Each of the 48 Atlas presets uses its own synthesized stereo source on layer two. The 20 Nocturnes include **Half Light → Clouds over the Lake** and **Deep Field → Deep Current**. The [48 source WAVs](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Atlas-48-WAV.zip) and [68 XML files](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-68-Presets.zip) are optional exports. Importing the XML files as user presets creates extra entries.
+- **68 offline presets.** Each of the 48 Atlas presets uses its own synthesized stereo source on layer two. The 20 Nocturnes include **Half Light → Clouds over the Lake** and **Deep Field → Deep Current**. The [48 source WAVs](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Atlas-48-WAV.zip) and [68 XML files](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-68-Presets.zip) are optional exports. Importing the XML files as user presets creates extra entries.
 - **Longer sessions.** Blend three recordings in Sounds, shape the tail in Reverb or let Evolution move between presets over several minutes. Evolution sends parameter changes to the host. Check automation write mode before starting it.
 
 ![Preset manager showing Vowel Mist and the Breath and Bow bank](docs/bilder/dark/atlas-manager-en.png)
 
 Use **↑ / ↓** beside the sound name to step through presets. Open **☰** on the Drone tab to search, edit, rename or move a personal preset to the Trash. **Save** lights up when you change a user sound. **Save as** makes a personal copy of a factory sound. See the [preset guide](docs/manual.md#9-presets).
 
+## Updating from 1.2.0
+
+Version 1.3.0 changes the Ambient particle view. Compared with 1.2.0, the sound engine, the 931 parameters, the 68 presets, the project format and both VST3 IDs are unchanged, and no new project data is stored. Back up existing plug-ins before installing and rescan VST3s afterwards.
+
+The veil no longer cycles through its five figures by itself. With an unchanged drone it is meant to keep the same figure, while its flow, folds and loose grains continue to move. The camera, openings and outward threads add occasional changes. The manual describes two limits that can still cause an unexpected change of figure.
+
 ## Updating from 1.1.2
 
-Version 1.2.0 changes the Ambient view only. The sound engine, the 931 parameters, the 68 presets and the two VST3 IDs are the same as in 1.1.2. Back up existing plug-ins before installing and rescan VST3s afterwards.
+When updating from 1.1.2, the main visible change is the Ambient particle view. Back up existing plug-ins before installing and rescan VST3s afterwards.
 
 A project that holds no choice yet, including every project saved with 1.1.2, opens Ambient with the particle view. Click **Particles** once to see the gallery picture. The project remembers the choice from then on. The particle view needs a graphics card with Metal. If the picture cannot be drawn, the view returns to the gallery picture and says why.
 
@@ -82,7 +92,7 @@ Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it i
 
 ## More
 
-- [Wandel pack](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.2.0/Filterlabor-Wandel-Pack.zip) · 16 optional user presets from 1.0 for exploring Evolution. See the [installation notes](presets/wandel-pack/LIESMICH.md).
+- [Wandel pack](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Wandel-Pack.zip) · 16 optional user presets from 1.0 for exploring Evolution. See the [installation notes](presets/wandel-pack/LIESMICH.md).
 - [Video walkthrough of version 1.0](https://www.youtube.com/watch?v=bqVBORJ8fvk) · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ## Build from source

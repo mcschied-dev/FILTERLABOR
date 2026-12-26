@@ -36,14 +36,31 @@ struct Uniforms
     simd_float4 eye;        // camera xyz, light of one particle
     simd_float4 poles[4];   // the magnets of the liquid: x, y, strength 0 .. 1, reach
     simd_float4 plate;      // width over height, turn of the colours, brightness, warmth
-    simd_float4 lit;        // level eased for what glows, the figure of the veil (0 .. 5), how far the flow has carried it, its turn
+    simd_float4 lit;        // level eased for what glows, free, how far the flow has carried the veil, its turn
     float bands[numBands];  // the spectrum for what moves
     float glow[numBands];   // the spectrum for what glows
     simd_float4 middle;     // where the flow of the veil has carried the middle, which is taken off every grain
+    // the veil, as its conductor decides it once for a picture
+    simd_float4 veil;       // the figure it comes from, the one it goes to, the way between them, free
+    simd_float4 veil2;      // tension (bass), slack (tail), spread (stereo), swarm
+    simd_float4 wind;       // where loose grains drift, and whether the cloud gathers (grains fly home in sight)
+    simd_float4 clock;      // time of the flow, time of the ripples, how far the threads have let go, where their weak places lie
+    simd_float4 crystal;    // where the wave started on the sheet (two values), its age (negative: none), how far it has let go
+    simd_float4 crystal2;   // the two clocks when it started with the speed of the first, the height of the folds then
+    simd_float4 pulse[2];   // a light on a few threads: its row, where it is along them, its strength, how many rows
+    simd_float4 lead;       // a fold led by the pad: where on the sheet (two values), how much, and how much the mids fold
+    simd_float4 focus;      // the distance that is sharp, how fast grains soften away from it, light lost behind it, how near the camera is
+    simd_float4 fit;        // how much smaller the figure is made across, up and in depth so that it stays in the picture, free
+    simd_float4 part[2];    // an opening between two folds: its middle along the threads, its row, half its length, how far it is open
+    simd_float4 part2[2];   // where along its length it is widest, which edge comes forward (0: neither), how wide it is, free
+    simd_float4 strand[3];  // a thread that spans out: its row, the middle of the part that goes out, half its length, where its arc is highest
+    simd_float4 strand2[3]; // where its highest point lies against its place in the sheet, how far it is out
 };
-static_assert (sizeof (Uniforms) == 560, "must match the layout in the shader");
+static_assert (sizeof (Uniforms) == 896, "must match the layout in the shader");
+static_assert (offsetof (Uniforms, part) == 736 && offsetof (Uniforms, strand) == 800 && offsetof (Uniforms, strand2) == 848, "must match the layout in the shader");
 static_assert (offsetof (Uniforms, lit) == 336 && offsetof (Uniforms, bands) == 352 && offsetof (Uniforms, glow) == 448
-               && offsetof (Uniforms, middle) == 544, "must match the layout in the shader");
+               && offsetof (Uniforms, middle) == 544 && offsetof (Uniforms, veil) == 560 && offsetof (Uniforms, pulse) == 656
+               && offsetof (Uniforms, focus) == 704 && offsetof (Uniforms, fit) == 720, "must match the layout in the shader");
 static_assert (sizeof (Particle) == 48, "must match the layout in the shader");
 static_assert (numBands == 24, "the shader counts 24 bands");
 
@@ -62,6 +79,13 @@ struct Uniforms
     float bands[24];
     float glow[24];
     float4 middle;
+    float4 veil, veil2, wind, clock, crystal, crystal2;
+    float4 pulse[2];
+    float4 lead, focus, fit;
+    float4 part[2];
+    float4 part2[2];
+    float4 strand[3];
+    float4 strand2[3];
 };
 
 static float hash11 (float p)
@@ -110,7 +134,8 @@ static float3 leaning (float3 p, float by)
 
 // The figures the veil can take. Each one is the same sheet of threads, laid out differently: flat, as a
 // twisted band, closed to a ring, to a shell that is open at both ends, or to a calyx with five lobes. The
-// turn lets the threads run round the closed ones.
+// turn lets the threads run round the closed ones. (VeilConductor.h says the same for the few points the
+// processor has to know: what is changed here is changed there.)
 static float3 figureAt (int which, float2 uv, float turn)
 {
     const float pi = 3.14159265;
@@ -179,43 +204,149 @@ kernel void simulate (device Particle* particles [[buffer (0)]],
     float seen = p.aux.z;                                    // how far a grain of the veil shows
     if (! (seen >= 0.0 && seen <= 1.0)) seen = 0.0;
 
-    // Veil: one sheet of threads that takes one figure after the other and flows from each into the next.
-    // A slow flow carries the figure along: it draws folds, lobes and tongues out of it, the further the
-    // louder and the lower the sound is. Smaller folds swell with the mids. The spectrum lies across the
-    // sheet, low on the left and high on the right, and each band ripples the part where it sits. From
-    // the right the sheet comes apart: what lies past a wandering front lets go of its place and drifts
-    // off as dust. Onsets push the front in.
+    // Veil: one sheet of threads. Its conductor (VeilConductor.h) decides once for a picture which figure it
+    // shows and how far it is on the way to another one, and the sound decides when. A slow flow carries the
+    // figure along: it draws folds, lobes and tongues out of it, the further the louder and the lower the
+    // sound is. Smaller folds swell with the mids. The spectrum lies across the sheet, low on the left and
+    // high on the right, and each band ripples the part where it sits.
     // The place is worked out once for a picture, not for each step of it, and not at all while only the
     // embers show: it is by far the dearest part of this kernel.
+    const float pi = 3.14159265;
     const float across = clamp (uv.x * 0.5 + 0.5, 0.0, 1.0) * 23.0;
     const int lower = min (22, int (across));
     const float local = mix (u.bands[lower], u.bands[lower + 1], across - float (lower));
-    const float tf = u.time.w * 0.25;
     float3 place = float3 (0.0), fb = float3 (0.0);
+    float still = 0.0, glint = 0.0, spanned = 0.0;
+    bool leaving = false;       // a grain the sheet takes back from far away, still seen where it drifts
     if (w.y > 0.0)
     {
-        const int figure = clamp (int (u.lit.y), 0, 4);
-        float3 carried = mix (figureAt (figure, uv, u.lit.w), figureAt ((figure + 1) % 5, uv, u.lit.w),
-                              smoothstep (0.4, 1.0, fract (u.lit.y)));
+        // The crystal: a wave runs out from one place of the sheet, and where it has passed time stands. Each
+        // place keeps the time at which the wave reached it, so nothing jumps back: it simply stops. When
+        // the net lets go again, each place catches up with the time of the others.
+        float tl = u.clock.x, rl = u.clock.y;
+        if (u.crystal.z >= 0.0)
+        {
+            const float stop = min (length (uv - u.crystal.xy) / 1.05, 2.5);
+            const float k = 0.3, close = max (k - abs (u.crystal.z - stop), 0.0) / k;
+            const float lived = min (u.crystal.z, stop) - close * close * k * 0.25;
+            const float keep = 1.0 - u.crystal.w;
+            tl = mix (tl, u.crystal2.x + u.crystal2.y * lived, keep);
+            rl = mix (rl, u.crystal2.z + 0.15 * lived, keep);
+            still = keep * smoothstep (stop - 0.25, stop + 0.15, u.crystal.z);
+            const float front = (u.crystal.z - stop) / 0.22;
+            glint = keep * (0.9 * exp (-front * front) + 0.10 * still);
+        }
+        // An open stereo picture: the two halves of the sheet run apart in time, one behind, one ahead.
+        tl += u.veil2.z * 0.8 * sin (pi * uv.x);
+
+        // An opening between two folds. Along a seam between two rows the threads on both sides slide apart
+        // over the figure, most where the opening is widest and not at all at its two ends: a wedge in which
+        // no thread lies, with the threads gathered at its rims. Every thread stays whole, nothing is cut.
+        // The conductor lays a second one into the wall behind, so that the view goes through to the dark,
+        // and it may let one rim come forward and the other sink back.
+        float2 on = uv;                                          // where on the figure this grain lies
+        float3 apartBy = float3 (0.0);
+        for (int i = 0; i < 2; ++i)
+            if (u.part[i].w > 0.0)
+            {
+                float du = uv.x - u.part[i].x;
+                du -= 2.0 * round (du * 0.5);                    // a closed figure: the seam may lie across the join
+                const float t = du / u.part[i].z;
+                if (abs (t) >= 1.0) continue;
+                const float most = u.part2[i].x;
+                const float k = (t - most) / (t < most ? 1.0 + most : 1.0 - most);
+                const float along = (1.0 - k * k) * (1.0 - k * k);          // no width and no slope at either end
+                const float seam = floor ((u.part[i].y * 0.5 + 0.5) * rows) / rows * 2.0 - 1.0;       // between two rows, never on one
+                const float s = uv.y - seam;
+                const float reach = 0.55 * u.part2[i].z;
+                const float beside = max (0.0, 1.0 - abs (s) / reach);
+                const float push = u.part[i].w * along * beside * beside;
+                on.y += sign (s) * 0.17 * u.part2[i].z * push;
+                // the rim that comes forward rises a little, the other one sinks back further than that
+                const float front = sign (s) * u.part2[i].y;
+                apartBy += push * (front > 0.0 ? float3 (0.0, 0.03, 0.15) : float3 (0.0, -0.04, -0.26)) * abs (u.part2[i].y);
+            }
+        on.y = clamp (on.y, -1.0, 1.0);
+
+        const int from = clamp (int (u.veil.x + 0.5), 0, 4), to = clamp (int (u.veil.y + 0.5), 0, 4);
+        float3 carried = figureAt (from, on, u.lit.w);
+        if (u.veil.z > 0.0 && to != from) carried = mix (carried, figureAt (to, on, u.lit.w), u.veil.z);
+        // Stereo gives the two sides depth: the ends come forward, the middle goes back. A lasting bass lets
+        // the sheet hang between its ends in one deep arc.
+        const float outer = 0.5 - 0.5 * cos (pi * uv.x);
+        carried.z += u.veil2.z * 0.40 * (outer - 0.35);
+        carried.y -= u.veil2.x * 0.34 * (1.0 - outer) * (0.55 + 0.45 * cos (uv.y * 1.5708));
         for (int k = 0; k < 6; ++k)
-            carried += swirl (carried * 0.95 + float3 (0.0, 0.0, 1.3), tf * 0.7) * (0.085 * u.lit.z);
+            carried += swirl (carried * 0.95 + float3 (0.0, 0.0, 1.3), tl * 0.7) * (0.085 * u.lit.z);
         // The middle is carried along too and taken off again: the flow shapes the figure, it does not take
-        // it out of the picture. What the flow draws out stays in the picture: the tongues bend back at its
-        // edge. The picture is as wide as its shape allows, and what comes towards the camera grows, so the
-        // depth is held closer. The folds below are laid on top of that. Inside these bounds they are left as
-        // they are, and what they add beyond is pressed into a rim of 0.12: with loud mids they would reach
-        // up to half a unit past the bounds and out of the picture.
+        // it out of the picture. Along each axis the figure is made as small as it has to be to stay in the
+        // picture (the conductor measures it), so its rim is not pressed flat against a wall. Only what still reaches
+        // further bends back softly. The picture is as wide as its shape allows, and what comes towards the
+        // camera grows, so the depth is held closer. The folds below are laid on top of that.
         const float wide = min (2.0, 1.08 * u.plate.x);
         const float3 bounds = float3 (wide, 1.00, 0.9);
-        carried = within ((carried - u.middle.xyz) * 0.86, float3 (0.7 * wide, 0.60, 0.5), bounds);
-        fb = potential (carried * 1.7 + float3 (3.1, 0.7, 0.0), tf * 1.3);
-        const float3 fc = potential (carried * 3.9 + fb * 0.5, tf * 1.9 + u.time.x * 0.15);
-        place = within (carried + float3 (0.19, 0.22, 0.36) * fb * (0.20 + 0.90 * mid) + fc * (0.025 + 0.05 * local + 0.02 * high),
-                        bounds, bounds + 0.12);
+        carried = within ((carried - u.middle.xyz) * (0.86 * u.fit.xyz), 0.86 * bounds, bounds);
+        fb = potential (carried * 1.7 + float3 (3.1, 0.7, 0.0), tl * 1.3);
+        const float3 fc = potential (carried * 3.9 + fb * 0.5, tl * 1.9 + rl);
+        // How high the mids fold the sheet. A bass that spans it pulls the folds flatter, a sound that dies
+        // away lets them go limp, and in the crystal they keep the height they had.
+        const float fold = mix ((0.20 + 0.90 * mid * u.lead.w) * (1.0 - 0.6 * u.veil2.x) * (1.0 + 0.5 * u.veil2.y), u.crystal2.w, still);
+        place = carried + float3 (0.19, 0.22, 0.36) * fb * fold + fc * mix (0.025 + 0.05 * local + 0.02 * high, 0.012, still);
+        // A band of the mids that moves sends a small fold from thread to thread, where that band lies.
+        place.z += 0.07 * local * u.lead.w * (1.0 - still) * sin (uv.y * 7.0 + uv.x * 2.0 - tl * 6.0);
+        // A slow pull on the pad leads one fold through the net.
+        const float2 led = uv - u.lead.xy;
+        const float bump = u.lead.z * exp (-dot (led, led) / 0.09);
+        place += float3 (0.0, 0.10, 0.30) * bump;
+        glint += 0.45 * bump;
+        place += apartBy;
+        place = within (place, bounds, bounds + 0.12);
+        // A thread that spans out of the outline on one side: one row, and of it one connected part. Its
+        // two ends stay where they are in the sheet, between them it rises to a long flat arc. It may leave
+        // the room the figure keeps to: the conductor sees to it that it stays in the picture.
+        for (int i = 0; i < 3; ++i)
+            if (u.strand2[i].w > 0.0 && floor ((u.strand[i].x * 0.5 + 0.5) * rows) == row)
+            {
+                float du = uv.x - u.strand[i].y;
+                du -= 2.0 * round (du * 0.5);
+                const float t = du / u.strand[i].z;
+                if (abs (t) >= 1.0) continue;
+                const float most = u.strand[i].w;
+                const float k = (t - most) / (t < most ? 1.0 + most : 1.0 - most);
+                const float arc = (1.0 - k * k) * (1.0 - k * k) * u.strand2[i].w;
+                place += u.strand2[i].xyz * arc;
+                spanned = max (spanned, arc);
+                glint += 0.5 * smoothstep (0.0, 0.2, arc);      // alone over the dark it has to read: it glows a little
+            }
     }
-    const float front = 0.80 - 1.30 * u.sound3.z + 0.22 * sin (uv.y * 2.6 + tf * 0.5) + 0.12 * sin (uv.y * 6.1 - tf * 0.8 + 1.7);
-    const bool bound = uv.x + (h2 - 0.5) * 0.30 < front;
-    bool was = p.aux.w > 0.5;                               // whether the sheet held this grain a step ago
+
+    // Where the net comes apart. Each thread has its own strength, neighbours are alike (so groups of threads
+    // let go together), and each has a weak place somewhere along it: there it opens first, and the gap grows
+    // to both sides the further the net comes apart. So a fold can tear in its middle while the threads
+    // beside it still hold the halves. A few threads are much stronger than the rest: they still stand when
+    // nearly all the net has become a cloud. A grain that is held stays held a little longer than a loose one
+    // stays loose, so nothing flickers at the border.
+    const float rowHash = hash11 (row * 7.31 + 1.7);
+    const float groups = 0.62 * sin (uv.y * 4.3 + u.clock.w) + 0.38 * sin (uv.y * 11.0 - u.clock.w * 1.7 + 0.9);
+    float strength = clamp (0.50 + 0.34 * groups + 0.30 * (rowHash - 0.5), 0.08, 1.0);
+    if (hash11 (row * 3.77 + 9.1) > 0.94) strength = 2.3;
+    strength -= u.veil2.y * 0.45 * smoothstep (0.55, 1.0, abs (uv.y));     // a sound that dies away: the outer threads loosen
+    strength += 2.0 * smoothstep (0.0, 0.05, spanned);                     // a thread that spans out holds: it stays rooted in the sheet
+    const float weak = 0.80 * sin (uv.y * 2.3 + u.clock.w * 1.3) + 0.22 * sin (uv.y * 7.1 - u.clock.w) + (rowHash - 0.5) * 0.16;
+    const float gap = max (0.0, u.clock.z * 2.6 - strength) * 1.5;
+    float hold = p.aux.w;                                    // how firmly the sheet holds this grain, 0 when it is loose
+    if (! (hold >= 0.0 && hold <= 1.0)) hold = 0.0;
+    const bool bound = abs (uv.x - weak) + (h2 - 0.5) * 0.24 > gap + (hold > 0.0 ? -0.03 : 0.03);
+    const bool gathering = u.wind.w > 0.5;
+    const float cloud = u.veil2.w;
+
+    // A light that runs along a few threads, for a single bright overtone.
+    for (int i = 0; i < 2; ++i)
+        if (u.pulse[i].z > 0.0)
+        {
+            const float dv = (uv.y - u.pulse[i].x) / u.pulse[i].w, dx = (uv.x - u.pulse[i].y) / 0.11;
+            glint += u.pulse[i].z * 1.3 * exp (-dv * dv - dx * dx) * (bound ? 1.0 : 0.25);
+        }
 
     for (int s = 0; s < steps; ++s)
     {
@@ -242,19 +373,33 @@ kernel void simulate (device Particle* particles [[buffer (0)]],
         // A grain the sheet takes back from the dust does not shoot home from far away: it is set on its
         // place unseen and comes up there. This rule leaves a grain alone that the sheet already holds: however
         // fast its place moves, it follows. While one form flows into the other nothing is set either, the
-        // grains fly: unseen is only unseen once the veil shows alone. (A grain that is lost, further down,
+        // grains fly: unseen is only unseen once the veil shows alone. And when the cloud gathers to a new
+        // figure the grains fly home in sight: that is the picture then. (A grain that is lost, further down,
         // is still put back: that is the way out of a broken state, not part of the picture.)
-        if (bound && ! was && w.y > 0.98 && distance (pos, place) > 0.5) { pos = place; vel = float3 (0.0); seen = 0.0; }
-        was = bound;
+        // And it does not vanish where it was either: a grain that is still seen goes out there first, over
+        // a fifth of a second, drifting on as dust meanwhile.
+        const bool far = bound && hold <= 0.0 && ! gathering && w.y > 0.98 && distance (pos, place) > 0.5;
+        leaving = far && seen > 0.02;
+        if (far && ! leaving) { pos = place; vel = float3 (0.0); seen = 0.0; }
+        const bool taken = bound && ! leaving;
+        // The sheet takes hold of a grain over a second and a half: softly at first, then firmly.
+        hold = taken ? min (1.0, hold + dt / 1.5) : 0.0;
         float3 stream;
-        if (bound)
-            stream = (place - pos) * 3.0;       // with the grip of 12 below: a spring that settles without swinging past
+        if (taken)
+            stream = (place - pos) * mix (0.9, 3.0, hold);      // at full hold, with the grip of 12 below: a spring that settles without swinging past
         else
-            stream = float3 (0.15 + 0.15 * level, 0.04 + 0.05 * sin (seed * 40.0 + t * 0.2), 0.04 * sin (seed * 71.0)) * (0.6 + 0.8 * h3)
-                   + curl (pos * 1.4 + float3 (0.0, 0.0, seed * 2.0), t * 0.12) * (0.045 + 0.055 * mid + 0.10 * onset);
+        {
+            // Loose grains drift on a slow wind. As a cloud they hardly drift: they turn slowly about the
+            // middle and are kept together in a round room that is wider than high, well inside the picture.
+            const float3 drift = u.wind.xyz * (0.6 + 0.8 * h3) + float3 (0.0, 0.03 * sin (seed * 40.0 + t * 0.2), 0.03 * sin (seed * 71.0));
+            const float outside = smoothstep (0.55, 1.25, length (pos / float3 (1.45, 0.80, 0.80)));
+            stream = drift * (1.0 - 0.7 * cloud)
+                   + curl (pos * 1.4 + float3 (0.0, 0.0, seed * 2.0), t * 0.12) * (0.045 + 0.055 * mid + 0.06 * onset + 0.11 * cloud)
+                   + cloud * (cross (float3 (0.15, 1.0, 0.10), pos) * 0.10 - pos * float3 (0.10, 0.16, 0.14) - pos * outside * 0.55);
+        }
 
         const float3 want = w.x * ember + w.y * stream;
-        const float grip = w.x * 4.0 + w.y * (bound ? 12.0 : 1.2);
+        const float grip = w.x * 4.0 + w.y * (taken ? mix (2.0, 12.0, hold) : 1.2);
         vel += (want - vel) * (1.0 - exp (-grip * dt));
 
         // Turbulence in the embers. Highs shake single particles.
@@ -263,19 +408,19 @@ kernel void simulate (device Particle* particles [[buffer (0)]],
 
         // An onset pushes outwards.
         const float3 out = pos - float3 (axis.x, pos.y, axis.y) * w.x;
-        vel += normalize (out + 1.0e-4) * onset * (0.4 + h2) * dt * 5.0 * (w.x + 0.2 * w.y);
+        vel += normalize (out + 1.0e-4) * onset * (0.4 + h2) * dt * 5.0 * (w.x + 0.06 * w.y * (1.0 - still));
 
         // The pointer stirs: it pulls and turns what is near.
         const float3 to = u.pointer.xyz - pos;
-        const float reach = u.pointer.w / (0.06 + 3.0 * dot (to, to));
+        const float reach = u.pointer.w / (0.06 + 3.0 * dot (to, to)) * (1.0 - still * w.y);     // not where the crystal holds the net
         vel += (to * 1.3 + cross (float3 (0.0, 0.0, 1.0), to) * 2.2) * reach * dt * 6.0;
 
         pos += vel * dt;
         // An ember lives and is born again at the foot. A grain of the veil stays while it holds its place
         // and fades once it has let go.
-        if (w.y > 0.5) life = bound ? 0.5 : life - dt * (0.08 + 0.12 * h3);
+        if (w.y > 0.5) life = taken ? 0.5 : leaving ? life : life - dt * (0.08 + 0.12 * h3) * (1.0 - 0.9 * cloud);      // the cloud lives on
         else life -= dt * (0.05 + 0.08 * h2);
-        held = bound;
+        held = taken;
         if (w.y > 0.5) { if (bound) tone = 0.5 + 0.5 * sin (uv.x * 2.2 + uv.y * 1.6 + 1.1 * fb.y); }
         else tone = clamp (h * 0.75 + 0.25 * h1, 0.0, 1.0);
 
@@ -303,17 +448,21 @@ kernel void simulate (device Particle* particles [[buffer (0)]],
         // Heat follows slowly, like a filament: loud and bright sound, its own band, an onset, a hard-driven filter.
         const float localLit = mix (u.glow[lower], u.glow[lower + 1], across - float (lower));
         const float band = mix (mineLit, localLit, w.y);
+        // The veil does not flash with every onset. Its own lights come on quickly and glow after: the front
+        // of the crystal, a light along a few threads, the fold the pad leads.
+        const float lights = w.y * glint;
         const float glow = 0.20 + 0.24 * w.y + 0.32 * u.lit.x + 0.50 * band * (0.4 + 0.6 * h1) + 0.05 * min (length (vel), 3.0)
-                         + 0.35 * u.sound3.y + 0.3 * onset;
-        heat += (glow - heat) * (1.0 - exp (-dt / (glow > heat ? 0.28 : 0.8)));
+                         + 0.35 * u.sound3.y + 0.3 * onset * mix (1.0, 0.35, w.y) + lights;
+        heat += (glow - heat) * (1.0 - exp (-dt / (glow > heat ? mix (0.28, 0.08, clamp (lights, 0.0, 1.0)) : 0.8)));
     }
 
     particles[id].pos = float4 (pos, life);
     particles[id].vel = float4 (vel, seed);
     // What has let go fades with its life at once, what comes back comes up over a third of a second.
     const float shows = (w.y > 0.5 && ! held) ? clamp (life * 2.0, 0.0, 1.0) : 1.0;
-    seen = shows < seen ? shows : seen + (shows - seen) * (1.0 - exp (-u.time.y / 0.3));
-    particles[id].aux = float4 (heat, tone, seen, was ? 1.0 : 0.0);
+    if (leaving) seen = min (shows, seen) * exp (-u.time.y / 0.06);
+    else seen = shows < seen ? shows : seen + (shows - seen) * (1.0 - exp (-u.time.y / 0.3));
+    particles[id].aux = float4 (heat, tone, seen, hold);
 }
 
 // ---- drawing the particles ----
@@ -376,11 +525,17 @@ vertex PointOut pointVertex (uint vid [[vertex_id]],
     fade *= mix (1.0, falloff (0.5, 0.92, p.pos.y), u.shape.x + u.shape.z);
     fade *= mix (1.0, p.aux.z * p.aux.z, veil);
     size *= mix (0.85 + 0.5 * pow (rank, 6.0), 1.0, veil);
-    // In front of and behind the plane the camera looks at, a grain of the veil becomes a little softer with the
-    // same light. Only a little: the figures have depth, and their grains are meant to stay grains.
-    const float blur = 1.0 + veil * 0.35 * abs (out.position.w - length (u.eye.xyz));
+    // In front of and behind the plane that is sharp, a grain of the veil becomes softer with the same light.
+    // Only a little in the wide shot: the figures have depth, and their grains are meant to stay grains. Near
+    // a fold the depth is shallow. A grain in front of the sharp plane is a little brighter and behind it
+    // light is lost: so depth reads as depth. This is measured against the sharp plane, not against the eye:
+    // when the camera comes near, the fold it looks at keeps its light and does not burn out.
+    const float blur = 1.0 + veil * u.focus.y * abs (out.position.w - u.focus.x);
     size *= blur;
-    float power = heat * heat * fade * bright * u.eye.w * mix (1.0, 3.2, veil) / (blur * blur);
+    const float depth = max (out.position.w, 0.45), behind = max (out.position.w - u.focus.x, 0.0);
+    const float before = u.focus.x / depth;
+    const float nearer = mix (1.0, clamp (before * before, 0.45, 1.5) * mix (1.0, 0.5, u.focus.w), veil) / (1.0 + veil * u.focus.z * behind * behind);
+    float power = heat * heat * fade * bright * u.eye.w * mix (1.0, 3.2, veil) * nearer / (blur * blur);
     if (size < 0.9) { power *= size * size / 0.81; size = 0.9; }          // too small for a pixel: dimmer, not gone
     out.size = min (size * 3.2, 96.0);
     out.light = tint (u.sound3.w, heat, p.aux.y) * power * (1.0 - u.shape.z);
@@ -616,30 +771,11 @@ struct Field::Impl
     float weights[numForms] { 1.0f, 0.0f, 0.0f };
     bool weightsSet = false;
     double flow = 0.0;
-    float lastFlux = 0.0f, lastEvent = 0.0f, paneBright = 0.5f, apart = 0.12f;
-    double figure = 0.25, turn = 0.0;       // which figure the veil shows (0 .. 5, the fraction is the way to the next), how far its threads have run round
-    float reach = 0.45f;                    // how far the flow has carried the figure
+    float lastFlux = 0.0f, lastEvent = 0.0f, paneBright = 0.5f;
+    veil::Conductor conductor;              // the long course of the veil: its figure, how far it comes apart, the camera
     double kickQuiet = 0.0;
 
-    /** A value that follows its target without a kink: two steps of the same time constant, one behind the
-        other. The first target is taken as it is, so a picture does not start with a slow crawl. */
-    struct Eased
-    {
-        float first = 0.0f, second = 0.0f;
-        bool known = false;
-        float follow (float target, float dt, float tau) noexcept
-        {
-            if (! known) { first = second = target; known = true; }
-            const float k = 1.0f - std::exp (-dt / tau);
-            first += (target - first) * k;
-            second += (first - second) * k;
-            return second;
-        }
-    };
-    // What is heard, eased: slowly for what moves (level, bass, mid, high, motion, width, the bands), more
-    // quickly for what glows (level, heat of the filter, the bands).
-    Eased moving[6], glowing[2], bandMoving[numBands], bandGlowing[numBands];
-    float onset = 0.0f, happening = 0.0f;
+    veil::Ear ear;                          // what is heard, eased for what moves and for what glows
 
     // the picture on its way (only touched by the caller's thread)
     id<MTLCommandBuffer> pending;
@@ -725,17 +861,10 @@ struct Field::Impl
         clearTrail.store (true);
         weightsSet = false;
         flow = 0.0;
-        for (auto& e : moving) e = {};
-        for (auto& e : glowing) e = {};
-        for (auto& e : bandMoving) e = {};
-        for (auto& e : bandGlowing) e = {};
-        onset = happening = 0.0f;
+        ear = {};
         lastFlux = lastEvent = 0.0f;
         paneBright = 0.5f;
-        apart = 0.12f;
-        figure = 0.25;
-        turn = 0.0;
-        reach = 0.45f;
+        conductor.reset (seed);
         kickQuiet = 0.0;
         fluid.reset (seed);          // two seconds of settling: here on the setup thread, never on the one that paints
         showFluid();
@@ -798,7 +927,7 @@ struct Field::Impl
         // Whatever arrives, the picture gets numbers between 0 and 1: one stray value must not blacken it for good.
         const auto unit = [] (float v) { return std::isfinite (v) ? std::clamp (v, 0.0f, 1.0f) : 0.0f; };
         Drive d = f.drive;
-        for (float* v : { &d.level, &d.bass, &d.mid, &d.high, &d.flux, &d.motion, &d.centroid, &d.width, &d.event, &d.heat }) *v = unit (*v);
+        for (float* v : { &d.level, &d.bass, &d.mid, &d.high, &d.flux, &d.motion, &d.centroid, &d.width, &d.event, &d.heat, &d.tail }) *v = unit (*v);
         for (auto& band : d.bands) band = unit (band);
         const float pointerX = std::isfinite (f.pointerX) ? std::clamp (f.pointerX, -1.0f, 1.0f) : 0.0f,
                     pointerY = std::isfinite (f.pointerY) ? std::clamp (f.pointerY, -1.0f, 1.0f) : 0.0f;
@@ -813,29 +942,17 @@ struct Field::Impl
         }
         weightsSet = true;
 
-        // The picture moves on eased copies of what is heard. Where something stands and how fast it turns
-        // follows within a good second, the light within a third of one: a beat or a flutter of the sound
-        // does not shake the picture, it shows as a slow swell.
-        const float body = 0.45f, shine = 0.13f;
-        Drive m = d;            // for what moves
-        m.level = moving[0].follow (d.level, dt, body);
-        m.bass = moving[1].follow (d.bass, dt, body);
-        m.mid = moving[2].follow (d.mid, dt, body);
-        m.high = moving[3].follow (d.high, dt, body);
-        m.motion = moving[4].follow (d.motion, dt, body);
-        m.width = moving[5].follow (d.width, dt, body);
-        const float litLevel = glowing[0].follow (d.level, dt, shine), warmth = glowing[1].follow (d.heat, dt, shine);
-        std::array<float, numBands> lit {};
-        for (int i = 0; i < numBands; ++i)
-        {
-            m.bands[(size_t) i] = bandMoving[i].follow (d.bands[(size_t) i], dt, body);
-            lit[(size_t) i] = bandGlowing[i].follow (d.bands[(size_t) i], dt, shine);
-        }
-        // A standing sound flutters a little in its onsets all the time: only what stands out of that counts
-        // as one, and it comes in over a fifth of a second and goes over most of one.
-        const float hit = unit ((d.flux - 0.22f) / 0.6f);
-        onset += (hit - onset) * (1.0f - std::exp (-dt / (hit > onset ? 0.18f : 0.7f)));
-        happening += (d.event - happening) * (1.0f - std::exp (-dt / (d.event > happening ? 0.25f : 0.9f)));
+        // The picture moves on eased copies of what is heard (see veil::Ear). They follow the time that
+        // has really passed: with few pictures a second the grains move on a tenth of a second at most, but
+        // what was heard meanwhile is not held back.
+        // A long time is taken in steps of a twentieth of a second at most: the two stages of the easing
+        // then run the curve they run with thirty pictures a second.
+        const float passed = std::isfinite (f.elapsed) && f.elapsed > dt ? std::min (f.elapsed, 1.0f) : dt;
+        const int hearings = std::max (1, (int) std::ceil (passed / 0.05f - 1.0e-4f));
+        for (int i = 0; i < hearings; ++i) ear.hear (d, passed / (float) hearings);
+        const Drive& m = ear.moving;            // for what moves
+        const float litLevel = ear.litLevel, warmth = ear.warmth, onset = ear.onset, happening = ear.happening;
+        const auto& lit = ear.lit;
         flow += dt * (0.35 + 0.5 * m.level + 0.4 * m.motion);
 
         const float aspect = (float) width / (float) height;
@@ -872,29 +989,45 @@ struct Field::Impl
         }
         paneBright += ((0.50f + 0.50f * litLevel) - paneBright) * (1.0f - std::exp (-dt / 0.6f));
 
-        // How far the veil has come apart: a little at rest, slowly more and less, and an onset opens it
-        // over half a second. It closes again over a few seconds.
-        const float tear = std::clamp (0.12f + 0.10f * (float) std::sin (seconds * 0.13) + 0.60f * std::max (onset, happening) + 0.10f * m.high, 0.0f, 1.0f);
-        apart += (tear - apart) * (1.0f - std::exp (-dt / (tear > apart ? 0.45f : 2.5f)));
-        // The figure of the veil wanders: it holds one for some seconds and flows into the next over about
-        // ten, a little quicker while the sound moves. The flow carries it further out the louder
-        // and the lower the sound is, and an onset or an event in the recordings adds to that for a while.
-        if (f.figure >= 0.0f && std::isfinite (f.figure)) figure = std::fmod ((double) f.figure, 5.0);
-        else figure = std::fmod (figure + dt * (0.8 + 0.3 * m.level + 0.5 * m.motion) / 17.0, 5.0);
-        turn = std::fmod (turn + dt * (0.025 + 0.035 * m.level + 0.05 * m.motion), 2.0 * 3.14159265358979);
-        const float far = std::clamp (0.25f + 0.18f * (float) std::sin (seconds * 0.11) + 0.45f * m.bass + 0.25f * m.level
-                                      + 0.25f * std::max (onset, happening), 0.0f, 1.0f);
-        reach += (far - reach) * (1.0f - std::exp (-dt / (far > reach ? 1.3f : 2.6f)));
+        // The veil: which figure it shows and when it takes another one, how far it comes apart, where the
+        // camera stands, which gesture answers the sound. All of that is decided once for a picture.
+        veil::Input heard;
+        // the veil decides by the time that has really passed (it takes long times in steps of its own)
+        heard.dt = passed;
+        heard.seconds = seconds;
+        heard.raw = d;
+        heard.eased = m;
+        heard.onset = onset;
+        heard.happening = happening;
+        heard.aspect = aspect;
+        heard.captured = f.captured && dt > 0.0f;
+        heard.padKnown = f.padKnown;
+        heard.padX = f.padX;
+        heard.padY = f.padY;
+        heard.holdFigure = f.figure;
+        heard.pairFrom = f.pairFrom;
+        heard.pairTo = f.pairTo;
+        heard.pairMix = f.pairMix;
+        heard.holdApart = f.apart;
+        heard.holdSwarm = f.swarm;
+        heard.holdNear = f.nearness;
+        heard.holdOpening = f.opening;
+        heard.holdStrands = f.strands;
+        const veil::Score& net = conductor.advance (heard);
         // 0 follows the form: embers glow like a tube, the veil and the pane of the liquid show dusk
         const int chosen = std::clamp (f.colour, 0, numColours - 1);
         const float colours = chosen > 0 ? (float) (chosen - 1) : (f.form == Form::ember ? 0.0f : 1.0f);
 
         const float sway = 0.22f * (float) std::sin (seconds * 0.07);
-        // The veil is looked at from a little above. What it may reach, folds included, then lies about as far
-        // from the upper edge of the picture as from the lower one, at this distance and these two heights.
-        const float distance = 4.7f;
-        const simd_float3 eye = simd_make_float3 (distance * std::sin (sway), 0.12f + 0.25f * weights[1], distance * std::cos (sway)),
-                          centre = simd_make_float3 (0.0f, -0.05f - 0.03f * weights[1], 0.0f);
+        // The embers and the liquid are looked at as before. The veil has a camera of its own, which its
+        // conductor moves: a wide shot from a little above (what the veil may reach, folds included, then lies
+        // about as far from the upper edge of the picture as from the lower one), and now and then a slow way
+        // close to a fold. A change of form takes the camera from the one to the other.
+        const float distance = 4.7f, veilShare = weights[1];
+        const simd_float3 plainEye = simd_make_float3 (distance * std::sin (sway), 0.12f, distance * std::cos (sway)),
+                          plainCentre = simd_make_float3 (0.0f, -0.05f, 0.0f);
+        const simd_float3 eye = simd_mix (plainEye, simd_make_float3 (net.eye.x, net.eye.y, net.eye.z), simd_make_float3 (veilShare, veilShare, veilShare)),
+                          centre = simd_mix (plainCentre, simd_make_float3 (net.centre.x, net.centre.y, net.centre.z), simd_make_float3 (veilShare, veilShare, veilShare));
         const auto view = lookAt (eye, centre), projection = perspective (fieldOfView, aspect, 0.1f, 30.0f);
 
         Uniforms u {};
@@ -904,26 +1037,35 @@ struct Field::Impl
         u.time = simd_make_float4 ((float) std::fmod (seconds, 36000.0), dt, (float) steps, (float) std::fmod (flow, 36000.0));
         u.sound = simd_make_float4 (m.level, m.bass, m.mid, m.high);
         u.sound2 = simd_make_float4 (onset, m.motion, d.centroid, m.width);
-        u.sound3 = simd_make_float4 (happening, warmth, apart, colours);
-        // As a float the figure may round up to the end of the round: that is its beginning, not the last figure once more.
-        const float shown = (float) figure;
-        u.lit = simd_make_float4 (litLevel, shown < 5.0f ? shown : 0.0f, reach, (float) turn);
+        u.sound3 = simd_make_float4 (happening, warmth, net.apart, colours);
+        u.lit = simd_make_float4 (litLevel, 0.0f, net.reach, net.turn);
         u.shape = simd_make_float4 (weights[0], weights[1], weights[2], (float) count);
-        // The flow carries the middle of the veil along with every grain. Where it ends up is the same for
-        // all of them, so it is worked out here once, with the steps of the kernel.
+        u.middle = simd_make_float4 (net.middle.x, net.middle.y, net.middle.z, 0.0f);
+        u.veil = simd_make_float4 ((float) net.from, (float) net.to, net.mix, 0.0f);
+        u.fit = simd_make_float4 (net.fit.x, net.fit.y, net.fit.z, 0.0f);
+        u.veil2 = simd_make_float4 (net.tension, net.slack, net.spread, net.swarm);
+        u.wind = simd_make_float4 (net.wind.x, net.wind.y, net.wind.z, net.gather);
+        u.clock = simd_make_float4 (net.flow, net.ripple, net.apart, net.tear);
+        u.crystal = simd_make_float4 (net.crystalU, net.crystalV, net.crystalAge, net.crystalRelease);
+        u.crystal2 = simd_make_float4 (net.heldFlow, net.heldRate, net.heldRipple, net.heldFold);
+        for (int i = 0; i < 2; ++i)
+            u.pulse[i] = simd_make_float4 (net.pulses[(size_t) i].row, net.pulses[(size_t) i].at, net.pulses[(size_t) i].strength, net.pulses[(size_t) i].rows);
+        u.lead = simd_make_float4 (net.leadU, net.leadV, net.lead, net.folds);
+        for (int i = 0; i < 2; ++i)
         {
-            const float tv = u.time.w * 0.25f * 0.7f, step = 0.085f * reach;
-            float x = 0.0f, y = 0.0f, z = 0.0f;
-            for (int k = 0; k < 6; ++k)
-            {
-                const float px = x * 0.95f, py = y * 0.95f, pz = z * 0.95f + 1.3f;
-                const float sx = 1.50f * std::cos (py * 2.5f - tv * 0.2f) - 1.90f * std::cos (pz * 1.9f - tv * 0.5f) - 0.81f * std::cos (py * 3.3f + pz * 2.7f - tv),
-                            sy = 1.38f * std::cos (pz * 2.3f - tv * 0.4f) - 1.50f * std::cos (px * 1.5f + tv * 0.7f) - 0.75f * std::cos (pz * 3.5f + px * 2.5f + tv),
-                            sz = 1.26f * std::cos (px * 2.1f + tv * 0.3f) - 1.70f * std::cos (py * 1.7f + tv * 0.6f) - 0.87f * std::cos (px * 3.1f + py * 2.9f + tv);
-                x += sx * step; y += sy * step; z += sz * step;
-            }
-            u.middle = simd_make_float4 (x, y, z, 0.0f);
+            const veil::Opening& o = net.openings[(size_t) i];
+            u.part[i] = simd_make_float4 (o.u, o.v, o.half, o.open);
+            u.part2[i] = simd_make_float4 (o.skew, o.depth, o.wide, 0.0f);
         }
+        for (int i = 0; i < 3; ++i)
+        {
+            const veil::Strand& t = net.strands[(size_t) i];
+            u.strand[i] = simd_make_float4 (t.row, t.u, t.half, t.skew);
+            u.strand2[i] = simd_make_float4 (t.reach.x, t.reach.y, t.reach.z, t.out);
+        }
+        // the other forms keep their plane at the distance of the camera and lose no light in the depth
+        u.focus = simd_make_float4 (simd_length (plainEye) + (net.focus - simd_length (plainEye)) * veilShare, 0.35f + (net.soft - 0.35f) * veilShare,
+                                    net.dim * veilShare, net.nearness * veilShare);
 
         // The pointer lies on the plane through the middle that faces the camera.
         const simd_float3 forward = simd_normalize (centre - eye), right = simd_normalize (simd_cross (forward, simd_make_float3 (0, 1, 0))),
@@ -1105,6 +1247,7 @@ bool Field::failed() const noexcept { return impl->hasFailed.load(); }
 bool Field::unavailable() const noexcept { return impl->noDevice.load(); }
 double Field::lastGpuMs() const noexcept { return impl->gpuMs; }
 int Field::particleCount() const noexcept { return impl->count; }
+const veil::Conductor& Field::conductor() const noexcept { return impl->conductor; }
 
 std::string Field::failure() const
 {

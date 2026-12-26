@@ -1971,6 +1971,26 @@ bool FilterlaborProcessor::freezeLayer (size_t layer, int seconds, bool spectral
     return materials.freeze (LayerMaterials::slot (layer, spectral ? drone::spectralFreeze : drone::granular), 440.0 * std::exp2 ((root + drone.intervalNow[layer].load() - 69) / 12.0), seconds);
 }
 
+bool FilterlaborProcessor::filterPadPosition (float& x, float& y) const
+{
+    // the same reading of the two assignments as the pad itself (LayerPad::refresh)
+    const int count = (int) std::size (filterPadIds);
+    int index[2] {};
+    for (int a = 0; a < 2; ++a)
+    {
+        int j = (int) apvts.state.getProperty (juce::Identifier ("genFilterAxis" + juce::String (a)), a);
+        if (j < 0 || j >= count) j = a;
+        if (a == 1 && j == index[0]) j = (j + 1) % count;
+        index[a] = j;
+    }
+    const auto* px = apvts.getParameter (filterPadIds[index[0]]);
+    const auto* py = apvts.getParameter (filterPadIds[index[1]]);
+    if (px == nullptr || py == nullptr) return false;
+    x = px->getValue();
+    y = py->getValue();
+    return true;
+}
+
 void FilterlaborProcessor::setPadSource (const juce::File& file)
 {
     padSource.setFile (file);

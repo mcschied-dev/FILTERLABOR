@@ -98,10 +98,17 @@ private:
     juce::Image particleImage;
     std::vector<uint8_t> particlePixels;
     std::vector<float> scopeLeft, scopeRight;
-    double listenerRate = 0, lastParticle = 0, lastSubmitted = 0, particleStart = 0, heldParticleSeconds = -1;
+    double listenerRate = 0, lastParticle = 0, lastHeard = 0, lastSubmitted = 0, particleStart = 0, heldParticleSeconds = -1;
     float particleMix = 0, pointerX = 0, pointerY = 0, pointerPull = 0, submittedDt = 0;
     int particleForm = 0, particleColour = 0, picturesTaken = 0;
     float particleFigure = -1.0f;       // a figure of the veil to hold (previews and tests), negative: it wanders
+    float particleOpening = -1.0f, particleStrands = -1.0f;     // an opening and threads to hold (previews), negative: as the net decides
+    // A live capture that succeeded lets the veil stand still once. It is mostly taken in the studio while this
+    // view is not seen: it is shown on the way back if it is no older than captureFreshMs, and never twice
+    // (what has been shown is noted in the processor, a new editor knows it too).
+    double captureFreshMs = 20000.0;        // a member and not a constant so that a test need not wait that long
+    /** A capture that succeeded and has neither been shown nor become too old. */
+    bool capturePending() const noexcept;
     // The forms the view offers. The embers and the ferro liquid stay in the renderer and in the tests, but for
     // now the view shows the veil alone: a state that names another form gets the veil, and with a single form
     // there is no form key. Tests switch all three on to keep the key and the other forms covered.

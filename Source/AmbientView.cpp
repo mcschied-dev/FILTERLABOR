@@ -643,6 +643,12 @@ void AmbientView::setParticles (bool on)
     controls (visibleControls);
 }
 
+bool AmbientView::capturePending() const noexcept
+{
+    const auto capture = proc.materials.liveCapture();
+    return capture.count != proc.materials.liveCapturesShown() && capture.ageMs <= captureFreshMs;
+}
+
 void AmbientView::adopt (const std::vector<uint8_t>& pixels, int width, int height)
 {
     if (width <= 0 || height <= 0 || pixels.size() < (size_t) width * (size_t) height * 4) return;
@@ -712,8 +718,12 @@ void AmbientView::followSound()
             if (count <= 0) break;
             listener.push (scopeLeft.data(), scopeRight.data(), count);
         }
-        heard = listener.analyse (dt);
+        // the listener gets the time that has really passed (it takes a quarter of a second at most itself):
+        // a slow window does not make the hearing slow
+        heard = listener.analyse (lastHeard > 0 ? jlimit (0.0, 0.25, (now - lastHeard) * 0.001) : dt);
+        lastHeard = now;
     }
+    else lastHeard = 0;
     heard.event = jlimit (0.0f, 1.0f, proc.foundEventNow.load (std::memory_order_relaxed));
     float driven = 0.0f;
     for (auto& stage : proc.stageSat) driven = jmax (driven, stage.load (std::memory_order_relaxed));
@@ -737,17 +747,41 @@ void AmbientView::followSound()
     frame.form = (particle::Form) particleForm;
     frame.colour = particleColour;
     frame.figure = particleFigure;
+    frame.opening = particleOpening;
+    frame.strands = particleStrands;
     frame.seconds = (now - particleStart) * 0.001;
     // The simulation moves on by the time since the last picture that was really started: a left out
     // picture must not slow the flow down.
     frame.dt = lastSubmitted > 0 ? (float) jlimit (0.0, 0.1, (now - lastSubmitted) * 0.001) : 1.0f / 30.0f;
+    // What the veil decides by is the time that has really passed, also with a few pictures a second.
+    frame.elapsed = lastSubmitted > 0 ? (float) jlimit (0.0, 1.0, (now - lastSubmitted) * 0.001) : frame.dt;
     frame.drive = heard;
     frame.pointerX = pointerX;
     frame.pointerY = pointerY;
     frame.pointerPull = pointerPull;
     frame.width = roundToInt ((float) getWidth() * scale);
     frame.height = roundToInt ((float) getHeight() * scale);
-    if (field->submit (frame)) { lastSubmitted = now; submittedDt = frame.dt; }     // a picture still on its way: this one is left out, nothing queues up
+    // A live capture that succeeded, read here where a picture is really asked for: one taken while this
+    // view was not seen waits until it is, and is forgotten when it has become old meanwhile. The veil is
+    // told in every picture until it has answered: the capture is noted as shown once the net stands (or
+    // waits as a cloud for its turn and then stands), not when a picture merely took the word.
+    const auto capture = proc.materials.liveCapture();
+    if (capture.count != proc.materials.liveCapturesShown() && capture.ageMs > captureFreshMs)
+        proc.materials.liveCapturesShownUpTo (capture.count);
+    frame.captured = capture.count != proc.materials.liveCapturesShown() && frame.form == particle::Form::stream;
+    // (the conductor belongs to the thread that builds the picture until the field is ready)
+    const uint32_t heardBefore = field->ready() ? field->conductor().capturesHeard() : 0;
+    // The first pad of the filter: a slow pull on it leads a fold through the veil.
+    frame.padKnown = proc.filterPadPosition (frame.padX, frame.padY);
+    if (field->submit (frame))      // a picture still on its way: this one is left out, nothing queues up
+    {
+        lastSubmitted = now;
+        submittedDt = frame.dt;
+        // the conductor has taken note of it, whatever became of it in this very picture (a crystal that
+        // was about to end is no reason to tell it again): shown once
+        if (frame.captured && field->conductor().capturesHeard() != heardBefore)
+            proc.materials.liveCapturesShownUpTo (capture.count);
+    }
 }
 
 bool AmbientView::holdParticles (int index, const particle::Drive& drive, double seconds)
@@ -759,6 +793,8 @@ bool AmbientView::holdParticles (int index, const particle::Drive& drive, double
     frame.form = (particle::Form) particleForm;
     frame.colour = particleColour;
     frame.figure = particleFigure;
+    frame.opening = particleOpening;
+    frame.strands = particleStrands;
     frame.seconds = seconds;
     frame.dt = 1.0f / 30.0f;
     frame.drive = drive;

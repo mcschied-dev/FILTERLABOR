@@ -218,9 +218,7 @@ public:
     }
 
 private:
-    static constexpr const char* globalIds[] {
-        "cutoff", "resonance", "drive", "saturation", "droneFilterMove", "droneWidth", "droneMove", "droneTempo"
-    };
+    static constexpr auto& globalIds = FilterlaborProcessor::filterPadIds;       // the picture of the veil reads the first pad from the same list
     int targetCount() const { return source == globalFilter ? (int) std::size (globalIds) : layerui::count (source); }
     juce::String targetLabel (int j) const
     {

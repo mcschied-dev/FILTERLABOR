@@ -58,6 +58,16 @@ int main (int argc, char** argv)
         frame.form = std::strcmp (argv[2], "ferro") == 0 ? particle::Form::ferro
                    : std::strcmp (argv[2], "stream") == 0 ? particle::Form::stream : particle::Form::ember;
         if (const char* colour = std::getenv ("FL_COLOUR")) frame.colour = std::atoi (colour);
+        // The veil, held for a look: FL_PARTICLE_FIGURE=0 .. 5 (a place in the old round), FL_PARTICLE_PAIR=from:to:way
+        // (a place between two figures, 0 cloth, 1 band, 2 ring, 3 shell, 4 calyx), FL_VEIL_APART, FL_VEIL_SWARM and
+        // FL_VEIL_NEAR (0 .. 1: threads let go, the net as a cloud, the camera close to a fold).
+        if (const char* v = std::getenv ("FL_PARTICLE_FIGURE")) frame.figure = (float) std::atof (v);
+        if (const char* v = std::getenv ("FL_PARTICLE_PAIR")) std::sscanf (v, "%d:%d:%f", &frame.pairFrom, &frame.pairTo, &frame.pairMix);
+        if (const char* v = std::getenv ("FL_VEIL_APART")) frame.apart = (float) std::atof (v);
+        if (const char* v = std::getenv ("FL_VEIL_SWARM")) frame.swarm = (float) std::atof (v);
+        if (const char* v = std::getenv ("FL_VEIL_NEAR")) frame.nearness = (float) std::atof (v);
+        if (const char* v = std::getenv ("FL_VEIL_OPENING")) frame.opening = (float) std::atof (v);     // an opening between two folds, 0 .. 1
+        if (const char* v = std::getenv ("FL_VEIL_STRANDS")) frame.strands = (float) std::atof (v);     // threads that span out, 0 .. 1
         auto& d = frame.drive;
         d.level = (float) number (3, 0.6);
         d.bass = (float) number (4, 0.5);
@@ -66,6 +76,7 @@ int main (int argc, char** argv)
         d.flux = (float) number (7, 0.0);
         d.motion = 0.3f;
         d.width = 0.3f;
+        if (const char* v = std::getenv ("FL_VEIL_WIDTH")) d.width = (float) std::atof (v);      // stereo width, 0 .. 1
         d.centroid = 0.4f;
         // a plausible spectrum from the three ranges: the bands between follow them
         for (int b = 0; b < particle::numBands; ++b)
