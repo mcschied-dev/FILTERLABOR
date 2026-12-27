@@ -1,6 +1,10 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
+#if JUCE_PLUGINHOST_VST3
+ #include "MasterRack.h"
+ #include "LiveStudio.h"
+#endif
 #include "SynthVoice.h"
 #include "Fattener.h"
 #include "DroneEngine.h"
@@ -34,7 +38,14 @@ public:
     ~FilterlaborProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
+   #if JUCE_PLUGINHOST_VST3
+    std::unique_ptr<MasterRack> masterRack;
+    std::unique_ptr<LiveStudio> studio;
+    float globalGainDb() const { return value ("gain"); }
+    std::unique_ptr<juce::XmlElement> masterProfile() const;
+    juce::Result loadMasterProfile (const juce::XmlElement&);
+   #endif
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;

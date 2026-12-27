@@ -648,6 +648,10 @@ private:
     bool displayedDark = false;
     TextKnob themeButton { "" };
     TextKnob ambientButton { "Ambient" };
+   #if JUCE_PLUGINHOST_VST3
+    TextKnob masterButton { "Master" };
+    std::unique_ptr<juce::DocumentWindow> masterWindow;
+   #endif
     std::unique_ptr<AmbientView> ambient;
     bool ambientActive = false;
     void setAmbient (bool);

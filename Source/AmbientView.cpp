@@ -90,6 +90,18 @@ AmbientView::AmbientView (FilterlaborProcessor& p) : proc (p)
     addAndMakeVisible (volume);
     attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "gain", volume);
     studio.onClick = [this] { leave(); };
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.studio)
+    {
+        addAndMakeVisible (liveStudio);
+        liveStudio.setWantsKeyboardFocus (false);
+        liveStudio.onClick = [this]
+        {
+            if (full) toggleScreen();
+            proc.studio->showWindow();
+        };
+    }
+   #endif
     screen.onClick = [this] { toggleScreen(); };
     play.onClick = [this]
     {
@@ -345,6 +357,14 @@ void AmbientView::readResults()
 
 void AmbientView::timerCallback()
 {
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.studio)
+    {
+        const auto& stream = proc.studio->broadcast;
+        liveStudio.setButtonText (stream.running() ? stream.indicator() : proc.studio->syphon.running() ? "Syphon" : proc.studio->instruments.sequencer.playing() ? "MIDI" : "Live Studio");
+        liveStudio.setToggleState (stream.running() || proc.studio->syphon.running() || proc.studio->instruments.sequencer.playing() || proc.studio->conductor.running(), dontSendNotification);
+    }
+   #endif
     readResults();
     followWeather();
     followSound();
@@ -453,6 +473,9 @@ void AmbientView::controls (bool visible)
     setMouseCursor (visible || ! full ? MouseCursor::NormalCursor : MouseCursor::NoCursor);
     for (auto* b : { &studio, &screen, &gallery, &motion, &lock, &slideshow, &play, &sound, &soundUp, &soundDown, &particles })
         b->setVisible (visible);
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.studio) liveStudio.setVisible (visible);
+   #endif
     // The particles take the place of the picture: the keys that only steer the picture step aside for the form.
     form.setVisible (visible && particlesOn && ! grid && severalForms());
     colour.setVisible (visible && particlesOn && ! grid);
@@ -490,7 +513,15 @@ void AmbientView::resized()
     const int w = getWidth(), h = getHeight(), pad = jlimit (22, 56, w / 30);
     studio.setBounds (pad, pad, 100, 38);
     // Top row from the right. In a narrow window the keys shrink a little so that the row ends before Studio.
-    const float fit = jlimit (0.8f, 1.0f, (float) (w - 2 * pad - 100 - 12) / 688.0f);
+    int extra = 0;
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.studio)
+    {
+        extra = 124;
+        liveStudio.setBounds (pad + 108, pad, 116, 38);
+    }
+   #endif
+    const float fit = jlimit (extra ? 0.62f : 0.8f, 1.0f, (float) (w - 2 * pad - 100 - 12 - extra) / 688.0f);
     int right = w - pad;
     auto place = [&] (Key& key, int width) {
         const int scaled = roundToInt ((float) width * fit);
@@ -773,6 +804,9 @@ void AmbientView::followSound()
     const uint32_t heardBefore = field->ready() ? field->conductor().capturesHeard() : 0;
     // The first pad of the filter: a slow pull on it leads a fold through the veil.
     frame.padKnown = proc.filterPadPosition (frame.padX, frame.padY);
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.studio) proc.studio->broadcast.ambientFrame (frame);
+   #endif
     if (field->submit (frame))      // a picture still on its way: this one is left out, nothing queues up
     {
         lastSubmitted = now;

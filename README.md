@@ -1,12 +1,28 @@
-# Filterlabor 1.3.0 · Veil
+# Filterlabor 1.4.0 · Live Studio
 
-A five-layer drone synthesizer, a playable instrument and a stereo effect for Apple Silicon Macs. Pick a sound and let it evolve, or capture a few seconds of the mix and play them back as a cloud of grains. The standalone app and both VST3s share the same controls. English is the default. Click **EN** or **DE** to switch languages.
+A five-layer drone synthesizer, a playable instrument and a stereo effect for Apple Silicon Macs. Pick a sound and let it evolve, or capture a few seconds of the mix and play them back as a cloud of grains. The standalone app adds Live Studio and a VST3 Master Rack to the shared synth controls. English is the default. Click **EN** or **DE** to switch languages.
 
-**[Download the installer](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-v1.3.0-macOS-arm64.dmg)** · [Manual install ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-v1.3.0-macOS-arm64.zip) · [Release notes and checksums](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.3.0) · [Manual](docs/manual.md)
+**[Download the installer](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-v1.4.0-macOS-arm64.dmg)** · [Manual install ZIP](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-v1.4.0-macOS-arm64.zip) · [Release notes and checksums](https://github.com/mcschied-dev/FILTERLABOR/releases/tag/v1.4.0) · [Manual](docs/manual.md)
+
+## New in 1.4.0 · Live Studio
+
+In the **standalone app**, open **Ambient → Live Studio**. Load a trusted stereo VST3 in **Instruments** and select its track in **Sequencer**. On an empty sequence, **Leinen 60 s** loads a one-minute phrase for the **Light Through Linen** preset. Turn down the track level before pressing **Play**.
+
+![Live Studio piano roll showing the first bar of a four-note test arrangement](docs/bilder/live-studio/sequencer.png)
+
+- **Instruments and sequencer.** Mix four instrument tracks with independent MIDI routing, level, pan, reverb, mute, solo and up to eight insert effects each. Draw notes or chords across 1–16 bars, adjust velocity, and play once or loop. Save notes and plug-in states together as an instrument bank.
+- **Conductor.** Try a subtle drift on a single drone or let the app crossfade between presets. Your manual changes take priority.
+- **Master Rack.** Open **Studio → Output → Master** to add up to eight stereo VST3 effects. Profiles restore their settings, bypass and global gain. Plug-ins run in the app process. Only load software you trust.
+- **Broadcast.** Send the veil, a still or an animated image to another app on the Mac through **Syphon Out**. Choose **Filterlabor Live** in the receiving app. Syphon carries video only. Record an MP4 or stream the picture and master audio to YouTube at up to 2160p30. Muting the local monitor leaves the recording and stream audible.
+- **MCP.** An optional local adapter exposes 35 tools for instruments, sequencer, plug-in parameters, presets and metering. Enable it explicitly in the Master Rack. Only the app can start a YouTube broadcast.
+
+**Video dependency.** MP4 and YouTube require compatible Apple Silicon Homebrew FFmpeg 9 shared libraries under `/opt/homebrew/opt/ffmpeg` (tested with 9.1 on macOS 27.3). The download includes the encoder helper. Install FFmpeg separately. Audio and Syphon work without it. Third-party plug-ins are optional and sold or distributed separately.
+
+[Quick start in English](docs/manual.md#live-studio) · Detailed guides in German for [Live Studio](docs/live-studio.md), [Master Rack](docs/master-rack.md) and [MCP](docs/mcp.md).
 
 ## Listen first
 
-**[Play six excerpts (1:36)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/v1.3.0/docs/audio/atlas-1.1.2.mp3)** · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Atlas.html) · [All 68 presets as one MP3 (18:08)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Atlas-68.mp3) · [Track list](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Atlas-68.txt)
+**[Play six excerpts (1:36)](https://raw.githubusercontent.com/mcschied-dev/FILTERLABOR/v1.4.0/docs/audio/atlas-1.1.2.mp3)** · [Download the offline player](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Atlas.html) · [All 68 presets as one MP3 (18:08)](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-Atlas-68.mp3) · [Track list](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-Atlas-68.txt)
 
 The short preview moves from **Vowel Mist** through **Glass Hymn**, **Slow Twin**, **Soft Relay** and **Dark Current** to **Between Voices**. Each excerpt starts 11 seconds into a preset render. All use the same gain and short fades. The complete player opens locally in a browser. Search by name, bank or filter model. You can also find it in `Atlas/Atlas.html` on the disk image and in the ZIP.
 
@@ -42,12 +58,16 @@ The UDO Super 6 inspired the way Filterlabor pairs voices. Open **Stereo** in a 
 
 - **Five layers, twelve generators.** Switch a layer from Granular to Wavetable, FM, Resonator, Pulsar or Spectral Freeze to see its own controls. Classic, Swarm, Harmonics, Breath, Choir and Singing Bowl round out the set. Try different amounts of detuning and stereo motion against a steady Sub.
 - **Eight filter models, 58 choices.** Open the matrix above the response graph. Try a Low Pass Gate on a soft attack or move between 4 and 12 stages of Phaser. When entering the phase chain or changing the stage count, the new chain runs silently for 300 ms before the 60 ms crossfade. Switching between Allpass and Phaser at the same stage count takes 60 ms.
-- **68 offline presets.** Each of the 48 Atlas presets uses its own synthesized stereo source on layer two. The 20 Nocturnes include **Half Light → Clouds over the Lake** and **Deep Field → Deep Current**. The [48 source WAVs](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Atlas-48-WAV.zip) and [68 XML files](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-68-Presets.zip) are optional exports. Importing the XML files as user presets creates extra entries.
+- **68 offline presets.** Each of the 48 Atlas presets uses its own synthesized stereo source on layer two. The 20 Nocturnes include **Half Light → Clouds over the Lake** and **Deep Field → Deep Current**. The [48 source WAVs](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Atlas-48-WAV.zip) and [68 XML files](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-68-Presets.zip) are optional exports. Importing the XML files as user presets creates extra entries.
 - **Longer sessions.** Blend three recordings in Sounds, shape the tail in Reverb or let Evolution move between presets over several minutes. Evolution sends parameter changes to the host. Check automation write mode before starting it.
 
 ![Preset manager showing Vowel Mist and the Breath and Bow bank](docs/bilder/dark/atlas-manager-en.png)
 
 Use **↑ / ↓** beside the sound name to step through presets. Open **☰** on the Drone tab to search, edit, rename or move a personal preset to the Trash. **Save** lights up when you change a user sound. **Save as** makes a personal copy of a factory sound. See the [preset guide](docs/manual.md#9-presets).
+
+## Updating from 1.3.0
+
+Back up projects, personal presets and plug-ins before updating. Both VST3 IDs are unchanged. The new host, sequencer and outputs are standalone features. Save the instrument bank, master profile and live profile separately. Loading a bank or a live profile does not start playback or publish a stream. Keep older banks if you need to open them in earlier development builds.
 
 ## Updating from 1.2.0
 
@@ -92,12 +112,12 @@ Use **Go → Go to Folder** in Finder to open the plug-in directory. Create it i
 
 ## More
 
-- [Wandel pack](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.3.0/Filterlabor-Wandel-Pack.zip) · 16 optional user presets from 1.0 for exploring Evolution. See the [installation notes](presets/wandel-pack/LIESMICH.md).
+- [Wandel pack](https://github.com/mcschied-dev/FILTERLABOR/releases/download/v1.4.0/Filterlabor-Wandel-Pack.zip) · 16 optional user presets from 1.0 for exploring Evolution. See the [installation notes](presets/wandel-pack/LIESMICH.md).
 - [Video walkthrough of version 1.0](https://www.youtube.com/watch?v=bqVBORJ8fvk) · [Report an issue](https://github.com/mcschied-dev/FILTERLABOR/issues)
 
 ## Build from source
 
-Use Git, CMake 3.22 or newer, Ninja and a C++20 toolchain with the macOS SDK. The first configure downloads JUCE 9.0.7. Run these commands from the repository root to build without installing into your plug-in folder.
+Use Git, CMake 3.22 or newer, Ninja and a C++20 toolchain with the macOS SDK. The first configure downloads JUCE 9.0.7 and the pinned [Syphon framework](https://github.com/Syphon/Syphon-Framework). Set `-DFILTERLABOR_SYPHON=OFF` to omit Syphon. Install pkg-config and FFmpeg with libx264, AAC and RTMPS before configuring to build the optional encoder. Run these commands from the repository root to build without installing into your plug-in folder.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \

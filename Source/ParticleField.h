@@ -51,6 +51,7 @@ struct Frame
     float pairMix = 0.0f;
     float apart = -1.0f, swarm = -1.0f, nearness = -1.0f;
     float opening = -1.0f, strands = -1.0f;
+    bool nativeVideo = false;       // full UHD textures for the encoder and Syphon
 };
 
 class Field

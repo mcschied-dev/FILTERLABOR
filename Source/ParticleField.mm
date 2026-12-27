@@ -888,14 +888,15 @@ struct Field::Impl
         return [device newTextureWithDescriptor:d];
     }
 
-    bool resize (int w, int h)
+    bool resize (int w, int h, bool nativeVideo)
     {
         // Every side between 64 and 16384 points (the largest texture of the graphics card), then the whole
         // within the limit, rounded down to even numbers: with these sides no rounding can lift the product
         // above the limit again. A request that is narrower or longer than that loses its proportions.
         w = std::clamp (w, 64, 16384);
         h = std::clamp (h, 64, 16384);
-        const double scale = std::min (1.0, std::sqrt ((double) maxPixels / ((double) w * (double) h)));
+        const auto limit = nativeVideo ? 3840LL * 2160 : maxPixels;
+        const double scale = std::min (1.0, std::sqrt ((double) limit / ((double) w * (double) h)));
         w = (int) std::floor (w * scale) & ~1;
         h = (int) std::floor (h * scale) & ~1;
         if (w == width && h == height && light != nil) return true;
@@ -1104,7 +1105,7 @@ struct Field::Impl
 
     id<MTLCommandBuffer> encode (const Frame& f, bool picture)
     {
-        if (! resize (f.width, f.height)) return nil;
+        if (! resize (f.width, f.height, f.nativeVideo)) return nil;
         const Uniforms u = prepare (f);
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         if (commands == nil) { fail (nil, "command buffer"); return nil; }

@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#if JUCE_PLUGINHOST_VST3
+ #include "MasterRackView.h"
+#endif
 #include "LayerEditor.h"
 #include "FilterMatrixPanel.h"
 #include "PresetManager.h"
@@ -3038,6 +3041,19 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
                                       : ui::U ("Farbschema konnte nicht gespeichert werden."));
     };
     presets.localiseLabel = false;
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.masterRack)
+    {
+        addAndMakeVisible (masterButton);
+        masterButton.setTooltip ("VST3 Master Rack");
+        masterButton.onClick = [this]
+        {
+            if (! masterWindow) masterWindow = makeMasterWindow (proc);
+            masterWindow->setVisible (true);
+            masterWindow->toFront (true);
+        };
+    }
+   #endif
     addAndMakeVisible (ambientButton);
     ambientButton.setTooltip (ui::U ("Ambient-Modus mit Galerie und Vollbild öffnen"));
     ambientButton.onClick = [this] { setAmbient (true); };
@@ -3758,6 +3774,15 @@ FilterlaborEditor::FilterlaborEditor (FilterlaborProcessor& p)
 
 FilterlaborEditor::~FilterlaborEditor()
 {
+   #if JUCE_PLUGINHOST_VST3
+    masterWindow.reset();
+    if (proc.studio)
+    {
+        proc.studio->window.reset();
+        proc.studio->instruments.closeEditors();
+    }
+    if (proc.masterRack) proc.masterRack->closeEditors();
+   #endif
     ambient.reset();
     proc.foundLibrary.preview.stop();
     stopTimer();
@@ -3899,7 +3924,19 @@ void FilterlaborEditor::timerCallback()
     if (displayedDark != ui::darkTheme()) refreshTheme();
     if (displayedLanguage != ui::language()) refreshLanguage();
     if (proc.foundLibrary.importReady.exchange (false)) enableSamples();
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.masterRack && proc.masterRack->monitorMuted && ! masterWindow && isShowing())
+        masterButton.onClick();
+   #endif
     if (ambientActive) return;
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.masterRack)
+    {
+        const auto& stream = proc.studio->broadcast;
+        masterButton.setLit (stream.running() || (proc.masterRack->size() > 0 && ! proc.masterRack->bypassAll));
+        masterButton.setLabel (stream.running() ? stream.indicator() : "Master");
+    }
+   #endif
     if (noteTicks == 1) stopPreview();
     else if (noteTicks > 0) --noteTicks;
     if (noteKey && ! juce::KeyPress::isKeyCurrentlyDown (noteKey)) stopPreview();
@@ -4604,7 +4641,12 @@ void FilterlaborEditor::layout()
     auto out = fatPanel.reduced (pad, 0).withTrimmedTop (titleH).withTrimmedBottom (8);
     fatMeterArea = Rectangle<int> (out.getRight() - 124, fatPanel.getY() + 8, 124, 18);
     outMeterArea = Rectangle<int> (out.getRight() - 124 - 118, fatPanel.getY() + 8, 112, 18);
-    gain->setBounds (out.removeFromBottom (rowH));
+    auto gainRow = out.removeFromBottom (rowH);
+   #if JUCE_PLUGINHOST_VST3
+    if (proc.masterRack)
+        masterButton.setBounds (gainRow.removeFromRight (74).expanded (0, 5));
+   #endif
+    gain->setBounds (gainRow);
     const int dialWidth = out.getWidth() / 3;
     for (auto* b : { fat, fatColor, revMix })
         b->setBounds (out.removeFromLeft (dialWidth));

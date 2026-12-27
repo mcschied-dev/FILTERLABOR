@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-project(Filterlabor VERSION 1.3.0 LANGUAGES C CXX)
+project(Filterlabor VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,12 +38,24 @@ juce_add_plugin(Filterlabor
     COPY_PLUGIN_AFTER_BUILD ${FILTERLABOR_COPY_PLUGIN})
 
 target_sources(Filterlabor PRIVATE
+    Source/Broadcast.cpp
+    Source/SyphonOutput.cpp
+    Source/Conductor.cpp
+    Source/InstrumentMixer.cpp
+    Source/MidiSequencer.cpp
+    Source/SequencerView.cpp
+    Source/LiveStudio.cpp
+    Source/LiveStudioView.cpp
+    Source/LiveControl.cpp
+    Source/MasterRack.cpp
+    Source/MasterRackView.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/FoundLibrary.cpp
     Source/PadSource.cpp)
 
 target_compile_definitions(Filterlabor PUBLIC
+    JUCE_PLUGINHOST_VST3=1
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -213,6 +225,39 @@ add_executable(netz_verlauf EXCLUDE_FROM_ALL tools/netz_verlauf.cpp)
 
 # All tests at once: cmake --build build --target tests && ctest --test-dir build --output-on-failure
 enable_testing()
+
+# Use the actual standalone shared code, including JUCE's VST3 host. External
+# plug-ins are only opened by the optional, explicitly requested smoke test.
+add_executable(master_rack_test EXCLUDE_FROM_ALL tests/master_rack_test.cpp)
+target_include_directories(master_rack_test PRIVATE Source "$<TARGET_PROPERTY:Filterlabor,INCLUDE_DIRECTORIES>")
+target_link_libraries(master_rack_test PRIVATE Filterlabor)
+add_test(NAME master_rack_test COMMAND master_rack_test)
+
+# Keep FFmpeg outside the plug-in binaries. Headless workers consume only
+# stereo samples and artwork through an inherited socket, including in tests.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(FL_ENCODER QUIET IMPORTED_TARGET libavformat>=60 libavcodec>=60 libavutil libswscale libswresample)
+endif()
+if(FL_ENCODER_FOUND)
+    foreach(encoder FilterlaborEncoder encoder_loopback_test)
+        add_executable(${encoder} Source/Encoder.cpp Source/ParticleField.mm)
+        target_link_libraries(${encoder} PRIVATE PkgConfig::FL_ENCODER "-framework Metal" "-framework Foundation")
+    endforeach()
+    set_target_properties(encoder_loopback_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    target_compile_definitions(encoder_loopback_test PRIVATE FILTERLABOR_LOOPBACK_TEST=1)
+    add_dependencies(master_rack_test FilterlaborEncoder)
+    add_dependencies(Filterlabor_Standalone FilterlaborEncoder)
+    set_property(TARGET Filterlabor_Standalone APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:FilterlaborEncoder>")
+    add_custom_command(TARGET Filterlabor_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:Filterlabor_Standalone>/Contents/Helpers"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FilterlaborEncoder>"
+                "$<TARGET_BUNDLE_DIR:Filterlabor_Standalone>/Contents/Helpers/FilterlaborEncoder"
+        VERBATIM)
+else()
+    message(STATUS "FFmpeg development libraries missing. Local audio enabled, broadcast unavailable.")
+endif()
+
 set_source_files_properties(Source/UiLanguage.cpp PROPERTIES
     COMPILE_DEFINITIONS "FILTERLABOR_UI_PREVIEW=$<STREQUAL:$<TARGET_PROPERTY:NAME>,ui_preview>")
 add_test(NAME layer_editor_test COMMAND ui_preview ${CMAKE_BINARY_DIR}/layer_editor.png 1240 drone)
@@ -233,7 +278,7 @@ add_test(NAME weather_test COMMAND ui_preview)
 set_tests_properties(weather_test PROPERTIES ENVIRONMENT "FL_WEATHER_TEST=1")
 add_test(NAME particle_test COMMAND ui_preview)
 set_tests_properties(particle_test PROPERTIES ENVIRONMENT "FL_PARTICLE_TEST=1" SKIP_RETURN_CODE 77)
-add_custom_target(tests DEPENDS ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test veil_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
+add_custom_target(tests DEPENDS master_rack_test ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test veil_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test pack_test ui_preview)
 foreach(name ladder_test fattener_test drone_test preset_test reverb_test found_test eq_test air_test midifugue_test spectral_test evolution_test mutation_test padplayer_test pad_test particle_audio_test veil_test ferro_test compare_test filtermodels_test ota_test svf_test slot_test diode_test lpg_test phase_test processor_test)
     add_test(NAME ${name} COMMAND ${name})
 endforeach()
@@ -272,3 +317,5 @@ foreach(target Filterlabor FilterlaborFX processor_test pack_test ui_preview)
     target_sources(${target} PRIVATE Source/AmbientView.cpp Source/UiLanguage.cpp Source/LayerMaterials.cpp Source/ParticleField.mm)
     target_link_libraries(${target} PRIVATE AmbientImages "-framework Metal")
 endforeach()
+
+include(cmake/Syphon.cmake)

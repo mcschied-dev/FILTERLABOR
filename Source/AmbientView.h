@@ -67,6 +67,9 @@ private:
     struct Scene { juce::String name, id; juce::Image thumb; };
     struct Result { int index; bool small; juce::Image image; juce::File imported; };
     FilterlaborProcessor& proc;
+   #if JUCE_PLUGINHOST_VST3
+    Key liveStudio { "Live Studio" };
+   #endif
     Key studio { ui::U ("‹  Studio") }, screen { "Vollbild" }, gallery { "Galerie" },
         motion { "Bewegung" }, lock { "Bild halten" }, slideshow { "Diashow" }, play { "Start" }, sound { "Preset" },
         soundUp { ui::U ("↑") }, soundDown { ui::U ("↓") }, save { "Speichern" },

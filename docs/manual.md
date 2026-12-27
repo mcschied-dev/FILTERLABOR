@@ -16,6 +16,19 @@ Start with a new instance of the instrument. No MIDI keyboard, recordings or int
 
 Click **■ Drone** to stop. The drone fades out over four seconds and the reverb continues to decay.
 
+### Live Studio
+
+In Filterlabor 1.4.0 open **Ambient → Live Studio** in the standalone app. The VST3 builds use the tracks, effects and transport of your DAW. Before switching versions, back up your banks and profiles.
+
+1. In **Instruments**, load a trusted stereo VST3 and set a low track level. **Test** holds a note, a second click releases it. **Panic** stops the sequencer and releases notes on all four tracks. Set each incoming MIDI channel independently. **FX** opens a chain of up to eight stereo effects before level, balance and reverb. The instrument room follows the synth's room settings. **Solo** affects the other instrument tracks, leaving the built-in drone audible.
+2. In **Sequencer**, choose the track. Draw multiple notes in one column for a chord. Drag to move a note, drag the right edge to resize it, or right-click to remove it. Select a note to set its velocity and duration. All tracks share 30–180 BPM, 1–16 bars of 4/4 and the loop setting. Each accepts 96 notes on a sixteenth-note grid. **Leinen 60 s** fills an empty sequence. **Play** starts from the first bar. Save the pattern, instruments, mixer and inserts together with **Instruments → Save bank as**.
+3. **Conductor** varies the drone. Set dwell to zero to stay with the current preset. For a journey, set a dwell time and a crossfade length. Save edits before switching sounds. The sequencer has its own transport.
+4. **Studio → Output → Master** opens eight stereo insert slots for the full mix. **Save as** stores the chain, trim and global gain. An older rack profile without gain keeps the current value. **Resume session** reloads the previous rack on request. You need the matching VST3s installed to recall a chain.
+5. Under **Broadcast**, choose a picture or **Particles**, then a resolution. **Syphon Out** publishes local video as **Filterlabor Live**. **Record MP4** saves in `~/Movies/Filterlabor/`. Use a recording to check levels before going live. For YouTube, enter the stream key only in the app and confirm the start. YouTube auto-start can publish immediately. **Stop YouTube** ends the stream. Closing the window or muting the speakers leaves active outputs running. The stream key stays out of saved profiles.
+6. **Save live profile** stores the Conductor and video settings. The instrument bank, master profile and drone presets are separate. The optional **MCP** switch enables local control by clients running under your macOS account. It starts off. Turn it off again when you finish. The adapter and setup instructions are included under `mcp/` and `docs/` in the downloads.
+
+The standalone app hosts third-party code in process. Start with low levels. MP4 and YouTube need a separate FFmpeg installation matching the helper. See [the download requirements](../README.md) and the [detailed German guide](live-studio.md).
+
 ## 2. The window
 
 ### Studio and Ambient

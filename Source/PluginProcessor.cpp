@@ -1,6 +1,7 @@
 #include "UiLanguage.h"
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <sstream>
 
 using Float  = juce::AudioParameterFloat;
 using Choice = juce::AudioParameterChoice;
@@ -319,6 +320,18 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
       apvts (*this, nullptr, "PARAMS", createLayout (effectVersion)),
       effect (effectVersion)
 {
+   #if JUCE_PLUGINHOST_VST3
+    if (! effect && wrapperType == wrapperType_Standalone)
+    {
+        masterRack = std::make_unique<MasterRack>();
+        masterRack->live = std::make_unique<LiveControl> (*this);
+        studio = std::make_unique<LiveStudio> (*this);
+        const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        masterRack->monitorMuted = args.contains ("--mute-monitor");
+        if (args.contains ("--filterlabor-mcp"))
+            masterRack->live->start();
+    }
+   #endif
     apvts.state.setProperty ("ambientView", ! effect, nullptr);
     auto cache = [this] (const juce::String& id)
     {
@@ -345,6 +358,10 @@ FilterlaborProcessor::FilterlaborProcessor (bool effectVersion)
 
 FilterlaborProcessor::~FilterlaborProcessor()
 {
+   #if JUCE_PLUGINHOST_VST3
+    if (masterRack) masterRack->live->stop();
+    studio.reset();
+   #endif
     // A pending result of an asynchronous mutation must not reach a dead processor.
     aliveFlag->store (false);
     stopTimer();
@@ -395,9 +412,31 @@ bool FilterlaborProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     return ! effect || layouts.getMainInputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
+void FilterlaborProcessor::releaseResources()
+{
+   #if JUCE_PLUGINHOST_VST3
+    if (masterRack) masterRack->release();
+    if (studio)
+    {
+        studio->syphon.stop();
+        studio->broadcast.stop();
+        studio->instruments.prepare (0, 0);
+        studio->conductor.prepare (0, 0);
+    }
+   #endif
+}
+
 void FilterlaborProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     maxBlock = juce::jmax (16, samplesPerBlock);
+   #if JUCE_PLUGINHOST_VST3
+    if (masterRack) masterRack->prepare (sampleRate, maxBlock);
+    if (studio)
+    {
+        studio->instruments.prepare (sampleRate, maxBlock);
+        studio->conductor.prepare (sampleRate, maxBlock);
+    }
+   #endif
     scopeFifo.reset();
 
     oversampling = std::make_unique<juce::dsp::Oversampling<float>> (
@@ -1531,6 +1570,11 @@ void FilterlaborProcessor::silence (bool keepDry)
 
 void FilterlaborProcessor::playMidi (const juce::MidiMessageMetadata& meta)
 {
+   #if JUCE_PLUGINHOST_VST3
+    // Forward note-offs to release internal notes started before a track was added.
+    if (studio && meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] != 0
+        && studio->instruments.routes ((meta.data[0] & 15) + 1)) return;
+   #endif
     // Channel messages have a maximum of three bytes and do not need memory. SysEx does not concern the synth.
     if (meta.numBytes > 0 && meta.numBytes <= 3 && meta.data[0] < 0xf0)
         synth.handleMidiEvent (juce::MidiMessage (meta.data, meta.numBytes, 0.0));
@@ -1784,6 +1828,13 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
     resonanceControl.process (buffer.getWritePointer (0), buffer.getWritePointer (1), total,
                               soften, value ("resThreshold"), value ("resSmooth"), shape);
 
+   #if JUCE_PLUGINHOST_VST3
+    if (studio && total > 0)
+    {
+        studio->conductor.process (buffer);
+        studio->instruments.process (buffer, midi, getLatencySamples(), reverbParams);
+    }
+   #endif
     const float gain = juce::Decibels::decibelsToGain (value ("gain"));
     if (total > 0)
     {
@@ -1791,6 +1842,10 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             buffer.applyGainRamp (ch, 0, total, lastGain < 0.0f ? gain : lastGain, gain);
         lastGain = gain;
     }
+
+   #if JUCE_PLUGINHOST_VST3
+    if (masterRack && total > 0) masterRack->process (buffer);
+   #endif
 
     // Output protection leaves levels up to 0.8 untouched and soft-limits higher peaks to 1.0.
     {
@@ -1830,6 +1885,16 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
             previewVoice.stopNote (0, false);
         }
         outPeak.store (peak, std::memory_order_relaxed);
+       #if JUCE_PLUGINHOST_VST3
+        if (masterRack && total > 0)
+        {
+            masterRack->meterOutput (buffer, guarded);
+            masterRack->live->measure (buffer, guarded, getSampleRate());
+            studio->conductor.observe (peak, guarded || broken);
+            studio->broadcast.push (buffer, getSampleRate());
+            studio->syphon.push (buffer, getSampleRate());
+        }
+       #endif
         outGuard.store (guarded || broken ? 1.0f : 0.0f, std::memory_order_relaxed);
         // collect for the display until the interface picks up (there are many blocks between two images)
         if (peak > outPeakHold.load (std::memory_order_relaxed))
@@ -1887,6 +1952,9 @@ void FilterlaborProcessor::render (juce::AudioBuffer<float>& buffer, juce::MidiB
         scopeFifo.finishedWrite (size1 + size2);
     }
 
+   #if JUCE_PLUGINHOST_VST3
+    if (masterRack && total > 0) masterRack->applyMonitor (buffer);
+   #endif
     midi.clear();
 }
 
@@ -1916,6 +1984,47 @@ juce::AudioProcessorEditor* FilterlaborProcessor::createEditor()
     return new FilterlaborEditor (*this);
 }
 
+#if JUCE_PLUGINHOST_VST3
+// Standalone sessions already store gain in the APVTS. Only an explicit
+// .flrack import/export should capture or recall it alongside the rack.
+std::unique_ptr<juce::XmlElement> FilterlaborProcessor::masterProfile() const
+{
+    if (! masterRack) return {};
+    auto xml = masterRack->snapshot();
+    xml->setAttribute ("globalGainDb", (double) globalGainDb());
+    return xml;
+}
+
+juce::Result FilterlaborProcessor::loadMasterProfile (const juce::XmlElement& xml)
+{
+    if (! masterRack) return juce::Result::fail ("Standalone only");
+    auto* gain = apvts.getParameter ("gain");
+    const bool recall = xml.hasAttribute ("globalGainDb");
+    double db = 0;
+    if (recall)
+    {
+        const auto text = xml.getStringAttribute ("globalGainDb").trim();
+        std::istringstream input (text.toStdString());
+        input.imbue (std::locale::classic());
+        const auto& range = gain->getNormalisableRange();
+        if (! text.containsOnly ("0123456789.+-eE") || ! (input >> db) || ! input.eof()
+            || ! std::isfinite (db) || db < range.start || db > range.end)
+            return juce::Result::fail (ui::language() == ui::Language::english ? "Invalid global gain"
+                                                                             : "Ungültiger globaler Gain");
+    }
+    auto result = masterRack->restore (xml);
+    if (result.wasOk() && recall && globalGainDb() != (float) db)
+    {
+        // A stored master level is an absolute setting. Even changes below the
+        // motion threshold used by parameter morphs must be recalled.
+        gain->beginChangeGesture();
+        gain->setValueNotifyingHost (gain->convertTo0to1 ((float) db));
+        gain->endChangeGesture();
+    }
+    return result;
+}
+#endif
+
 void FilterlaborProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     if (auto xml = apvts.copyState().createXml())
@@ -1923,6 +2032,15 @@ void FilterlaborProcessor::getStateInformation (juce::MemoryBlock& destData)
         xml->setAttribute ("genSchema", 2);
         materials.save (*xml);
         foundLibrary.saveSlots (*xml);
+       #if JUCE_PLUGINHOST_VST3
+        if (masterRack && juce::MessageManager::existsAndIsCurrentThread())
+        {
+            if (masterRack->previous && masterRack->size() == 0 && masterRack->trimDb == 0.f)
+                xml->addChildElement (new juce::XmlElement (*masterRack->previous));
+            else
+                xml->addChildElement (masterRack->snapshot().release());
+        }
+       #endif
         copyXmlToBinary (*xml, destData);
     }
 }
@@ -1950,6 +2068,16 @@ void FilterlaborProcessor::setStateInformation (const void* data, int sizeInByte
                 stateRequest.store (true);
             }
             ++mutationGeneration;
+           #if JUCE_PLUGINHOST_VST3
+            if (masterRack && juce::MessageManager::existsAndIsCurrentThread())
+            {
+                masterRack->previous.reset();
+                if (auto* saved = xml->getChildByName ("MasterRack"))
+                    if (saved->getNumChildElements() > 0 || saved->getDoubleAttribute ("trim") != 0)
+                        masterRack->previous = std::make_unique<juce::XmlElement> (*saved);
+            }
+           #endif
+            xml->deleteAllChildElementsWithTagName ("MasterRack");
             migrateLayerBanks (*xml);
             materials.forgetHistory();
             materials.restore (xml.get());
